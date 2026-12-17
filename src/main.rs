@@ -1228,10 +1228,12 @@ impl MusicPlayer {
                                 }),
                             )
                             .child(
+                                // Right-aligned so the numbers sit snug against the art.
                                 div()
-                                    .w(px(28.))
+                                    .min_w(px(18.))
                                     .flex()
                                     .items_center()
+                                    .justify_end()
                                     .text_sm()
                                     .text_color(rgb(if is_current { palette().accent } else { MUTED }))
                                     .map(|d| match marker {
@@ -1239,7 +1241,7 @@ impl MusicPlayer {
                                         None => d.child(SharedString::from(format!("{}", ix + 1))),
                                     }),
                             )
-                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE))
+                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE).ml(px(-4.)))
                             .child(
                                 div()
                                     .flex_1()
