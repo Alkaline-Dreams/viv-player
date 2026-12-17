@@ -7,7 +7,12 @@
 
 use std::{
     cell::Cell,
+    io::Write as _,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering as AtomicOrdering},
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -95,14 +100,29 @@ impl Settings {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        static SAVE_LOCK: Mutex<()> = Mutex::new(());
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         let Some(path) = Self::path() else { return Ok(()) };
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        // Write then rename, so a crash mid-save can't leave a broken file.
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
+        // Write to a unique temp file then rename atomically.
+        let seq = TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        let pid = std::process::id();
+        let tmp = path.with_file_name(format!("settings.json.{pid}.{seq}.tmp"));
+        let write_res = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
         if let Err(err) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(err);

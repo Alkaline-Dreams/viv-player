@@ -110,6 +110,9 @@ pub(crate) struct Track {
     thumb: Option<Arc<gpui::Image>>,
     tags_loaded: bool,
     played: bool,
+    /// True for one-off tracks inserted via "Play next" / "Add to queue" so they
+    /// are consumed after playing instead of replaying every Repeat All loop.
+    transient: bool,
 }
 
 impl Track {
@@ -124,6 +127,7 @@ impl Track {
             thumb: None,
             tags_loaded: false,
             played: false,
+            transient: false,
         }
     }
 
@@ -138,6 +142,7 @@ impl Track {
             thumb: lib.thumb.clone(),
             tags_loaded: lib.tags_loaded,
             played: false,
+            transient: false,
         }
     }
 
@@ -199,17 +204,63 @@ pub(crate) struct ContextMenu {
     pub(crate) position: Point<Pixels>,
 }
 
+/// One row inside a cached playlist view, pointing back to `library_tracks`
+/// without cloning `LibraryTrack` structs on every frame.
+pub(crate) struct PlaylistRowRef {
+    pub(crate) orig_ix: usize,
+    pub(crate) lib_ix: Option<usize>,
+    pub(crate) fallback_path: PathBuf,
+}
+
+/// Cached resolved & filtered view for the active playlist so 60–144 FPS
+/// playback frames never re-shuffle, re-sort, or clone tracks.
+pub(crate) struct PlaylistViewCache {
+    pub(crate) pl_ix: usize,
+    pub(crate) total_count: usize,
+    pub(crate) total_duration: Duration,
+    pub(crate) cover: Option<Arc<gpui::Image>>,
+    pub(crate) all_paths: Vec<PathBuf>,
+    pub(crate) visible_paths: Vec<PathBuf>,
+    pub(crate) rows: Vec<PlaylistRowRef>,
+}
+
 /// Cached filtered/sorted/grouped library views so 60–144 FPS playback frames
-/// never re-sort or re-group the library when nothing changed.
-#[derive(Default)]
+/// and search keystrokes only rebuild what the active view actually needs.
 pub(crate) struct ViewCache {
-    pub(crate) dirty: bool,
+    pub(crate) songs_dirty: bool,
+    pub(crate) albums_dirty: bool,
+    pub(crate) albums_filter_dirty: bool,
+    pub(crate) artists_dirty: bool,
+    pub(crate) artists_filter_dirty: bool,
+    pub(crate) playlist_dirty: bool,
+
     pub(crate) songs: Vec<usize>,
     pub(crate) favorites: Vec<usize>,
     pub(crate) filtered_albums: Option<Vec<library::AlbumSummary>>,
     pub(crate) all_albums: Vec<library::AlbumSummary>,
     pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
     pub(crate) all_artists: Vec<library::ArtistSummary>,
+    pub(crate) playlist: Option<PlaylistViewCache>,
+}
+
+impl Default for ViewCache {
+    fn default() -> Self {
+        Self {
+            songs_dirty: true,
+            albums_dirty: true,
+            albums_filter_dirty: true,
+            artists_dirty: true,
+            artists_filter_dirty: true,
+            playlist_dirty: true,
+            songs: Vec::new(),
+            favorites: Vec::new(),
+            filtered_albums: None,
+            all_albums: Vec::new(),
+            filtered_artists: None,
+            all_artists: Vec::new(),
+            playlist: None,
+        }
+    }
 }
 
 impl ViewCache {
@@ -241,6 +292,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) duration: Option<Duration>,
     pub(crate) position: Duration,
     pub(crate) active: bool,
+    /// Accumulated active listening time for the current track load, used to
+    /// count a play only after 30s (or half of a shorter song).
+    current_play_elapsed: Duration,
+    current_play_counted: bool,
     pub(crate) meta: Option<TrackMeta>,
     pub(crate) status: Option<SharedString>,
     focus_handle: FocusHandle,
@@ -419,6 +474,18 @@ fn shift(d: Duration, ms: i32) -> Duration {
     if ms >= 0 { d + delta } else { d.saturating_sub(delta) }
 }
 
+/// Minimum active listening time before a song counts as a play:
+/// 30 seconds for normal tracks, or half the track length for shorter songs
+/// (with a 1-second floor so rapid skipping never inflates play counts).
+fn play_count_threshold(duration: Option<Duration>) -> Duration {
+    const MAX_THRESHOLD: Duration = Duration::from_secs(30);
+    const MIN_THRESHOLD: Duration = Duration::from_secs(1);
+    match duration {
+        Some(d) if !d.is_zero() => (d / 2).min(MAX_THRESHOLD).max(MIN_THRESHOLD),
+        _ => MAX_THRESHOLD,
+    }
+}
+
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -495,6 +562,8 @@ impl MusicPlayer {
             duration: None,
             position: Duration::ZERO,
             active: false,
+            current_play_elapsed: Duration::ZERO,
+            current_play_counted: false,
             meta: None,
             status,
             focus_handle,
@@ -506,10 +575,7 @@ impl MusicPlayer {
             saving_library: false,
             library_tracks: Vec::new(),
             library_by_path: HashMap::new(),
-            view_cache: ViewCache {
-                dirty: true,
-                ..Default::default()
-            },
+            view_cache: ViewCache::default(),
             scanning_library: 0,
             search_query: String::new(),
             active_input: None,
@@ -645,12 +711,13 @@ impl MusicPlayer {
             }
             self.saved_settings = now;
         }
-        if self.library_dirty {
+        if self.library_dirty || self.saving_library {
             if let Err(err) = self.library_store.save() {
                 self.status = Some(format!("Couldn't save library: {err}").into());
                 status_changed = true;
             } else {
                 self.library_dirty = false;
+                self.saving_library = false;
             }
         }
         status_changed
@@ -718,6 +785,14 @@ impl MusicPlayer {
             self.track_ended(cx);
         } else {
             self.position = engine.position();
+            if !engine.is_paused() {
+                self.current_play_elapsed += Duration::from_millis(100);
+                if !self.current_play_counted
+                    && self.current_play_elapsed >= play_count_threshold(self.duration)
+                {
+                    self.record_current_play();
+                }
+            }
             self.update_lyric_line();
         }
         cx.notify();
@@ -874,7 +949,7 @@ impl MusicPlayer {
                 ActiveInput::Search => {
                     if !self.search_query.is_empty() {
                         self.search_query.clear();
-                        self.invalidate_view_cache();
+                        self.invalidate_search_cache();
                         self.reset_library_scroll();
                     } else {
                         self.active_input = None;
@@ -891,7 +966,7 @@ impl MusicPlayer {
             match input {
                 ActiveInput::Search => {
                     self.active_input = None;
-                    self.ensure_view_cache();
+                    self.ensure_songs_cache();
                     let visible = self.cached_visible_song_indices().to_vec();
                     if !visible.is_empty() && matches!(self.nav, NavView::Songs | NavView::Favorites)
                     {
@@ -933,7 +1008,7 @@ impl MusicPlayer {
                 buf.pop();
             }
             if is_search {
-                self.invalidate_view_cache();
+                self.invalidate_search_cache();
                 self.reset_library_scroll();
             } else {
                 self.library_dirty = true;
@@ -951,7 +1026,7 @@ impl MusicPlayer {
                     }
                 }
                 if is_search {
-                    self.invalidate_view_cache();
+                    self.invalidate_search_cache();
                     self.reset_library_scroll();
                 } else {
                     self.library_dirty = true;
@@ -982,7 +1057,7 @@ impl MusicPlayer {
                 }
                 if changed {
                     if is_search {
-                        self.invalidate_view_cache();
+                        self.invalidate_search_cache();
                         self.reset_library_scroll();
                     } else {
                         self.library_dirty = true;
@@ -1052,9 +1127,11 @@ impl MusicPlayer {
         for t in &mut self.library_tracks {
             t.thumb = None;
             t.thumb_key = None;
+            t.no_art = false;
         }
         for cached in self.library_store.tag_cache.values_mut() {
             cached.thumb_key = None;
+            cached.no_art = false;
         }
         self.invalidate_view_cache();
         self.rescan_library(cx);
@@ -1069,12 +1146,18 @@ impl MusicPlayer {
         let folders = self.library_store.folders.clone();
         let standalone = self.library_store.standalone_files.clone();
         let cache_snapshot = self.library_store.tag_cache.clone();
+        let had_cache = !cache_snapshot.is_empty();
 
         if folders.is_empty() && standalone.is_empty() {
             self.library_tracks.clear();
             self.library_by_path.clear();
-            if !self.library_store.tag_cache.is_empty() {
+            if !self.library_store.tag_cache.is_empty()
+                || !self.library_store.play_counts.is_empty()
+                || !self.library_store.last_played.is_empty()
+            {
                 self.library_store.tag_cache.clear();
+                self.library_store.play_counts.clear();
+                self.library_store.last_played.clear();
                 self.library_dirty = true;
             }
             self.invalidate_view_cache();
@@ -1119,6 +1202,7 @@ impl MusicPlayer {
                         {
                             track.apply_tags(cached.to_basic());
                             track.thumb_key = cached.thumb_key;
+                            track.no_art = cached.no_art;
                         } else {
                             uncached.push(path);
                         }
@@ -1142,10 +1226,18 @@ impl MusicPlayer {
                     this.scanning_library = this.scanning_library.saturating_sub(1);
                     return false;
                 }
-                // Prune deleted/removed files from `tag_cache` so library.json stays compact.
+                // Prune deleted/removed files from `tag_cache` and play history so
+                // library.json stays compact over time.
                 let before_cache = this.library_store.tag_cache.len();
                 this.library_store.tag_cache.retain(|p, _| seen.contains(p));
-                if this.library_store.tag_cache.len() != before_cache {
+                let before_counts = this.library_store.play_counts.len();
+                this.library_store.play_counts.retain(|p, _| seen.contains(p));
+                let before_played = this.library_store.last_played.len();
+                this.library_store.last_played.retain(|p, _| seen.contains(p));
+                if this.library_store.tag_cache.len() != before_cache
+                    || this.library_store.play_counts.len() != before_counts
+                    || this.library_store.last_played.len() != before_played
+                {
                     this.library_dirty = true;
                 }
 
@@ -1216,11 +1308,27 @@ impl MusicPlayer {
                         this.scanning_library = this.scanning_library.saturating_sub(1);
                         return false;
                     }
+                    let now_secs = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
                     for (path, tags, stamp) in parsed {
                         if let Some(stamp) = stamp {
-                            this.library_store
+                            let added_at = this
+                                .library_store
                                 .tag_cache
-                                .insert(path.clone(), CachedTags::from_basic(&tags, stamp));
+                                .get(&path)
+                                .map(CachedTags::added_timestamp)
+                                .unwrap_or_else(|| {
+                                    if had_cache && now_secs > 0 {
+                                        now_secs
+                                    } else {
+                                        stamp.0
+                                    }
+                                });
+                            this.library_store.tag_cache.insert(
+                                path.clone(),
+                                CachedTags::from_basic(&tags, stamp).with_added_at(added_at),
+                            );
                             this.library_dirty = true;
                         }
                         this.apply_tags_for_path(&path, tags);
@@ -1298,13 +1406,13 @@ impl MusicPlayer {
 
             // Phase 2b: scan remaining uncached covers in parallel, grouped by
             // `(folder, album)`. If the first track of an album lacks art, fall
-            // back to subsequent tracks in that album before giving up.
+            // back to subsequent tracks in that album before marking it art-less.
             let (album_groups, standalone_thumbs) = this
                 .read_with(cx, |this, _| {
                     let mut groups: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
                     let mut singles = Vec::new();
                     for track in &this.library_tracks {
-                        if track.thumb.is_some() {
+                        if track.thumb.is_some() || track.no_art {
                             continue;
                         }
                         match (track.path.parent(), track.album.as_ref()) {
@@ -1334,33 +1442,44 @@ impl MusicPlayer {
                         let sub = sub.to_vec();
                         cx.background_executor().spawn(async move {
                             sub.into_iter()
-                                .filter_map(|members| {
+                                .map(|members| {
                                     // Try track 1 first; if it lacks art, check remaining members.
                                     let found = members
                                         .iter()
-                                        .find_map(|p| metadata::read_thumb_with_key(p))?;
-                                    Some((members, found.0, found.1))
+                                        .find_map(|p| metadata::read_thumb_with_key(p));
+                                    (members, found)
                                 })
                                 .collect::<Vec<_>>()
                         })
                     })
                     .collect();
 
-                let mut loaded = Vec::new();
+                let mut scanned = Vec::new();
                 for task in tasks {
-                    loaded.extend(task.await);
+                    scanned.extend(task.await);
                 }
 
                 let ok = this.update(cx, |this, cx| {
                     if this.library_scan_gen != scan_gen {
                         return false;
                     }
-                    if !loaded.is_empty() {
-                        for (members, key, thumb) in loaded {
-                            for path in members {
-                                this.apply_thumb_for_path(&path, key, thumb.clone(), true);
+                    let mut any_thumb = false;
+                    for (members, found) in scanned {
+                        match found {
+                            Some((key, thumb)) => {
+                                any_thumb = true;
+                                for path in members {
+                                    this.apply_thumb_for_path(&path, key, thumb.clone(), true);
+                                }
+                            }
+                            None => {
+                                for path in members {
+                                    this.mark_no_art_for_path(&path);
+                                }
                             }
                         }
+                    }
+                    if any_thumb {
                         this.invalidate_view_cache();
                         cx.notify();
                     }
@@ -1381,28 +1500,35 @@ impl MusicPlayer {
                         let sub = sub.to_vec();
                         cx.background_executor().spawn(async move {
                             sub.into_iter()
-                                .filter_map(|p| {
-                                    let (key, thumb) = metadata::read_thumb_with_key(&p)?;
-                                    Some((p, key, thumb))
+                                .map(|p| {
+                                    let found = metadata::read_thumb_with_key(&p);
+                                    (p, found)
                                 })
                                 .collect::<Vec<_>>()
                         })
                     })
                     .collect();
 
-                let mut loaded = Vec::new();
+                let mut scanned = Vec::new();
                 for task in tasks {
-                    loaded.extend(task.await);
+                    scanned.extend(task.await);
                 }
 
                 let ok = this.update(cx, |this, cx| {
                     if this.library_scan_gen != scan_gen {
                         return false;
                     }
-                    if !loaded.is_empty() {
-                        for (path, key, thumb) in loaded {
-                            this.apply_thumb_for_path(&path, key, thumb, true);
+                    let mut any_thumb = false;
+                    for (path, found) in scanned {
+                        match found {
+                            Some((key, thumb)) => {
+                                any_thumb = true;
+                                this.apply_thumb_for_path(&path, key, thumb, true);
+                            }
+                            None => this.mark_no_art_for_path(&path),
                         }
+                    }
+                    if any_thumb {
                         this.invalidate_view_cache();
                         cx.notify();
                     }
@@ -1441,18 +1567,33 @@ impl MusicPlayer {
         if let Some(&ix) = self.library_by_path.get(path) {
             self.library_tracks[ix].thumb = Some(thumb.clone());
             self.library_tracks[ix].thumb_key = Some(key);
+            self.library_tracks[ix].no_art = false;
         }
         if persist_key
             && let Some(cached) = self.library_store.tag_cache.get_mut(path)
-            && cached.thumb_key != Some(key)
+            && (cached.thumb_key != Some(key) || cached.no_art)
         {
             cached.thumb_key = Some(key);
+            cached.no_art = false;
             self.library_dirty = true;
         }
         for qt in this_queue_matches(&mut self.tracks, path) {
             if qt.thumb.is_none() {
                 qt.thumb = Some(thumb.clone());
             }
+        }
+    }
+
+    fn mark_no_art_for_path(&mut self, path: &Path) {
+        if let Some(&ix) = self.library_by_path.get(path) {
+            self.library_tracks[ix].no_art = true;
+        }
+        if let Some(cached) = self.library_store.tag_cache.get_mut(path)
+            && (!cached.no_art || cached.thumb_key.is_some())
+        {
+            cached.no_art = true;
+            cached.thumb_key = None;
+            self.library_dirty = true;
         }
     }
 
@@ -1471,11 +1612,31 @@ impl MusicPlayer {
     }
 
     pub(crate) fn invalidate_view_cache(&mut self) {
-        self.view_cache.dirty = true;
+        self.view_cache.songs_dirty = true;
+        self.view_cache.albums_dirty = true;
+        self.view_cache.albums_filter_dirty = true;
+        self.view_cache.artists_dirty = true;
+        self.view_cache.artists_filter_dirty = true;
+        self.view_cache.playlist_dirty = true;
     }
 
-    fn ensure_view_cache(&mut self) {
-        if !self.view_cache.dirty {
+    pub(crate) fn invalidate_search_cache(&mut self) {
+        self.view_cache.songs_dirty = true;
+        self.view_cache.albums_filter_dirty = true;
+        self.view_cache.artists_filter_dirty = true;
+        self.view_cache.playlist_dirty = true;
+    }
+
+    pub(crate) fn invalidate_songs_cache(&mut self) {
+        self.view_cache.songs_dirty = true;
+    }
+
+    pub(crate) fn invalidate_playlist_cache(&mut self) {
+        self.view_cache.playlist_dirty = true;
+    }
+
+    fn ensure_songs_cache(&mut self) {
+        if !self.view_cache.songs_dirty {
             return;
         }
         let sort = self.settings.song_sort;
@@ -1497,23 +1658,108 @@ impl MusicPlayer {
             .filter(|&ix| self.library_store.favorites.contains(&self.library_tracks[ix].path))
             .collect();
 
-        let all_albums = library::group_albums(&self.library_tracks, "");
-        let filtered_albums = (!query.trim().is_empty())
-            .then(|| library::group_albums(&self.library_tracks, query));
+        self.view_cache.songs = songs;
+        self.view_cache.favorites = favorites;
+        self.view_cache.songs_dirty = false;
+    }
 
-        let all_artists = library::group_artists(&self.library_tracks, "");
-        let filtered_artists = (!query.trim().is_empty())
-            .then(|| library::group_artists(&self.library_tracks, query));
+    fn ensure_view_cache(&mut self) {
+        if matches!(self.nav, NavView::Songs | NavView::Favorites) {
+            self.ensure_songs_cache();
+        }
 
-        self.view_cache = ViewCache {
-            dirty: false,
-            songs,
-            favorites,
-            filtered_albums,
-            all_albums,
-            filtered_artists,
-            all_artists,
-        };
+        if matches!(self.nav, NavView::Albums | NavView::AlbumDetail(_)) {
+            if self.view_cache.albums_dirty {
+                self.view_cache.all_albums = library::group_albums(&self.library_tracks, "");
+                self.view_cache.albums_dirty = false;
+                self.view_cache.albums_filter_dirty = true;
+            }
+            if self.view_cache.albums_filter_dirty {
+                self.view_cache.filtered_albums = (!self.search_query.trim().is_empty())
+                    .then(|| library::group_albums(&self.library_tracks, &self.search_query));
+                self.view_cache.albums_filter_dirty = false;
+            }
+        }
+
+        if matches!(self.nav, NavView::Artists | NavView::ArtistDetail(_))
+            || self.show_auto_playlist_modal
+        {
+            if self.view_cache.artists_dirty {
+                self.view_cache.all_artists = library::group_artists(&self.library_tracks, "");
+                self.view_cache.artists_dirty = false;
+                self.view_cache.artists_filter_dirty = true;
+            }
+            if self.view_cache.artists_filter_dirty {
+                self.view_cache.filtered_artists = (!self.search_query.trim().is_empty())
+                    .then(|| library::group_artists(&self.library_tracks, &self.search_query));
+                self.view_cache.artists_filter_dirty = false;
+            }
+        }
+
+        if let NavView::Playlist(pl_ix) = self.nav {
+            let needs_rebuild = self.view_cache.playlist_dirty
+                || self
+                    .view_cache
+                    .playlist
+                    .as_ref()
+                    .is_none_or(|cached| cached.pl_ix != pl_ix);
+            if needs_rebuild {
+                self.view_cache.playlist =
+                    self.library_store.playlists.get(pl_ix).map(|playlist| {
+                        let all_paths = library::resolve_playlist_tracks(
+                            playlist,
+                            &self.library_tracks,
+                            &self.library_store,
+                        );
+                        let total_count = all_paths.len();
+                        let query = &self.search_query;
+                        let mut rows = Vec::with_capacity(all_paths.len());
+                        let mut visible_paths = Vec::with_capacity(all_paths.len());
+                        let mut total_duration = Duration::ZERO;
+                        let mut cover = None;
+
+                        for (orig_ix, path) in all_paths.iter().enumerate() {
+                            let lib_ix = self.library_by_path.get(path).copied();
+                            let matches = match lib_ix {
+                                Some(ix) => library::matches_query(&self.library_tracks[ix], query),
+                                None => {
+                                    let tmp = LibraryTrack::new(path.clone(), orig_ix);
+                                    library::matches_query(&tmp, query)
+                                }
+                            };
+                            if !matches {
+                                continue;
+                            }
+                            if let Some(ix) = lib_ix {
+                                let t = &self.library_tracks[ix];
+                                if let Some(d) = t.duration {
+                                    total_duration += d;
+                                }
+                                if cover.is_none() && t.thumb.is_some() {
+                                    cover = t.thumb.clone();
+                                }
+                            }
+                            visible_paths.push(path.clone());
+                            rows.push(PlaylistRowRef {
+                                orig_ix,
+                                lib_ix,
+                                fallback_path: path.clone(),
+                            });
+                        }
+
+                        PlaylistViewCache {
+                            pl_ix,
+                            total_count,
+                            total_duration,
+                            cover,
+                            all_paths,
+                            visible_paths,
+                            rows,
+                        }
+                    });
+                self.view_cache.playlist_dirty = false;
+            }
+        }
     }
 
     pub(crate) fn cached_visible_song_indices(&self) -> &[usize] {
@@ -1531,7 +1777,7 @@ impl MusicPlayer {
             self.settings.song_sort = sort;
             self.settings.song_sort_asc = true;
         }
-        self.invalidate_view_cache();
+        self.invalidate_songs_cache();
         self.reset_library_scroll();
         cx.notify();
     }
@@ -1541,7 +1787,7 @@ impl MusicPlayer {
             self.library_store.favorites.insert(path.to_path_buf());
         }
         self.library_dirty = true;
-        self.invalidate_view_cache();
+        self.invalidate_songs_cache();
         cx.notify();
     }
 
@@ -1600,6 +1846,7 @@ impl MusicPlayer {
             tracks: initial_tracks.unwrap_or_default(),
         });
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(ix);
         self.last_non_lyrics_view = NavView::Playlist(ix);
@@ -1625,6 +1872,7 @@ impl MusicPlayer {
             tracks: Vec::new(),
         });
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         self.show_auto_playlist_modal = false;
         self.picking_playlist_icon = None;
         self.navigate(NavView::Playlist(ix), cx);
@@ -1638,6 +1886,7 @@ impl MusicPlayer {
         {
             rule.reseed(new_seed);
             self.library_dirty = true;
+            self.invalidate_playlist_cache();
             cx.notify();
         }
     }
@@ -1655,6 +1904,7 @@ impl MusicPlayer {
         pl.tracks = resolved;
         pl.auto_rule = None;
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         cx.notify();
     }
 
@@ -1717,6 +1967,7 @@ impl MusicPlayer {
             tracks: orig.tracks,
         });
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(new_ix);
         self.last_non_lyrics_view = NavView::Playlist(new_ix);
@@ -1729,6 +1980,7 @@ impl MusicPlayer {
         }
         self.library_store.playlists.remove(ix);
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         match self.picking_playlist_icon {
             Some(cur) if cur == ix => self.picking_playlist_icon = None,
             Some(cur) if cur > ix => self.picking_playlist_icon = Some(cur - 1),
@@ -1765,6 +2017,7 @@ impl MusicPlayer {
         if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
             pl.tracks.push(path);
             self.library_dirty = true;
+            self.invalidate_playlist_cache();
             cx.notify();
         }
     }
@@ -1780,6 +2033,7 @@ impl MusicPlayer {
         {
             pl.tracks.remove(row_ix);
             self.library_dirty = true;
+            self.invalidate_playlist_cache();
             cx.notify();
         }
     }
@@ -1802,6 +2056,7 @@ impl MusicPlayer {
         let item = pl.tracks.remove(from);
         pl.tracks.insert(to, item);
         self.library_dirty = true;
+        self.invalidate_playlist_cache();
         cx.notify();
     }
 
@@ -1818,7 +2073,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn play_visible_library(&mut self, shuffle: bool, cx: &mut Context<Self>) {
-        self.ensure_view_cache();
+        self.ensure_songs_cache();
         let visible = self.cached_visible_song_indices().to_vec();
         if visible.is_empty() {
             return;
@@ -1951,7 +2206,8 @@ impl MusicPlayer {
 
         let mut uncached = Vec::new();
         for path in paths {
-            let t = self.make_queue_track(path);
+            let mut t = self.make_queue_track(path);
+            t.transient = !was_empty;
             let id = t.id;
             if !t.tags_loaded {
                 uncached.push((id, t.path.clone()));
@@ -1977,14 +2233,16 @@ impl MusicPlayer {
     /// Insert a track directly after the currently playing song and mark it to
     /// play very next. Returns the inserted index in `self.tracks`.
     pub(crate) fn queue_path_next(&mut self, path: PathBuf, cx: &mut Context<Self>) -> usize {
+        let had_current = self.current.is_some();
         let insert_at = self
             .current
             .map_or(0, |c| (c + 1).min(self.tracks.len()));
-        let track = self.make_queue_track(path);
+        let mut track = self.make_queue_track(path);
+        track.transient = had_current;
         let id = track.id;
         let need_tags = (!track.tags_loaded).then(|| (id, track.path.clone()));
         self.tracks.insert(insert_at, track);
-        if self.current.is_none() {
+        if !had_current {
             self.current = Some(insert_at);
         } else {
             self.up_next_queue.insert(0, id);
@@ -2378,7 +2636,8 @@ impl MusicPlayer {
             return;
         }
         let to = if gap > from { gap - 1 } else { gap };
-        let track = self.tracks.remove(from);
+        let mut track = self.tracks.remove(from);
+        track.transient = false;
         self.tracks.insert(to, track);
         self.current = self.current.map(|c| shifted_index(c, from, to));
         self.context_menu = None;
@@ -2502,9 +2761,30 @@ impl MusicPlayer {
             cx.notify();
             return;
         }
-        let Some(track) = self.tracks.get(ix) else {
+        if ix >= self.tracks.len() {
             return;
-        };
+        }
+
+        // Consume a one-off "Play next" / "Add to queue" track once we move on,
+        // so it doesn't linger and replay on every Repeat All loop.
+        let mut ix = ix;
+        if let Some(old) = self.current
+            && old != ix
+            && self.tracks.len() > 1
+            && self.tracks.get(old).is_some_and(|t| t.transient)
+        {
+            let removed_id = self.tracks[old].id;
+            self.history.retain(|&id| id != removed_id);
+            self.forward.retain(|&id| id != removed_id);
+            self.up_next_queue.retain(|&id| id != removed_id);
+            self.tracks.remove(old);
+            if old < ix {
+                ix -= 1;
+            }
+            self.current = None;
+        }
+
+        let track = &self.tracks[ix];
         let track_id = track.id;
         let path = track.path.clone();
         let tag_duration = track.duration;
@@ -2529,6 +2809,8 @@ impl MusicPlayer {
         self.up_next_queue.retain(|&id| id != track_id);
         self.current = Some(ix);
         self.position = Duration::ZERO;
+        self.current_play_elapsed = Duration::ZERO;
+        self.current_play_counted = false;
         self.seek_preview = None;
         if self.dragging == Some(SliderKind::Seek) {
             self.dragging = None;
@@ -2542,16 +2824,6 @@ impl MusicPlayer {
                 self.duration = duration.or(tag_duration);
                 self.active = true;
                 self.status = None;
-                let now_secs = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                *self
-                    .library_store
-                    .play_counts
-                    .entry(path.clone())
-                    .or_insert(0) += 1;
-                self.library_store.last_played.insert(path.clone(), now_secs);
-                self.library_dirty = true;
                 if same_track {
                     self.update_lyric_line();
                 } else {
@@ -2566,6 +2838,27 @@ impl MusicPlayer {
             }
         }
         cx.notify();
+    }
+
+    fn record_current_play(&mut self) {
+        if self.current_play_counted {
+            return;
+        }
+        let Some(path) = self.playing_track_path() else {
+            return;
+        };
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        *self
+            .library_store
+            .play_counts
+            .entry(path.clone())
+            .or_insert(0) += 1;
+        self.library_store.last_played.insert(path, now_secs);
+        self.current_play_counted = true;
+        self.library_dirty = true;
+        self.invalidate_playlist_cache();
     }
 
     fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -2617,6 +2910,8 @@ impl MusicPlayer {
         }
         self.active = false;
         self.position = Duration::ZERO;
+        self.current_play_elapsed = Duration::ZERO;
+        self.current_play_counted = false;
         self.seek_preview = None;
         if self.dragging == Some(SliderKind::Seek) {
             self.dragging = None;
@@ -2625,6 +2920,10 @@ impl MusicPlayer {
     }
 
     fn track_ended(&mut self, cx: &mut Context<Self>) {
+        // Ensure very short tracks (< 1s) that finish naturally still count as a play.
+        if !self.current_play_counted && self.current_play_elapsed >= Duration::from_millis(200) {
+            self.record_current_play();
+        }
         match self.current {
             Some(ix) if self.repeat == Repeat::One => self.play_index(ix, cx),
             _ => self.next(cx),
@@ -2668,7 +2967,20 @@ impl MusicPlayer {
         };
         match pick {
             Some(ix) => self.play_index(ix, cx),
-            None => self.stop(cx),
+            None => {
+                if let Some(old) = self.current
+                    && self.tracks.len() > 1
+                    && self.tracks.get(old).is_some_and(|t| t.transient)
+                {
+                    let removed_id = self.tracks[old].id;
+                    self.history.retain(|&id| id != removed_id);
+                    self.forward.retain(|&id| id != removed_id);
+                    self.up_next_queue.retain(|&id| id != removed_id);
+                    self.tracks.remove(old);
+                    self.current = Some(old.saturating_sub(1).min(self.tracks.len() - 1));
+                }
+                self.stop(cx);
+            }
         }
     }
 
@@ -3628,7 +3940,7 @@ impl Render for MusicPlayer {
                             .flex()
                             .flex_col()
                             .child(self.render_topbar(cx))
-                            .child(self.render_main_view(cx)),
+                            .child(self.render_main_view(window, cx)),
                     ),
             )
             .when_some(self.status.clone(), |d, status| {
@@ -3930,7 +4242,7 @@ fn main() {
 mod tests {
     use super::{
         AUTOSCROLL_MAX_SPEED, AUTOSCROLL_ZONE, autoscroll_velocity, format_time, gap_at,
-        natural_cmp, shifted_index,
+        natural_cmp, play_count_threshold, shifted_index,
     };
     use crate::views::eq_bar_level;
     use std::time::Duration;
@@ -4012,5 +4324,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn play_count_threshold_scales_for_short_songs() {
+        assert_eq!(
+            play_count_threshold(Some(Duration::from_secs(210))),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            play_count_threshold(Some(Duration::from_secs(20))),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            play_count_threshold(Some(Duration::from_millis(500))),
+            Duration::from_secs(1)
+        );
+        assert_eq!(play_count_threshold(None), Duration::from_secs(30));
     }
 }

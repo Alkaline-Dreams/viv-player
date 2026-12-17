@@ -9,8 +9,12 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    io::Write as _,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering as AtomicOrdering},
+    },
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -36,8 +40,14 @@ pub struct CachedTags {
     pub disc_number: Option<u32>,
     pub year: Option<u32>,
     pub duration_ms: Option<u64>,
-    /// Hash key into `%APPDATA%\V.IV Player\thumbs\<key>.jpg` when cached on disk.
+    /// Hash key into `%APPDATA%\V.IV Player\thumbs\<key>.(jpg|png)` when cached on disk.
     pub thumb_key: Option<u64>,
+    /// True once we scanned this track (or its album) and confirmed it has no cover art,
+    /// so subsequent launches don't re-open art-less albums on disk every time.
+    pub no_art: bool,
+    /// Unix timestamp (seconds) when the track was first indexed into the Library.
+    /// Preserved across re-tagging so editing metadata doesn't bump old songs to the top.
+    pub added_at: u64,
 }
 
 impl CachedTags {
@@ -54,6 +64,21 @@ impl CachedTags {
             year: tags.year,
             duration_ms: tags.duration.map(|d| d.as_millis() as u64),
             thumb_key: None,
+            no_art: false,
+            added_at: stamp.0,
+        }
+    }
+
+    pub fn with_added_at(mut self, ts: u64) -> Self {
+        self.added_at = ts;
+        self
+    }
+
+    pub fn added_timestamp(&self) -> u64 {
+        if self.added_at > 0 {
+            self.added_at
+        } else {
+            self.mtime_secs
         }
     }
 
@@ -211,7 +236,7 @@ impl AutoRule {
     pub fn description(&self) -> String {
         match self {
             AutoRule::QuickMix { limit, .. } => format!("{limit} random songs · Refresh anytime"),
-            AutoRule::RecentlyAdded { limit } => format!("Newest {limit} songs by file date"),
+            AutoRule::RecentlyAdded { limit } => format!("Newest {limit} songs added to Library"),
             AutoRule::MostPlayed { limit } => format!("Top {limit} songs by play count"),
             AutoRule::RecentlyPlayed { limit } => format!("Last {limit} songs you listened to"),
             AutoRule::Unplayed { limit, .. } => format!("Up to {limit} songs you haven't played yet"),
@@ -288,12 +313,35 @@ impl LibraryStore {
 
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::path() else { return Ok(()) };
+        self.save_to(&path)
+    }
+
+    pub(crate) fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        static SAVE_LOCK: Mutex<()> = Mutex::new(());
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_string(self).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
+        let seq = TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        let pid = std::process::id();
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("library.json");
+        let tmp = path.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
+        let write_res = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
         if let Err(err) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(err);
@@ -323,6 +371,7 @@ pub struct LibraryTrack {
     pub duration: Option<Duration>,
     pub thumb: Option<Arc<Image>>,
     pub thumb_key: Option<u64>,
+    pub no_art: bool,
     pub tags_loaded: bool,
     pub added_order: usize,
 }
@@ -345,6 +394,7 @@ impl LibraryTrack {
             duration: None,
             thumb: None,
             thumb_key: None,
+            no_art: false,
             tags_loaded: false,
             added_order,
         }
@@ -680,8 +730,11 @@ pub fn resolve_playlist_tracks(
                 .iter()
                 .enumerate()
                 .map(|(i, t)| {
-                    let mtime = store.tag_cache.get(&t.path).map_or(0, |c| c.mtime_secs);
-                    (mtime, i)
+                    let added = store
+                        .tag_cache
+                        .get(&t.path)
+                        .map_or(0, CachedTags::added_timestamp);
+                    (added, i)
                 })
                 .collect();
             items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
@@ -957,5 +1010,47 @@ mod tests {
             vec![PathBuf::from("a.flac")]
         );
         assert_eq!(available_decades(&tracks), vec![(2020, 1), (2010, 1)]);
+    }
+
+    #[test]
+    fn concurrent_library_saves_remain_valid_json() {
+        let dir = std::env::temp_dir().join(format!("viv_save_race_{}", std::process::id()));
+        let path = dir.join("library.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut store = LibraryStore::default();
+        store.favorites.insert(PathBuf::from("a.flac"));
+        store.tag_cache.insert(
+            PathBuf::from("a.flac"),
+            CachedTags {
+                mtime_secs: 100,
+                file_size: 200,
+                no_art: true,
+                added_at: 50,
+                ..Default::default()
+            },
+        );
+
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let s = store.clone();
+                let p = path.clone();
+                std::thread::spawn(move || s.save_to(&p).unwrap())
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let loaded: LibraryStore = serde_json::from_str(&raw).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(loaded, store);
+        assert!(loaded.tag_cache[&PathBuf::from("a.flac")].no_art);
+        assert_eq!(
+            loaded.tag_cache[&PathBuf::from("a.flac")].added_timestamp(),
+            50
+        );
     }
 }

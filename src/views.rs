@@ -1,27 +1,29 @@
 //! Sidebar, top search bar, Library views (Songs, Albums, Artists, Favorites,
 //! User Playlists), Queue view, 3-bar playing animation, and context menu.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent,
-    ObjectFit, Point, ScrollEvent, SharedString, Stateful, anchored, deferred, div, img,
+    ObjectFit, Point, ScrollEvent, SharedString, Stateful, Window, anchored, deferred, div, img,
     prelude::*, px, relative, rgb, uniform_list,
 };
 
 use crate::{
     ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
     MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HEIGHT, ROW_HOVER, SIDEBAR_BG, TEXT, THUMB_SIZE,
-    TRACK_BG, format_duration_long, format_time,
+    TRACK_BG, file_title, format_duration_long, format_time,
     icons::{Icon, icon},
     library::{
-        self, AlbumKey, AlbumSummary, ArtistSummary, AutoRule, LibraryTrack, PlaylistIcon,
-        SongSort, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
+        self, AlbumKey, AlbumSummary, ArtistSummary, AutoRule, PlaylistIcon, SongSort,
+        UNKNOWN_ALBUM, UNKNOWN_ARTIST,
     },
     lerp,
     settings::palette,
     thumbnail, with_alpha,
 };
+
+const SIDEBAR_WIDTH: f32 = 216.;
 
 /// Which view occupies the main content area.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +264,7 @@ impl MusicPlayer {
         };
 
         div()
-            .w(px(216.))
+            .w(px(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .flex()
@@ -508,11 +510,20 @@ impl MusicPlayer {
                     }
                     NavView::Playlist(ix) => {
                         let pl = self.library_store.playlists.get(*ix);
+                        let cached_count = self
+                            .view_cache
+                            .playlist
+                            .as_ref()
+                            .filter(|c| c.pl_ix == *ix)
+                            .map(|c| c.total_count);
                         (
                             pl.map_or("Playlist", |p| p.name.as_str()),
                             pl.map(|p| {
                                 if p.auto_rule.is_some() {
-                                    "Auto".to_string()
+                                    match cached_count {
+                                        Some(n) => format!("Auto · {n}"),
+                                        None => "Auto".to_string(),
+                                    }
                                 } else {
                                     format!("{}", p.tracks.len())
                                 }
@@ -624,7 +635,7 @@ impl MusicPlayer {
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 this.search_query.clear();
-                                this.invalidate_view_cache();
+                                this.invalidate_search_cache();
                                 this.reset_library_scroll();
                                 cx.stop_propagation();
                                 cx.notify();
@@ -709,13 +720,13 @@ impl MusicPlayer {
             )
     }
 
-    pub(crate) fn render_main_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_main_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.nav {
             NavView::Songs => self.render_songs_view(false, cx),
             NavView::Favorites => self.render_songs_view(true, cx),
-            NavView::Albums => self.render_albums_grid(cx),
+            NavView::Albums => self.render_albums_grid(window, cx),
             NavView::AlbumDetail(key) => self.render_album_detail(key.clone(), cx),
-            NavView::Artists => self.render_artists_grid(cx),
+            NavView::Artists => self.render_artists_grid(window, cx),
             NavView::ArtistDetail(key) => self.render_artist_detail(key.clone(), cx),
             NavView::Playlist(ix) => self.render_user_playlist(*ix, cx),
             NavView::Queue => self.render_queue(cx),
@@ -1135,7 +1146,7 @@ impl MusicPlayer {
         .into_any_element()
     }
 
-    fn render_albums_grid(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_albums_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
@@ -1151,8 +1162,7 @@ impl MusicPlayer {
         const CARD_W: f32 = 164.;
         const GAP: f32 = 14.;
         const PAD_X: f32 = 20.;
-        let view_w = f32::from(self.grid_scroll.0.borrow().base_handle.bounds().size.width);
-        let usable = if view_w > 100. { view_w } else { 740. };
+        let usable = (f32::from(window.viewport_size().width) - SIDEBAR_WIDTH).max(200.);
         let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
 
@@ -1160,7 +1170,7 @@ impl MusicPlayer {
             "albums-grid",
             row_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let albums = this.view_cache.visible_albums().to_vec();
+                let albums = this.view_cache.visible_albums();
                 range
                     .map(|row| {
                         let start = row * cols;
@@ -1174,9 +1184,7 @@ impl MusicPlayer {
                             .flex()
                             .items_start()
                             .gap(px(GAP))
-                            .children((start..end).map(|ix| {
-                                this.render_album_card(ix, albums[ix].clone(), cx)
-                            }))
+                            .children((start..end).map(|ix| render_album_card(ix, &albums[ix], cx)))
                     })
                     .collect()
             }),
@@ -1188,88 +1196,6 @@ impl MusicPlayer {
             cx.notify();
         }))
         .into_any_element()
-    }
-
-    fn render_album_card(
-        &self,
-        ix: usize,
-        album: AlbumSummary,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let key = album.key.clone();
-        let play_indices = album.track_indices.clone();
-        let subtitle = match album.year {
-            Some(y) => format!("{} · {y}", album.artist),
-            None => album.artist.to_string(),
-        };
-
-        let cover = div()
-            .relative()
-            .size(px(144.))
-            .rounded_lg()
-            .overflow_hidden()
-            .border_1()
-            .border_color(with_alpha(0xffffff, 0.06))
-            .bg(rgb(TRACK_BG))
-            .map(|d| match album.thumb {
-                Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
-                None => d
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::Disc, 44., DIM)),
-            })
-            .child(
-                div()
-                    .id(("album-quick-play", ix))
-                    .absolute()
-                    .bottom(px(8.))
-                    .right(px(8.))
-                    .size(px(30.))
-                    .rounded_full()
-                    .bg(rgb(palette().accent))
-                    .hover(|s| s.bg(rgb(palette().hover)))
-                    .shadow_md()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::Play, 14., 0xffffff))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.play_library_list(&play_indices, 0, cx);
-                    })),
-            );
-
-        div()
-            .id(("album-card", ix))
-            .w(px(164.))
-            .flex_none()
-            .p_2p5()
-            .rounded_xl()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(with_alpha(TRACK_BG, 0.7))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(ROW_HOVER)))
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .child(cover)
-            .child(
-                div()
-                    .truncate()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(album.title),
-            )
-            .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.navigate(NavView::AlbumDetail(key.clone()), cx);
-            }))
     }
 
     fn render_album_detail(&self, key: AlbumKey, cx: &mut Context<Self>) -> AnyElement {
@@ -1406,7 +1332,7 @@ impl MusicPlayer {
             .into_any_element()
     }
 
-    fn render_artists_grid(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_artists_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
@@ -1422,8 +1348,7 @@ impl MusicPlayer {
         const CARD_W: f32 = 228.;
         const GAP: f32 = 12.;
         const PAD_X: f32 = 20.;
-        let view_w = f32::from(self.grid_scroll.0.borrow().base_handle.bounds().size.width);
-        let usable = if view_w > 100. { view_w } else { 740. };
+        let usable = (f32::from(window.viewport_size().width) - SIDEBAR_WIDTH).max(200.);
         let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
 
@@ -1431,7 +1356,7 @@ impl MusicPlayer {
             "artists-grid",
             row_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let artists = this.view_cache.visible_artists().to_vec();
+                let artists = this.view_cache.visible_artists();
                 range
                     .map(|row| {
                         let start = row * cols;
@@ -1445,9 +1370,7 @@ impl MusicPlayer {
                             .flex()
                             .items_start()
                             .gap(px(GAP))
-                            .children((start..end).map(|ix| {
-                                this.render_artist_card(ix, artists[ix].clone(), cx)
-                            }))
+                            .children((start..end).map(|ix| render_artist_card(ix, &artists[ix], cx)))
                     })
                     .collect()
             }),
@@ -1459,72 +1382,6 @@ impl MusicPlayer {
             cx.notify();
         }))
         .into_any_element()
-    }
-
-    fn render_artist_card(
-        &self,
-        ix: usize,
-        artist: ArtistSummary,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let key = artist.key.clone();
-        let tracks_count = artist.track_indices.len();
-        let subtitle = format!(
-            "{} {} · {} {}",
-            artist.album_count,
-            if artist.album_count == 1 { "album" } else { "albums" },
-            tracks_count,
-            if tracks_count == 1 { "song" } else { "songs" }
-        );
-
-        div()
-            .id(("artist-card", ix))
-            .w(px(228.))
-            .p_3()
-            .rounded_xl()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(ROW_HOVER)))
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .size(px(48.))
-                    .flex_none()
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(rgb(TRACK_BG))
-                    .map(|d| match artist.thumb {
-                        Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
-                        None => d
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::Users, 22., DIM)),
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(artist.name),
-                    )
-                    .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.navigate(NavView::ArtistDetail(key.clone()), cx);
-            }))
     }
 
     fn render_artist_detail(&self, key: String, cx: &mut Context<Self>) -> AnyElement {
@@ -1657,6 +1514,14 @@ impl MusicPlayer {
         let Some(playlist) = self.library_store.playlists.get(pl_ix) else {
             return empty_placeholder(Icon::ListMusic, "Playlist not found", "");
         };
+        let Some(cached) = self
+            .view_cache
+            .playlist
+            .as_ref()
+            .filter(|c| c.pl_ix == pl_ix)
+        else {
+            return empty_placeholder(Icon::ListMusic, "Playlist not found", "");
+        };
 
         let p = palette();
         let is_auto = playlist.auto_rule.is_some();
@@ -1668,25 +1533,11 @@ impl MusicPlayer {
         let pl_icon = playlist.icon;
         let picking_icon = self.picking_playlist_icon == Some(pl_ix);
 
-        let effective_paths =
-            library::resolve_playlist_tracks(playlist, &self.library_tracks, &self.library_store);
+        let count = cached.total_count;
+        let total_dur = cached.total_duration;
+        let cover = cached.cover.clone();
+        let row_count = cached.rows.len();
 
-        let resolved: Vec<(usize, LibraryTrack)> = effective_paths
-            .iter()
-            .enumerate()
-            .map(|(row_ix, path)| {
-                let track = self
-                    .library_by_path
-                    .get(path)
-                    .map(|&ix| self.library_tracks[ix].clone())
-                    .unwrap_or_else(|| LibraryTrack::new(path.clone(), row_ix));
-                (row_ix, track)
-            })
-            .filter(|(_, t)| library::matches_query(t, &self.search_query))
-            .collect();
-
-        let total_dur: Duration = resolved.iter().filter_map(|(_, t)| t.duration).sum();
-        let cover = resolved.iter().find_map(|(_, t)| t.thumb.clone());
         let editing = self.active_input == Some(ActiveInput::PlaylistName(pl_ix));
         let title_str = if editing {
             format!("{}|", playlist.name)
@@ -1695,7 +1546,6 @@ impl MusicPlayer {
         } else {
             playlist.name.clone()
         };
-        let count = effective_paths.len();
         let mut meta_parts = vec![format!(
             "{count} {}",
             if count == 1 { "song" } else { "songs" }
@@ -1707,9 +1557,6 @@ impl MusicPlayer {
             meta_parts.push(desc);
         }
         let meta_line = meta_parts.join(" · ");
-
-        let all_paths = effective_paths.clone();
-        let shuffle_paths = effective_paths.clone();
 
         let cover_tile = div()
             .id("pl-hero-icon-tile")
@@ -1849,22 +1696,33 @@ impl MusicPlayer {
                                     .flex_wrap()
                                     .items_center()
                                     .gap_2()
-                                    .when(!effective_paths.is_empty(), |d| {
+                                    .when(count > 0, |d| {
                                         d.child(
                                             action_btn("pl-play", Icon::Play, "Play", true)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.play_paths_list(&all_paths, 0, false, cx);
+                                                    if let Some(paths) = this
+                                                        .view_cache
+                                                        .playlist
+                                                        .as_ref()
+                                                        .filter(|c| c.pl_ix == pl_ix)
+                                                        .map(|c| c.all_paths.clone())
+                                                    {
+                                                        this.play_paths_list(&paths, 0, false, cx);
+                                                    }
                                                 })),
                                         )
                                         .child(
                                             action_btn("pl-shuffle", Icon::Shuffle, "Shuffle", false)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.play_paths_list(
-                                                        &shuffle_paths,
-                                                        0,
-                                                        true,
-                                                        cx,
-                                                    );
+                                                    if let Some(paths) = this
+                                                        .view_cache
+                                                        .playlist
+                                                        .as_ref()
+                                                        .filter(|c| c.pl_ix == pl_ix)
+                                                        .map(|c| c.all_paths.clone())
+                                                    {
+                                                        this.play_paths_list(&paths, 0, true, cx);
+                                                    }
                                                 })),
                                         )
                                     })
@@ -1912,8 +1770,8 @@ impl MusicPlayer {
             )
             .children(icon_picker_bar);
 
-        if resolved.is_empty() {
-            let (empty_title, empty_hint) = if effective_paths.is_empty() {
+        if row_count == 0 {
+            let (empty_title, empty_hint) = if count == 0 {
                 if is_auto {
                     (
                         "No songs match this auto-playlist yet",
@@ -1942,21 +1800,41 @@ impl MusicPlayer {
         }
 
         let can_reorder = !is_auto && self.search_query.trim().is_empty();
-        let row_count = resolved.len();
         let digits = row_count.max(1).ilog10() + 1;
         let num_width = (digits as f32 * 9.).max(20.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
-        let play_paths: Vec<PathBuf> = resolved.iter().map(|(_, t)| t.path.clone()).collect();
 
         let list = uniform_list(
             "user-playlist-list",
             row_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let Some(cached) = this
+                    .view_cache
+                    .playlist
+                    .as_ref()
+                    .filter(|c| c.pl_ix == pl_ix)
+                else {
+                    return Vec::new();
+                };
                 range
-                    .map(|vis_ix| {
-                        let (orig_ix, ref track) = resolved[vis_ix];
-                        let path = track.path.clone();
+                    .filter_map(|vis_ix| {
+                        let row = cached.rows.get(vis_ix)?;
+                        let orig_ix = row.orig_ix;
+                        let lib_track = row.lib_ix.and_then(|ix| this.library_tracks.get(ix));
+                        let path = lib_track
+                            .map(|t| t.path.clone())
+                            .unwrap_or_else(|| row.fallback_path.clone());
+                        let title: SharedString = lib_track
+                            .map(|t| t.title.clone())
+                            .unwrap_or_else(|| file_title(&path).into());
+                        let artist_opt = lib_track.and_then(|t| t.artist.clone());
+                        let display_artist = lib_track
+                            .map(|t| t.display_artist().to_string())
+                            .unwrap_or_else(|| UNKNOWN_ARTIST.to_string());
+                        let thumb = lib_track.and_then(|t| t.thumb.clone());
+                        let duration = lib_track.and_then(|t| t.duration);
+
                         let is_current = playing_path.as_deref() == Some(path.as_path());
                         let is_fav = this.library_store.favorites.contains(&path);
                         let dragging_from = this
@@ -1987,148 +1865,170 @@ impl MusicPlayer {
 
                         let right_path = path.clone();
                         let fav_path = path.clone();
-                        let click_paths = play_paths.clone();
 
-                        div()
-                            .id(("upl-row", vis_ix))
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .w_full()
-                            .h(px(ROW_HEIGHT))
-                            .pl_3()
-                            .pr_4()
-                            .cursor_pointer()
-                            .when(is_current, |d| d.bg(rgb(palette().row_active)))
-                            .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
-                            .when(dragging_from == Some(vis_ix), |d| d.opacity(0.35))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    this.open_context_menu(
-                                        ContextTarget::Library {
-                                            path: right_path.clone(),
-                                            playlist_row: (!is_auto).then_some((pl_ix, orig_ix)),
-                                        },
-                                        ev.position,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(num_width))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
-                                    .text_color(rgb(if is_current {
-                                        palette().accent
-                                    } else {
-                                        MUTED
-                                    }))
-                                    .map(|d| match marker {
-                                        Some(Icon::Play) => {
-                                            d.child(playing_marker(anim_t, palette().accent))
-                                        }
-                                        Some(m) => d.child(icon(m, 14., palette().accent)),
-                                        None => d.child(SharedString::from(format!("{}", orig_ix + 1))),
-                                    }),
-                            )
-                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_color(rgb(if is_current {
-                                                palette().hover
-                                            } else {
-                                                TEXT
-                                            }))
-                                            .when(is_current, |d| {
-                                                d.font_weight(gpui::FontWeight::SEMIBOLD)
-                                            })
-                                            .child(track.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_sm()
-                                            .text_color(rgb(MUTED))
-                                            .child(track.display_artist().to_string()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id(("fav-upl", vis_ix))
-                                    .size(px(26.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .hover(|s| s.bg(rgb(BUTTON)))
-                                    .child(icon(
-                                        if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                                        14.,
-                                        if is_fav { palette().accent } else { DIM },
-                                    ))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                        Some(
+                            div()
+                                .id(("upl-row", vis_ix))
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .w_full()
+                                .h(px(ROW_HEIGHT))
+                                .pl_3()
+                                .pr_4()
+                                .cursor_pointer()
+                                .when(is_current, |d| d.bg(rgb(palette().row_active)))
+                                .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
+                                .when(dragging_from == Some(vis_ix), |d| d.opacity(0.35))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                        this.open_context_menu(
+                                            ContextTarget::Library {
+                                                path: right_path.clone(),
+                                                playlist_row: (!is_auto)
+                                                    .then_some((pl_ix, orig_ix)),
+                                            },
+                                            ev.position,
+                                            cx,
+                                        );
                                         cx.stop_propagation();
-                                        this.toggle_favorite_path(&fav_path, cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .w(px(46.))
-                                    .flex_none()
-                                    .text_right()
-                                    .text_sm()
-                                    .text_color(rgb(MUTED))
-                                    .child(track.duration.map(format_time).unwrap_or_default()),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.play_paths_list(&click_paths, vis_ix, false, cx);
-                            }))
-                            .when_some(indicator, |d, at_top| {
-                                d.child(
+                                    }),
+                                )
+                                .child(
                                     div()
-                                        .absolute()
-                                        .left(px(12.))
-                                        .right(px(12.))
-                                        .h(px(2.))
+                                        .w(px(num_width))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_sm()
+                                        .text_color(rgb(if is_current {
+                                            palette().accent
+                                        } else {
+                                            MUTED
+                                        }))
+                                        .map(|d| match marker {
+                                            Some(Icon::Play) => {
+                                                d.child(playing_marker(anim_t, palette().accent))
+                                            }
+                                            Some(m) => d.child(icon(m, 14., palette().accent)),
+                                            None => {
+                                                d.child(SharedString::from(format!("{}", orig_ix + 1)))
+                                            }
+                                        }),
+                                )
+                                .child(thumbnail(thumb, THUMB_SIZE))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_color(rgb(if is_current {
+                                                    palette().hover
+                                                } else {
+                                                    TEXT
+                                                }))
+                                                .when(is_current, |d| {
+                                                    d.font_weight(gpui::FontWeight::SEMIBOLD)
+                                                })
+                                                .child(title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_sm()
+                                                .text_color(rgb(MUTED))
+                                                .child(display_artist),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id(("fav-upl", vis_ix))
+                                        .size(px(26.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .rounded_full()
-                                        .bg(rgb(palette().accent))
-                                        .map(|l| if at_top { l.top(px(-1.)) } else { l.bottom(px(-1.)) }),
+                                        .hover(|s| s.bg(rgb(BUTTON)))
+                                        .child(icon(
+                                            if is_fav {
+                                                Icon::HeartFilled
+                                            } else {
+                                                Icon::Heart
+                                            },
+                                            14.,
+                                            if is_fav { palette().accent } else { DIM },
+                                        ))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_favorite_path(&fav_path, cx);
+                                        })),
                                 )
-                            })
-                            .when(can_reorder, |d| {
-                                d.on_drag(
-                                    DraggedTrack {
-                                        ix: vis_ix,
-                                        title: track.title.clone(),
-                                        artist: track.artist.clone(),
-                                        grab: Point::default(),
-                                    },
-                                    |dragged, grab, _, cx| {
-                                        let mut card = dragged.clone();
-                                        card.grab = grab;
-                                        cx.new(|_| card)
-                                    },
+                                .child(
+                                    div()
+                                        .w(px(46.))
+                                        .flex_none()
+                                        .text_right()
+                                        .text_sm()
+                                        .text_color(rgb(MUTED))
+                                        .child(duration.map(format_time).unwrap_or_default()),
                                 )
-                            })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(paths) = this
+                                        .view_cache
+                                        .playlist
+                                        .as_ref()
+                                        .filter(|c| c.pl_ix == pl_ix)
+                                        .map(|c| c.visible_paths.clone())
+                                    {
+                                        this.play_paths_list(&paths, vis_ix, false, cx);
+                                    }
+                                }))
+                                .when_some(indicator, |d, at_top| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .left(px(12.))
+                                            .right(px(12.))
+                                            .h(px(2.))
+                                            .rounded_full()
+                                            .bg(rgb(palette().accent))
+                                            .map(|l| {
+                                                if at_top {
+                                                    l.top(px(-1.))
+                                                } else {
+                                                    l.bottom(px(-1.))
+                                                }
+                                            }),
+                                    )
+                                })
+                                .when(can_reorder, |d| {
+                                    d.on_drag(
+                                        DraggedTrack {
+                                            ix: vis_ix,
+                                            title,
+                                            artist: artist_opt,
+                                            grab: Point::default(),
+                                        },
+                                        |dragged, grab, _, cx| {
+                                            let mut card = dragged.clone();
+                                            card.grab = grab;
+                                            cx.new(|_| card)
+                                        },
+                                    )
+                                }),
+                        )
                     })
                     .collect()
             }),
@@ -3492,6 +3392,152 @@ impl MusicPlayer {
             .into_any_element(),
         )
     }
+}
+
+fn render_album_card(
+    ix: usize,
+    album: &AlbumSummary,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = album.key.clone();
+    let play_indices = album.track_indices.clone();
+    let subtitle = match album.year {
+        Some(y) => format!("{} · {y}", album.artist),
+        None => album.artist.to_string(),
+    };
+
+    let cover = div()
+        .relative()
+        .size(px(144.))
+        .rounded_lg()
+        .overflow_hidden()
+        .border_1()
+        .border_color(with_alpha(0xffffff, 0.06))
+        .bg(rgb(TRACK_BG))
+        .map(|d| match album.thumb.clone() {
+            Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+            None => d
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::Disc, 44., DIM)),
+        })
+        .child(
+            div()
+                .id(("album-quick-play", ix))
+                .absolute()
+                .bottom(px(8.))
+                .right(px(8.))
+                .size(px(30.))
+                .rounded_full()
+                .bg(rgb(palette().accent))
+                .hover(|s| s.bg(rgb(palette().hover)))
+                .shadow_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::Play, 14., 0xffffff))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.play_library_list(&play_indices, 0, cx);
+                })),
+        );
+
+    div()
+        .id(("album-card", ix))
+        .w(px(164.))
+        .flex_none()
+        .p_2p5()
+        .rounded_xl()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(with_alpha(TRACK_BG, 0.7))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(ROW_HOVER)))
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(cover)
+        .child(
+            div()
+                .truncate()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(album.title.clone()),
+        )
+        .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.navigate(NavView::AlbumDetail(key.clone()), cx);
+        }))
+}
+
+fn render_artist_card(
+    ix: usize,
+    artist: &ArtistSummary,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = artist.key.clone();
+    let tracks_count = artist.track_indices.len();
+    let subtitle = format!(
+        "{} {} · {} {}",
+        artist.album_count,
+        if artist.album_count == 1 { "album" } else { "albums" },
+        tracks_count,
+        if tracks_count == 1 { "song" } else { "songs" }
+    );
+
+    div()
+        .id(("artist-card", ix))
+        .w(px(228.))
+        .p_3()
+        .rounded_xl()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(Hsla::from(rgb(TRACK_BG)))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(ROW_HOVER)))
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .size(px(48.))
+                .flex_none()
+                .rounded_full()
+                .overflow_hidden()
+                .bg(rgb(TRACK_BG))
+                .map(|d| match artist.thumb.clone() {
+                    Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+                    None => d
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::Users, 22., DIM)),
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(artist.name.clone()),
+                )
+                .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle)),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.navigate(NavView::ArtistDetail(key.clone()), cx);
+        }))
 }
 
 fn info_section(title: &'static str) -> Div {

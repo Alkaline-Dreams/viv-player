@@ -6,14 +6,20 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    hash::{DefaultHasher, Hash, Hasher},
+    io::Cursor,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering as AtomicOrdering},
+    },
     time::Duration,
 };
 
 use gpui::{Image, ImageFormat};
-use image::{ImageEncoder as _, codecs::jpeg::JpegEncoder};
+use image::{
+    AnimationDecoder as _, ImageEncoder as _,
+    codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngEncoder},
+};
 use lofty::{
     config::ParseOptions, file::FileType, picture::PictureType, prelude::*, probe::Probe,
     tag::ItemKey,
@@ -342,7 +348,7 @@ fn cached(
     thumb
 }
 
-/// Directory holding persisted 96x96 JPEG thumbnails (`%APPDATA%\V.IV Player\thumbs\`).
+/// Directory holding persisted 96x96 thumbnails (`%APPDATA%\V.IV Player\thumbs\`).
 fn thumbs_dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
@@ -351,23 +357,41 @@ fn thumbs_dir() -> Option<PathBuf> {
     Some(base.join("V.IV Player").join("thumbs"))
 }
 
-fn disk_thumb_path(hash: u64) -> Option<PathBuf> {
-    Some(thumbs_dir()?.join(format!("{hash:016x}.jpg")))
+fn disk_thumb_path(hash: u64, ext: &str) -> Option<PathBuf> {
+    Some(thumbs_dir()?.join(format!("{hash:016x}.{ext}")))
+}
+
+fn read_disk_thumb(hash: u64) -> Option<Arc<Image>> {
+    if let Some(path) = disk_thumb_path(hash, "jpg")
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        return Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)));
+    }
+    if let Some(path) = disk_thumb_path(hash, "png")
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        return Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+    }
+    None
 }
 
 /// Load a previously saved thumbnail straight from the disk cache without
 /// touching the original audio file or decoding/resizing pixels.
 pub fn load_disk_thumb(hash: u64) -> Option<Arc<Image>> {
     cached(ThumbKey::Picture(hash), || {
-        let path = disk_thumb_path(hash)?;
-        let bytes = std::fs::read(path).ok()?;
-        Some((hash, Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))))
+        let img = read_disk_thumb(hash)?;
+        Some((hash, img))
     })
     .map(|(_, img)| img)
 }
 
-fn save_disk_thumb(hash: u64, jpeg: &[u8]) {
-    let Some(path) = disk_thumb_path(hash) else {
+fn save_disk_thumb(hash: u64, img: &Image) {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let ext = match img.format {
+        ImageFormat::Png => "png",
+        _ => "jpg",
+    };
+    let Some(path) = disk_thumb_path(hash, ext) else {
         return;
     };
     if path.exists() {
@@ -376,8 +400,10 @@ fn save_disk_thumb(hash: u64, jpeg: &[u8]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension("jpg.tmp");
-    if std::fs::write(&tmp, jpeg).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+    let seq = TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    let pid = std::process::id();
+    let tmp = path.with_file_name(format!("{hash:016x}.{pid}.{seq}.tmp"));
+    if std::fs::write(&tmp, &img.bytes).is_ok() && std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -390,7 +416,10 @@ pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jpg") {
+        if !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("jpg" | "png")
+        ) {
             continue;
         }
         let stem = path.file_stem().and_then(|s| s.to_str());
@@ -403,10 +432,17 @@ pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
     }
 }
 
+/// Deterministic 64-bit FNV-1a hash so disk thumbnail filenames stay stable
+/// across Rust compiler upgrades.
 fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut h = OFFSET;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
 }
 
 /// A small square thumbnail of encoded image bytes (cropped to fill),
@@ -414,13 +450,11 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
 fn thumbnail_with_key(bytes: &[u8]) -> Option<(u64, Arc<Image>)> {
     let hash = hash_bytes(bytes);
     cached(ThumbKey::Picture(hash), || {
-        if let Some(path) = disk_thumb_path(hash)
-            && let Ok(jpg) = std::fs::read(path)
-        {
-            return Some((hash, Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg))));
+        if let Some(img) = read_disk_thumb(hash) {
+            return Some((hash, img));
         }
         let img = make_thumbnail(bytes)?;
-        save_disk_thumb(hash, &img.bytes);
+        save_disk_thumb(hash, &img);
         Some((hash, img))
     })
 }
@@ -438,7 +472,11 @@ fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     if let Some(hit) = COVERS.lock().unwrap().get(&key) {
         return hit.map(|(_, img)| img);
     }
-    let img = make_square_jpeg(bytes, COVER_PX, 88)?;
+    let img = if is_small_animated_gif(bytes) {
+        Arc::new(Image::from_bytes(ImageFormat::Gif, bytes.to_vec()))
+    } else {
+        make_square_image(bytes, COVER_PX, 88)?
+    };
     COVERS
         .lock()
         .unwrap()
@@ -446,11 +484,21 @@ fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     Some(img)
 }
 
-fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
-    make_square_jpeg(bytes, THUMB_PX, 85)
+fn is_small_animated_gif(bytes: &[u8]) -> bool {
+    const MAX_GIF_BYTES: usize = 4 * 1024 * 1024;
+    if bytes.len() > MAX_GIF_BYTES || !bytes.starts_with(b"GIF8") {
+        return false;
+    }
+    GifDecoder::new(Cursor::new(bytes))
+        .ok()
+        .is_some_and(|d| d.into_frames().take(2).count() > 1)
 }
 
-fn make_square_jpeg(bytes: &[u8], target_px: u32, quality: u8) -> Option<Arc<Image>> {
+fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+    make_square_image(bytes, THUMB_PX, 85)
+}
+
+fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<Arc<Image>> {
     let full = image::load_from_memory(bytes).ok()?;
     let (w, h) = (full.width(), full.height());
     let side = w.min(h);
@@ -463,15 +511,35 @@ fn make_square_jpeg(bytes: &[u8], target_px: u32, quality: u8) -> Option<Arc<Ima
         full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
     };
     let out_px = side.min(target_px);
-    let small = if side > out_px {
-        cropped.thumbnail_exact(out_px, out_px).to_rgb8()
+    let resized = if side > out_px {
+        cropped.thumbnail_exact(out_px, out_px)
     } else {
-        cropped.to_rgb8()
+        cropped
     };
+
+    // Preserve transparency as PNG when the image actually uses alpha; otherwise
+    // encode opaque covers as compact JPEG.
+    if resized.color().has_alpha() {
+        let rgba = resized.to_rgba8();
+        if rgba.pixels().any(|p| p.0[3] < 255) {
+            let mut png = Vec::with_capacity(8192);
+            PngEncoder::new(&mut png)
+                .write_image(
+                    rgba.as_raw(),
+                    out_px,
+                    out_px,
+                    image::ExtendedColorType::Rgba8,
+                )
+                .ok()?;
+            return Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+        }
+    }
+
+    let rgb = resized.to_rgb8();
     let mut jpg = Vec::with_capacity(4096);
-    JpegEncoder::new_with_quality(&mut jpg, quality)
+    JpegEncoder::new_with_quality(&mut jpg, jpeg_quality)
         .write_image(
-            small.as_raw(),
+            rgb.as_raw(),
             out_px,
             out_px,
             image::ExtendedColorType::Rgb8,
@@ -503,7 +571,7 @@ fn non_empty(value: Option<std::borrow::Cow<'_, str>>) -> Option<String> {
 /// Look for a conventional cover image next to the track.
 fn folder_cover_path(track: &Path) -> Option<PathBuf> {
     const NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart"];
-    const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+    const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
 
     let dir = track.parent()?;
     let mut candidates: Vec<_> = std::fs::read_dir(dir)
@@ -648,5 +716,20 @@ mod tests {
         assert_eq!(info.channels, Some(1));
         assert_eq!(info.bit_depth, Some(16));
         assert!(info.file_size_bytes.is_some_and(|n| n > 16_000));
+    }
+
+    #[test]
+    fn transparent_png_preserves_alpha_and_stable_hash() {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 120, 220, 128]))
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+
+        let img = make_square_image(&bytes, THUMB_PX, 85).expect("transparent thumb");
+        assert_eq!(img.format, ImageFormat::Png);
+        let decoded = image::load_from_memory(&img.bytes).unwrap().to_rgba8();
+        assert_eq!(decoded.get_pixel(0, 0).0[3], 128);
+        assert_eq!(hash_bytes(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(hash_bytes(b"foobar"), 0x8594_4171_f739_67e8);
     }
 }
