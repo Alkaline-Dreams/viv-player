@@ -36,6 +36,8 @@ pub struct CachedTags {
     pub disc_number: Option<u32>,
     pub year: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// Hash key into `%APPDATA%\V.IV Player\thumbs\<key>.jpg` when cached on disk.
+    pub thumb_key: Option<u64>,
 }
 
 impl CachedTags {
@@ -51,6 +53,7 @@ impl CachedTags {
             disc_number: tags.disc_number,
             year: tags.year,
             duration_ms: tags.duration.map(|d| d.as_millis() as u64),
+            thumb_key: None,
         }
     }
 
@@ -163,6 +166,7 @@ pub struct LibraryTrack {
     pub year: Option<u32>,
     pub duration: Option<Duration>,
     pub thumb: Option<Arc<Image>>,
+    pub thumb_key: Option<u64>,
     pub tags_loaded: bool,
     pub added_order: usize,
 }
@@ -184,6 +188,7 @@ impl LibraryTrack {
             year: None,
             duration: None,
             thumb: None,
+            thumb_key: None,
             tags_loaded: false,
             added_order,
         }
@@ -233,24 +238,20 @@ pub enum SongSort {
     Added,
 }
 
-/// Case-insensitive natural sort ("2 - Track" before "10 - Track").
+/// Zero-allocation case-insensitive natural sort ("2 - Track" before "10 - Track").
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
-    while let (Some(&ac), Some(&bc)) = (ai.peek(), bi.peek()) {
+    let (mut ra, mut rb) = (a, b);
+    while let (Some(ac), Some(bc)) = (ra.chars().next(), rb.chars().next()) {
         if ac.is_ascii_digit() && bc.is_ascii_digit() {
-            let take_digits = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                let mut s = String::new();
-                while let Some(&c) = it.peek() {
-                    if c.is_ascii_digit() {
-                        s.push(c);
-                        it.next();
-                    } else {
-                        break;
-                    }
-                }
-                s
-            };
-            let (da, db) = (take_digits(&mut ai), take_digits(&mut bi));
+            let na = ra
+                .bytes()
+                .position(|b| !b.is_ascii_digit())
+                .unwrap_or(ra.len());
+            let nb = rb
+                .bytes()
+                .position(|b| !b.is_ascii_digit())
+                .unwrap_or(rb.len());
+            let (da, db) = (&ra[..na], &rb[..nb]);
             let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
             let ord = ta
                 .len()
@@ -260,16 +261,18 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             if ord != Ordering::Equal {
                 return ord;
             }
+            ra = &ra[na..];
+            rb = &rb[nb..];
         } else {
             let ord = ac.to_ascii_lowercase().cmp(&bc.to_ascii_lowercase());
             if ord != Ordering::Equal {
                 return ord;
             }
-            ai.next();
-            bi.next();
+            ra = &ra[ac.len_utf8()..];
+            rb = &rb[bc.len_utf8()..];
         }
     }
-    ai.peek().is_some().cmp(&bi.peek().is_some())
+    (!ra.is_empty()).cmp(&!rb.is_empty())
 }
 
 /// Album-tracklist comparator: disc #, then track #, then natural title.

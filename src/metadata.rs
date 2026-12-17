@@ -5,7 +5,7 @@
 //! folder (cover.jpg, folder.png, ...).
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
@@ -13,10 +13,7 @@ use std::{
 };
 
 use gpui::{Image, ImageFormat};
-use image::{
-    ImageEncoder as _,
-    codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder},
-};
+use image::{ImageEncoder as _, codecs::jpeg::JpegEncoder};
 use lofty::{
     config::ParseOptions, file::FileType, picture::PictureType, prelude::*, probe::Probe,
     tag::ItemKey,
@@ -97,16 +94,17 @@ fn extract_text_tags(file: &lofty::file::TaggedFile) -> BasicTags {
 }
 
 /// Fast thumbnail-only read for tracks whose text tags were already cached
-/// in `library.json` (skips decoding audio stream properties).
-pub fn read_thumb_only(path: &Path) -> Option<Arc<Image>> {
+/// in `library.json` (skips decoding audio stream properties). Returns both
+/// the content hash (for persistent disk caching) and the image.
+pub fn read_thumb_with_key(path: &Path) -> Option<(u64, Arc<Image>)> {
     let file = Probe::open(path)
         .ok()
         .map(|p| p.options(ParseOptions::new().read_properties(false)))
         .and_then(|p| p.read().ok());
-    file.as_ref()
-        .and_then(best_picture)
-        .and_then(|pic| thumbnail(pic.data()))
-        .or_else(|| folder_thumb(path))
+    if let Some(pic) = file.as_ref().and_then(best_picture) {
+        return thumbnail_with_key(pic.data());
+    }
+    folder_thumb_with_key(path)
 }
 
 fn parse_year(raw: &str) -> Option<u32> {
@@ -288,16 +286,16 @@ const MAX_THUMBS: usize = 512;
 
 #[derive(Default)]
 struct ThumbCache {
-    map: HashMap<ThumbKey, Option<Arc<Image>>>,
+    map: HashMap<ThumbKey, Option<(u64, Arc<Image>)>>,
     order: VecDeque<ThumbKey>,
 }
 
 impl ThumbCache {
-    fn get(&self, key: &ThumbKey) -> Option<Option<Arc<Image>>> {
+    fn get(&self, key: &ThumbKey) -> Option<Option<(u64, Arc<Image>)>> {
         self.map.get(key).cloned()
     }
 
-    fn insert(&mut self, key: ThumbKey, value: Option<Arc<Image>>, max: usize) {
+    fn insert(&mut self, key: ThumbKey, value: Option<(u64, Arc<Image>)>, max: usize) {
         if let Some(slot) = self.map.get_mut(&key) {
             *slot = value;
             return;
@@ -320,27 +318,109 @@ impl ThumbCache {
 
 static THUMBS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
 
-/// Drop cached thumbnails (e.g. when clearing the playlist) so memory is
-/// reclaimed and newly added folder covers are picked up.
+/// Drop cached thumbnails (e.g. on manual rescan) so memory is reclaimed
+/// and newly added folder covers are picked up.
 pub fn clear_thumb_cache() {
     THUMBS.lock().unwrap().clear();
 }
 
-fn cached(key: ThumbKey, make: impl FnOnce() -> Option<Arc<Image>>) -> Option<Arc<Image>> {
+fn cached(
+    key: ThumbKey,
+    make: impl FnOnce() -> Option<(u64, Arc<Image>)>,
+) -> Option<(u64, Arc<Image>)> {
     if let Some(hit) = THUMBS.lock().unwrap().get(&key) {
         return hit;
     }
-    // Made outside the lock; two threads racing just both make it once.
     let thumb = make();
     THUMBS.lock().unwrap().insert(key, thumb.clone(), MAX_THUMBS);
     thumb
 }
 
-/// A small square thumbnail of encoded image bytes (cropped to fill).
-fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+/// Directory holding persisted 96x96 JPEG thumbnails (`%APPDATA%\V.IV Player\thumbs\`).
+fn thumbs_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
+    Some(base.join("V.IV Player").join("thumbs"))
+}
+
+fn disk_thumb_path(hash: u64) -> Option<PathBuf> {
+    Some(thumbs_dir()?.join(format!("{hash:016x}.jpg")))
+}
+
+/// Load a previously saved thumbnail straight from the disk cache without
+/// touching the original audio file or decoding/resizing pixels.
+pub fn load_disk_thumb(hash: u64) -> Option<Arc<Image>> {
+    cached(ThumbKey::Picture(hash), || {
+        let path = disk_thumb_path(hash)?;
+        let bytes = std::fs::read(path).ok()?;
+        Some((hash, Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))))
+    })
+    .map(|(_, img)| img)
+}
+
+fn save_disk_thumb(hash: u64, jpeg: &[u8]) {
+    let Some(path) = disk_thumb_path(hash) else {
+        return;
+    };
+    if path.exists() {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("jpg.tmp");
+    if std::fs::write(&tmp, jpeg).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Remove orphaned thumbnail files on disk that no library track references.
+pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
+    let Some(dir) = thumbs_dir() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jpg") {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        let keep = stem
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .is_some_and(|h| live_keys.contains(&h));
+        if !keep {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
-    cached(ThumbKey::Picture(hasher.finish()), || make_thumbnail(bytes))
+    hasher.finish()
+}
+
+/// A small square thumbnail of encoded image bytes (cropped to fill),
+/// persisted to the disk cache by content hash.
+fn thumbnail_with_key(bytes: &[u8]) -> Option<(u64, Arc<Image>)> {
+    let hash = hash_bytes(bytes);
+    cached(ThumbKey::Picture(hash), || {
+        if let Some(path) = disk_thumb_path(hash)
+            && let Ok(jpg) = std::fs::read(path)
+        {
+            return Some((hash, Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg))));
+        }
+        let img = make_thumbnail(bytes)?;
+        save_disk_thumb(hash, &img.bytes);
+        Some((hash, img))
+    })
+}
+
+fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+    thumbnail_with_key(bytes).map(|(_, img)| img)
 }
 
 fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
@@ -355,27 +435,31 @@ fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
     } else {
         full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
     };
-    // Fast integer box downscaling + fast uncompressed-filter PNG encoding.
-    let small = cropped.thumbnail_exact(THUMB_PX, THUMB_PX).to_rgba8();
-    let mut png = Vec::with_capacity((THUMB_PX * THUMB_PX * 4) as usize);
-    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::NoFilter)
+    // Fast integer box downscaling + compact RGB8 JPEG (tiny in RAM & disk cache).
+    let small = cropped.thumbnail_exact(THUMB_PX, THUMB_PX).to_rgb8();
+    let mut jpg = Vec::with_capacity(4096);
+    JpegEncoder::new_with_quality(&mut jpg, 85)
         .write_image(
             small.as_raw(),
             THUMB_PX,
             THUMB_PX,
-            image::ExtendedColorType::Rgba8,
+            image::ExtendedColorType::Rgb8,
         )
         .ok()?;
-    Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+    Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg)))
 }
 
 /// Thumbnail of the cover image in the track's folder, if any.
 fn folder_thumb(track: &Path) -> Option<Arc<Image>> {
+    folder_thumb_with_key(track).map(|(_, img)| img)
+}
+
+fn folder_thumb_with_key(track: &Path) -> Option<(u64, Arc<Image>)> {
     let dir = track.parent()?.to_path_buf();
     cached(ThumbKey::Folder(dir), || {
-        folder_cover_path(track)
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|bytes| make_thumbnail(&bytes))
+        let cover = folder_cover_path(track)?;
+        let bytes = std::fs::read(cover).ok()?;
+        thumbnail_with_key(&bytes)
     })
 }
 

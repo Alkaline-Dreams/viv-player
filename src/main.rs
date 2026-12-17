@@ -196,6 +196,19 @@ pub(crate) struct ContextMenu {
     pub(crate) position: Point<Pixels>,
 }
 
+/// Cached filtered/sorted/grouped library views so 60–144 FPS playback frames
+/// never re-sort or re-group the library when nothing changed.
+#[derive(Default)]
+pub(crate) struct ViewCache {
+    pub(crate) dirty: bool,
+    pub(crate) songs: Vec<usize>,
+    pub(crate) favorites: Vec<usize>,
+    pub(crate) albums: Vec<library::AlbumSummary>,
+    pub(crate) all_albums: Vec<library::AlbumSummary>,
+    pub(crate) artists: Vec<library::ArtistSummary>,
+    pub(crate) all_artists: Vec<library::ArtistSummary>,
+}
+
 /// State of the Track Info modal.
 pub(crate) enum InfoModalState {
     Loading(PathBuf),
@@ -223,8 +236,10 @@ pub(crate) struct MusicPlayer {
     last_non_lyrics_view: NavView,
     pub(crate) library_store: LibraryStore,
     library_dirty: bool,
+    saving_library: bool,
     pub(crate) library_tracks: Vec<LibraryTrack>,
     pub(crate) library_by_path: HashMap<PathBuf, usize>,
+    pub(crate) view_cache: ViewCache,
     pub(crate) scanning_library: usize,
     pub(crate) search_query: String,
     pub(crate) active_input: Option<ActiveInput>,
@@ -466,8 +481,13 @@ impl MusicPlayer {
             last_non_lyrics_view: NavView::Songs,
             library_store,
             library_dirty: migrated,
+            saving_library: false,
             library_tracks: Vec::new(),
             library_by_path: HashMap::new(),
+            view_cache: ViewCache {
+                dirty: true,
+                ..Default::default()
+            },
             scanning_library: 0,
             search_query: String::new(),
             active_input: None,
@@ -588,11 +608,8 @@ impl MusicPlayer {
         }
     }
 
+    /// Synchronous flush called on quit / window close / Drop.
     pub(crate) fn flush_persistence(&mut self) -> bool {
-        self.flush_persistence_inner(true)
-    }
-
-    fn flush_persistence_inner(&mut self, force_library: bool) -> bool {
         let mut status_changed = false;
         let now = self.settings_snapshot();
         if now != self.saved_settings {
@@ -602,9 +619,7 @@ impl MusicPlayer {
             }
             self.saved_settings = now;
         }
-        // Defer writing the tag cache until an active tag scan finishes (unless
-        // exiting), so we don't rewrite a multi-MB cache every second mid-scan.
-        if self.library_dirty && (force_library || self.scanning_library == 0) {
+        if self.library_dirty {
             if let Err(err) = self.library_store.save() {
                 self.status = Some(format!("Couldn't save library: {err}").into());
                 status_changed = true;
@@ -615,12 +630,49 @@ impl MusicPlayer {
         status_changed
     }
 
+    /// Periodic background save: writes small `settings.json` directly and
+    /// offloads `library.json` serialization & disk I/O to a worker thread so
+    /// toggling favorites or finishing a scan never stutters the UI.
+    fn save_periodic(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut status_changed = false;
+        let now = self.settings_snapshot();
+        if now != self.saved_settings {
+            if let Err(err) = now.save() {
+                self.status = Some(format!("Couldn't save settings: {err}").into());
+                status_changed = true;
+            }
+            self.saved_settings = now;
+        }
+        if self.library_dirty && self.scanning_library == 0 && !self.saving_library {
+            let snapshot = self.library_store.clone();
+            self.library_dirty = false;
+            self.saving_library = true;
+            let task = cx
+                .background_executor()
+                .spawn(async move { snapshot.save() });
+            cx.spawn(async move |this, cx| {
+                let res = task.await;
+                this.update(cx, |this, cx| {
+                    this.saving_library = false;
+                    if let Err(err) = res {
+                        this.library_dirty = true;
+                        this.status = Some(format!("Couldn't save library: {err}").into());
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        status_changed
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut notify = false;
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
             self.save_countdown = 10;
-            notify |= self.flush_persistence_inner(false);
+            notify |= self.save_periodic(cx);
         }
 
         let Some(engine) = &self.engine else {
@@ -785,6 +837,7 @@ impl MusicPlayer {
                 ActiveInput::Search => {
                     if !self.search_query.is_empty() {
                         self.search_query.clear();
+                        self.invalidate_view_cache();
                         self.reset_library_scroll();
                     } else {
                         self.active_input = None;
@@ -801,7 +854,8 @@ impl MusicPlayer {
             match input {
                 ActiveInput::Search => {
                     self.active_input = None;
-                    let visible = self.visible_library_indices();
+                    self.ensure_view_cache();
+                    let visible = self.cached_visible_song_indices().to_vec();
                     if !visible.is_empty() && matches!(self.nav, NavView::Songs | NavView::Favorites)
                     {
                         self.play_library_list(&visible, 0, cx);
@@ -842,6 +896,7 @@ impl MusicPlayer {
                 buf.pop();
             }
             if is_search {
+                self.invalidate_view_cache();
                 self.reset_library_scroll();
             } else {
                 self.library_dirty = true;
@@ -859,6 +914,7 @@ impl MusicPlayer {
                     }
                 }
                 if is_search {
+                    self.invalidate_view_cache();
                     self.reset_library_scroll();
                 } else {
                     self.library_dirty = true;
@@ -889,6 +945,7 @@ impl MusicPlayer {
                 }
                 if changed {
                     if is_search {
+                        self.invalidate_view_cache();
                         self.reset_library_scroll();
                     } else {
                         self.library_dirty = true;
@@ -957,13 +1014,18 @@ impl MusicPlayer {
         metadata::clear_thumb_cache();
         for t in &mut self.library_tracks {
             t.thumb = None;
+            t.thumb_key = None;
         }
+        for cached in self.library_store.tag_cache.values_mut() {
+            cached.thumb_key = None;
+        }
+        self.invalidate_view_cache();
         self.rescan_library(cx);
     }
 
     /// Discover all audio files in watched folders + standalone files off the
-    /// UI thread, hydrate instant cached tags, then scan uncached text tags
-    /// and cover thumbnails in parallel across CPU cores.
+    /// UI thread, prune stale cache entries, hydrate cached tags & disk
+    /// thumbnails, then scan uncached text tags and missing covers in parallel.
     pub(crate) fn rescan_library(&mut self, cx: &mut Context<Self>) {
         self.library_scan_gen += 1;
         let scan_gen = self.library_scan_gen;
@@ -974,6 +1036,11 @@ impl MusicPlayer {
         if folders.is_empty() && standalone.is_empty() {
             self.library_tracks.clear();
             self.library_by_path.clear();
+            if !self.library_store.tag_cache.is_empty() {
+                self.library_store.tag_cache.clear();
+                self.library_dirty = true;
+            }
+            self.invalidate_view_cache();
             cx.notify();
             return;
         }
@@ -1014,16 +1081,17 @@ impl MusicPlayer {
                             && cached.matches_stamp(stamp)
                         {
                             track.apply_tags(cached.to_basic());
+                            track.thumb_key = cached.thumb_key;
                         } else {
                             uncached.push(path);
                         }
                         initial.push(track);
                     }
-                    (initial, uncached)
+                    (initial, uncached, seen)
                 })
                 .await;
 
-            let (initial, uncached) = discovered;
+            let (initial, uncached, seen) = discovered;
             let finish_scanning = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 this.update(cx, |this, cx| {
                     this.scanning_library = this.scanning_library.saturating_sub(1);
@@ -1037,6 +1105,13 @@ impl MusicPlayer {
                     this.scanning_library = this.scanning_library.saturating_sub(1);
                     return false;
                 }
+                // Prune deleted/removed files from `tag_cache` so library.json stays compact.
+                let before_cache = this.library_store.tag_cache.len();
+                this.library_store.tag_cache.retain(|p, _| seen.contains(p));
+                if this.library_store.tag_cache.len() != before_cache {
+                    this.library_dirty = true;
+                }
+
                 let mut old_thumbs: HashMap<PathBuf, Arc<gpui::Image>> = this
                     .library_tracks
                     .drain(..)
@@ -1066,6 +1141,7 @@ impl MusicPlayer {
                         qt.tags_loaded = true;
                     }
                 }
+                this.invalidate_view_cache();
                 cx.notify();
                 true
             });
@@ -1073,7 +1149,7 @@ impl MusicPlayer {
                 return;
             }
 
-            // Phase 1: parallel fast text-tag + duration scan (skips cover art bytes!).
+            // Phase 1: parallel fast text-tag + duration scan (skips cover art bytes).
             let tag_batch_size = workers * 24;
             for super_batch in uncached.chunks(tag_batch_size) {
                 let sub_size = super_batch.len().div_ceil(workers).max(1);
@@ -1112,6 +1188,7 @@ impl MusicPlayer {
                         }
                         this.apply_tags_for_path(&path, tags);
                     }
+                    this.invalidate_view_cache();
                     cx.notify();
                     true
                 });
@@ -1123,10 +1200,69 @@ impl MusicPlayer {
             // Text tags are all in: drop the "Scanning…" badge now.
             finish_scanning(&this, cx);
 
-            // Phase 2: parallel cover thumbnails, deduplicated by `(folder, album)`
-            // first so every album lights up immediately without reading duplicate
-            // multi-MB embedded pictures for every track of the same album.
-            let (album_reps, standalone_thumbs) = this
+            // Phase 2a: hydrate thumbnails straight from the disk cache (`thumbs/<hash>.jpg`)
+            // without opening any audio files or decoding/resizing cover images.
+            let disk_groups: Vec<(u64, Vec<PathBuf>)> = this
+                .read_with(cx, |this, _| {
+                    let mut by_key: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+                    for track in &this.library_tracks {
+                        if track.thumb.is_none()
+                            && let Some(key) = track.thumb_key
+                        {
+                            by_key.entry(key).or_default().push(track.path.clone());
+                        }
+                    }
+                    by_key.into_iter().collect()
+                })
+                .unwrap_or_default();
+
+            let disk_batch_size = workers * 24;
+            for super_batch in disk_groups.chunks(disk_batch_size) {
+                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let tasks: Vec<_> = super_batch
+                    .chunks(sub_size)
+                    .map(|sub| {
+                        let sub = sub.to_vec();
+                        cx.background_executor().spawn(async move {
+                            sub.into_iter()
+                                .filter_map(|(key, paths)| {
+                                    let img = metadata::load_disk_thumb(key)?;
+                                    Some((key, paths, img))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+
+                let mut hydrated = Vec::new();
+                for task in tasks {
+                    hydrated.extend(task.await);
+                }
+
+                let ok = this.update(cx, |this, cx| {
+                    if this.library_scan_gen != scan_gen {
+                        return false;
+                    }
+                    if !hydrated.is_empty() {
+                        for (key, paths, thumb) in hydrated {
+                            for path in paths {
+                                this.apply_thumb_for_path(&path, key, thumb.clone(), false);
+                            }
+                        }
+                        this.invalidate_view_cache();
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(ok, Ok(true)) {
+                    return;
+                }
+            }
+
+            // Phase 2b: scan remaining uncached covers in parallel, grouped by
+            // `(folder, album)`. If the first track of an album lacks art, fall
+            // back to subsequent tracks in that album before giving up.
+            let (album_groups, standalone_thumbs) = this
                 .read_with(cx, |this, _| {
                     let mut groups: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
                     let mut singles = Vec::new();
@@ -1144,19 +1280,13 @@ impl MusicPlayer {
                             _ => singles.push(track.path.clone()),
                         }
                     }
-                    let reps: Vec<(PathBuf, Vec<PathBuf>)> = groups
-                        .into_values()
-                        .filter_map(|mut members| {
-                            let rep = members.first()?.clone();
-                            Some((rep, std::mem::take(&mut members)))
-                        })
-                        .collect();
-                    (reps, singles)
+                    let album_lists: Vec<Vec<PathBuf>> = groups.into_values().collect();
+                    (album_lists, singles)
                 })
                 .unwrap_or_default();
 
             let rep_batch_size = workers * 8;
-            for super_batch in album_reps.chunks(rep_batch_size) {
+            for super_batch in album_groups.chunks(rep_batch_size) {
                 let sub_size = super_batch.len().div_ceil(workers).max(1);
                 let tasks: Vec<_> = super_batch
                     .chunks(sub_size)
@@ -1164,9 +1294,12 @@ impl MusicPlayer {
                         let sub = sub.to_vec();
                         cx.background_executor().spawn(async move {
                             sub.into_iter()
-                                .filter_map(|(rep, members)| {
-                                    let thumb = metadata::read_thumb_only(&rep)?;
-                                    Some((members, thumb))
+                                .filter_map(|members| {
+                                    // Try track 1 first; if it lacks art, check remaining members.
+                                    let found = members
+                                        .iter()
+                                        .find_map(|p| metadata::read_thumb_with_key(p))?;
+                                    Some((members, found.0, found.1))
                                 })
                                 .collect::<Vec<_>>()
                         })
@@ -1183,11 +1316,12 @@ impl MusicPlayer {
                         return false;
                     }
                     if !loaded.is_empty() {
-                        for (members, thumb) in loaded {
+                        for (members, key, thumb) in loaded {
                             for path in members {
-                                this.apply_thumb_for_path(&path, thumb.clone());
+                                this.apply_thumb_for_path(&path, key, thumb.clone(), true);
                             }
                         }
+                        this.invalidate_view_cache();
                         cx.notify();
                     }
                     true
@@ -1197,7 +1331,7 @@ impl MusicPlayer {
                 }
             }
 
-            // Phase 2b: tracks without an album tag (singles in shared folders).
+            // Phase 2c: tracks without an album tag (singles in shared folders).
             let single_batch_size = workers * 16;
             for super_batch in standalone_thumbs.chunks(single_batch_size) {
                 let sub_size = super_batch.len().div_ceil(workers).max(1);
@@ -1208,8 +1342,8 @@ impl MusicPlayer {
                         cx.background_executor().spawn(async move {
                             sub.into_iter()
                                 .filter_map(|p| {
-                                    let thumb = metadata::read_thumb_only(&p)?;
-                                    Some((p, thumb))
+                                    let (key, thumb) = metadata::read_thumb_with_key(&p)?;
+                                    Some((p, key, thumb))
                                 })
                                 .collect::<Vec<_>>()
                         })
@@ -1226,9 +1360,10 @@ impl MusicPlayer {
                         return false;
                     }
                     if !loaded.is_empty() {
-                        for (path, thumb) in loaded {
-                            this.apply_thumb_for_path(&path, thumb);
+                        for (path, key, thumb) in loaded {
+                            this.apply_thumb_for_path(&path, key, thumb, true);
                         }
+                        this.invalidate_view_cache();
                         cx.notify();
                     }
                     true
@@ -1237,13 +1372,42 @@ impl MusicPlayer {
                     return;
                 }
             }
+
+            // Phase 2d: prune orphaned thumbnail files on disk.
+            if let Ok(live_keys) = this.read_with(cx, |this, _| {
+                this.library_store
+                    .tag_cache
+                    .values()
+                    .filter_map(|c| c.thumb_key)
+                    .collect::<HashSet<u64>>()
+            }) {
+                cx.background_executor()
+                    .spawn(async move {
+                        metadata::prune_disk_thumbs(&live_keys);
+                    })
+                    .detach();
+            }
         })
         .detach();
     }
 
-    fn apply_thumb_for_path(&mut self, path: &Path, thumb: Arc<gpui::Image>) {
+    fn apply_thumb_for_path(
+        &mut self,
+        path: &Path,
+        key: u64,
+        thumb: Arc<gpui::Image>,
+        persist_key: bool,
+    ) {
         if let Some(&ix) = self.library_by_path.get(path) {
             self.library_tracks[ix].thumb = Some(thumb.clone());
+            self.library_tracks[ix].thumb_key = Some(key);
+        }
+        if persist_key
+            && let Some(cached) = self.library_store.tag_cache.get_mut(path)
+            && cached.thumb_key != Some(key)
+        {
+            cached.thumb_key = Some(key);
+            self.library_dirty = true;
         }
         for qt in this_queue_matches(&mut self.tracks, path) {
             if qt.thumb.is_none() {
@@ -1266,25 +1430,64 @@ impl MusicPlayer {
         }
     }
 
-    pub(crate) fn visible_library_indices(&self) -> Vec<usize> {
-        let fav_only = self.nav == NavView::Favorites;
-        let mut indices: Vec<usize> = self
+    pub(crate) fn invalidate_view_cache(&mut self) {
+        self.view_cache.dirty = true;
+    }
+
+    fn ensure_view_cache(&mut self) {
+        if !self.view_cache.dirty {
+            return;
+        }
+        let sort = self.settings.song_sort;
+        let asc = self.settings.song_sort_asc;
+        let query = &self.search_query;
+
+        let mut songs: Vec<usize> = self
             .library_tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| {
-                (!fav_only || self.library_store.favorites.contains(&t.path))
-                    && library::matches_query(t, &self.search_query)
-            })
+            .filter(|(_, t)| library::matches_query(t, query))
             .map(|(i, _)| i)
             .collect();
-        library::sort_track_indices(
-            &self.library_tracks,
-            &mut indices,
-            self.settings.song_sort,
-            self.settings.song_sort_asc,
-        );
-        indices
+        library::sort_track_indices(&self.library_tracks, &mut songs, sort, asc);
+
+        let favorites: Vec<usize> = songs
+            .iter()
+            .copied()
+            .filter(|&ix| self.library_store.favorites.contains(&self.library_tracks[ix].path))
+            .collect();
+
+        let all_albums = library::group_albums(&self.library_tracks, "");
+        let albums = if query.trim().is_empty() {
+            all_albums.clone()
+        } else {
+            library::group_albums(&self.library_tracks, query)
+        };
+
+        let all_artists = library::group_artists(&self.library_tracks, "");
+        let artists = if query.trim().is_empty() {
+            all_artists.clone()
+        } else {
+            library::group_artists(&self.library_tracks, query)
+        };
+
+        self.view_cache = ViewCache {
+            dirty: false,
+            songs,
+            favorites,
+            albums,
+            all_albums,
+            artists,
+            all_artists,
+        };
+    }
+
+    pub(crate) fn cached_visible_song_indices(&self) -> &[usize] {
+        if self.nav == NavView::Favorites {
+            &self.view_cache.favorites
+        } else {
+            &self.view_cache.songs
+        }
     }
 
     pub(crate) fn set_song_sort(&mut self, sort: SongSort, cx: &mut Context<Self>) {
@@ -1294,6 +1497,7 @@ impl MusicPlayer {
             self.settings.song_sort = sort;
             self.settings.song_sort_asc = true;
         }
+        self.invalidate_view_cache();
         self.reset_library_scroll();
         cx.notify();
     }
@@ -1303,6 +1507,7 @@ impl MusicPlayer {
             self.library_store.favorites.insert(path.to_path_buf());
         }
         self.library_dirty = true;
+        self.invalidate_view_cache();
         cx.notify();
     }
 
@@ -1461,7 +1666,8 @@ impl MusicPlayer {
     }
 
     pub(crate) fn play_visible_library(&mut self, shuffle: bool, cx: &mut Context<Self>) {
-        let visible = self.visible_library_indices();
+        self.ensure_view_cache();
+        let visible = self.cached_visible_song_indices().to_vec();
         if visible.is_empty() {
             return;
         }
@@ -3044,10 +3250,17 @@ impl MusicPlayer {
 
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_view_cache();
         self.step_lyrics(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
-        if self.nav != NavView::Lyrics && self.is_playing() {
+        // Only drive per-frame redraws for the 3-bar playing indicator on views
+        // that actually display track rows (skip Albums/Artists grids & Lyrics).
+        let shows_playing_bars = !matches!(
+            self.nav,
+            NavView::Lyrics | NavView::Albums | NavView::Artists
+        );
+        if shows_playing_bars && self.is_playing() {
             window.request_animation_frame();
         }
         if self.drag.is_some() && !cx.has_active_drag() {

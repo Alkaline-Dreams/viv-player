@@ -512,6 +512,7 @@ impl MusicPlayer {
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 this.search_query.clear();
+                                this.invalidate_view_cache();
                                 this.reset_library_scroll();
                                 cx.stop_propagation();
                                 cx.notify();
@@ -522,7 +523,7 @@ impl MusicPlayer {
 
         let right_actions = match &self.nav {
             NavView::Songs | NavView::Favorites => {
-                let has_any = !self.visible_library_indices().is_empty();
+                let has_any = !self.cached_visible_song_indices().is_empty();
                 div()
                     .flex()
                     .items_center()
@@ -689,7 +690,7 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let indices = self.visible_library_indices();
+        let indices = self.cached_visible_song_indices().to_vec();
         if indices.is_empty() {
             return if favorites_only && self.library_store.favorites.is_empty() {
                 empty_placeholder(
@@ -1005,7 +1006,7 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let albums = library::group_albums(&self.library_tracks, &self.search_query);
+        let albums = &self.view_cache.albums;
         if albums.is_empty() {
             return empty_placeholder(
                 Icon::Disc,
@@ -1029,7 +1030,7 @@ impl MusicPlayer {
             .flex_wrap()
             .content_start()
             .gap_4()
-            .children(albums.into_iter().enumerate().map(|(ix, album)| {
+            .children(albums.iter().cloned().enumerate().map(|(ix, album)| {
                 self.render_album_card(ix, album, cx)
             }))
             .into_any_element()
@@ -1112,8 +1113,13 @@ impl MusicPlayer {
     }
 
     fn render_album_detail(&self, key: AlbumKey, cx: &mut Context<Self>) -> AnyElement {
-        let all_albums = library::group_albums(&self.library_tracks, "");
-        let Some(album) = all_albums.into_iter().find(|a| a.key == key) else {
+        let Some(album) = self
+            .view_cache
+            .all_albums
+            .iter()
+            .find(|a| a.key == key)
+            .cloned()
+        else {
             return empty_placeholder(Icon::Disc, "Album not found", "");
         };
 
@@ -1244,7 +1250,7 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let artists = library::group_artists(&self.library_tracks, &self.search_query);
+        let artists = &self.view_cache.artists;
         if artists.is_empty() {
             return empty_placeholder(
                 Icon::Users,
@@ -1268,7 +1274,7 @@ impl MusicPlayer {
             .flex_wrap()
             .content_start()
             .gap_3()
-            .children(artists.into_iter().enumerate().map(|(ix, artist)| {
+            .children(artists.iter().cloned().enumerate().map(|(ix, artist)| {
                 self.render_artist_card(ix, artist, cx)
             }))
             .into_any_element()
@@ -1341,8 +1347,13 @@ impl MusicPlayer {
     }
 
     fn render_artist_detail(&self, key: String, cx: &mut Context<Self>) -> AnyElement {
-        let all_artists = library::group_artists(&self.library_tracks, "");
-        let Some(artist) = all_artists.into_iter().find(|a| a.key == key) else {
+        let Some(artist) = self
+            .view_cache
+            .all_artists
+            .iter()
+            .find(|a| a.key == key)
+            .cloned()
+        else {
             return empty_placeholder(Icon::Users, "Artist not found", "");
         };
 
