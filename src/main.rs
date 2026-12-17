@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
@@ -34,7 +34,10 @@ use gpui_platform::application;
 
 use audio::AudioEngine;
 use icons::{Assets, Icon, icon, icon_tinted};
-use library::{CachedTags, LibraryStore, LibraryTrack, SongSort, UserPlaylist, natural_cmp};
+use library::{
+    AutoRule, CachedTags, LibraryStore, LibraryTrack, PlaylistIcon, SongSort, UserPlaylist,
+    natural_cmp,
+};
 use lyrics::Lyrics;
 use lyrics_anim::LyricsAnim;
 use metadata::TrackMeta;
@@ -279,7 +282,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_smooth: SmoothScroll,
     pub(crate) settings_smooth: SmoothScroll,
     pub(crate) info_smooth: SmoothScroll,
+    pub(crate) auto_modal_smooth: SmoothScroll,
     pub(crate) info_modal: Option<InfoModalState>,
+    pub(crate) show_auto_playlist_modal: bool,
+    pub(crate) picking_playlist_icon: Option<usize>,
 
     // ---- play order ----
     pub(crate) shuffle: bool,
@@ -527,7 +533,10 @@ impl MusicPlayer {
             lyrics_smooth: SmoothScroll::new(lyrics_scroll),
             settings_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
+            auto_modal_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_modal: None,
+            show_auto_playlist_modal: false,
+            picking_playlist_icon: None,
             shuffle: settings.shuffle,
             repeat: settings.repeat,
             history: Vec::new(),
@@ -719,6 +728,12 @@ impl MusicPlayer {
     pub(crate) fn navigate(&mut self, target: NavView, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.drag = None;
+        if self
+            .picking_playlist_icon
+            .is_some_and(|ix| target != NavView::Playlist(ix))
+        {
+            self.picking_playlist_icon = None;
+        }
         if let ActiveInput::PlaylistName(ix) = &self.active_input.clone().unwrap_or(ActiveInput::Search)
             && self.active_input == Some(ActiveInput::PlaylistName(*ix))
             && target != NavView::Playlist(*ix)
@@ -761,6 +776,7 @@ impl MusicPlayer {
     pub(crate) fn open_track_info(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.show_settings = false;
+        self.show_auto_playlist_modal = false;
         self.info_modal = Some(InfoModalState::Loading(path.clone()));
         self.info_smooth.handle.set_offset(point(px(0.), px(0.)));
         self.info_smooth.sync();
@@ -1543,6 +1559,33 @@ impl MusicPlayer {
 
     // ---------- user playlists ----------
 
+    pub(crate) fn open_auto_playlist_modal(&mut self, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.info_modal = None;
+        self.show_settings = false;
+        self.show_auto_playlist_modal = true;
+        self.auto_modal_smooth
+            .handle
+            .set_offset(point(px(0.), px(0.)));
+        self.auto_modal_smooth.sync();
+        cx.notify();
+    }
+
+    pub(crate) fn close_auto_playlist_modal(&mut self, cx: &mut Context<Self>) {
+        if self.show_auto_playlist_modal {
+            self.show_auto_playlist_modal = false;
+            cx.notify();
+        }
+    }
+
+    fn next_auto_seed(&mut self) -> u64 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        let r = self.rng.below(usize::MAX) as u64;
+        (r.rotate_left(17) ^ nanos) | 1
+    }
+
     pub(crate) fn create_playlist(
         &mut self,
         initial_tracks: Option<Vec<PathBuf>>,
@@ -1552,13 +1595,90 @@ impl MusicPlayer {
         let name = format!("Playlist {}", ix + 1);
         self.library_store.playlists.push(UserPlaylist {
             name,
+            icon: PlaylistIcon::ListMusic,
+            auto_rule: None,
             tracks: initial_tracks.unwrap_or_default(),
         });
         self.library_dirty = true;
+        self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(ix);
         self.last_non_lyrics_view = NavView::Playlist(ix);
         self.active_input = Some(ActiveInput::PlaylistName(ix));
         cx.notify();
+    }
+
+    pub(crate) fn create_auto_playlist(&mut self, mut rule: AutoRule, cx: &mut Context<Self>) {
+        if matches!(
+            rule,
+            AutoRule::QuickMix { seed: 0, .. } | AutoRule::Unplayed { seed: 0, .. }
+        ) {
+            let seed = self.next_auto_seed();
+            rule.reseed(seed);
+        }
+        let ix = self.library_store.playlists.len();
+        let name = rule.default_name();
+        let icon = rule.default_icon();
+        self.library_store.playlists.push(UserPlaylist {
+            name,
+            icon,
+            auto_rule: Some(rule),
+            tracks: Vec::new(),
+        });
+        self.library_dirty = true;
+        self.show_auto_playlist_modal = false;
+        self.picking_playlist_icon = None;
+        self.navigate(NavView::Playlist(ix), cx);
+    }
+
+    pub(crate) fn refresh_auto_playlist(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
+        let new_seed = self.next_auto_seed();
+        if let Some(pl) = self.library_store.playlists.get_mut(pl_ix)
+            && let Some(rule) = pl.auto_rule.as_mut()
+            && rule.is_reshuffleable()
+        {
+            rule.reseed(new_seed);
+            self.library_dirty = true;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn convert_auto_to_manual(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
+        let Some(pl) = self.library_store.playlists.get(pl_ix) else {
+            return;
+        };
+        if pl.auto_rule.is_none() {
+            return;
+        }
+        let resolved =
+            library::resolve_playlist_tracks(pl, &self.library_tracks, &self.library_store);
+        let pl = &mut self.library_store.playlists[pl_ix];
+        pl.tracks = resolved;
+        pl.auto_rule = None;
+        self.library_dirty = true;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_playlist_icon_picker(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
+        if self.picking_playlist_icon == Some(pl_ix) {
+            self.picking_playlist_icon = None;
+        } else if pl_ix < self.library_store.playlists.len() {
+            self.picking_playlist_icon = Some(pl_ix);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_playlist_icon(
+        &mut self,
+        pl_ix: usize,
+        icon: PlaylistIcon,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
+            pl.icon = icon;
+            self.library_dirty = true;
+            self.picking_playlist_icon = None;
+            cx.notify();
+        }
     }
 
     pub(crate) fn start_renaming_playlist(
@@ -1583,12 +1703,21 @@ impl MusicPlayer {
         } else {
             orig.name
         };
+        let mut auto_rule = orig.auto_rule;
+        if let Some(rule) = auto_rule.as_mut()
+            && rule.is_reshuffleable()
+        {
+            rule.reseed(self.next_auto_seed());
+        }
         let new_ix = self.library_store.playlists.len();
         self.library_store.playlists.push(UserPlaylist {
             name: format!("{base} (Copy)"),
+            icon: orig.icon,
+            auto_rule,
             tracks: orig.tracks,
         });
         self.library_dirty = true;
+        self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(new_ix);
         self.last_non_lyrics_view = NavView::Playlist(new_ix);
         cx.notify();
@@ -1600,6 +1729,11 @@ impl MusicPlayer {
         }
         self.library_store.playlists.remove(ix);
         self.library_dirty = true;
+        match self.picking_playlist_icon {
+            Some(cur) if cur == ix => self.picking_playlist_icon = None,
+            Some(cur) if cur > ix => self.picking_playlist_icon = Some(cur - 1),
+            _ => {}
+        }
         match self.active_input {
             Some(ActiveInput::PlaylistName(cur)) if cur == ix => self.active_input = None,
             Some(ActiveInput::PlaylistName(cur)) if cur > ix => {
@@ -1952,6 +2086,9 @@ impl MusicPlayer {
         }
         if self.info_modal.is_some() {
             moving |= self.info_smooth.step();
+        }
+        if self.show_auto_playlist_modal {
+            moving |= self.auto_modal_smooth.step();
         }
         if moving {
             window.request_animation_frame();
@@ -2405,6 +2542,16 @@ impl MusicPlayer {
                 self.duration = duration.or(tag_duration);
                 self.active = true;
                 self.status = None;
+                let now_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                *self
+                    .library_store
+                    .play_counts
+                    .entry(path.clone())
+                    .or_insert(0) += 1;
+                self.library_store.last_played.insert(path.clone(), now_secs);
+                self.library_dirty = true;
                 if same_track {
                     self.update_lyric_line();
                 } else {
@@ -3291,8 +3438,10 @@ impl Render for MusicPlayer {
         }
         self.step_autoscroll(window);
 
-        let shortcuts_free =
-            !self.show_settings && self.info_modal.is_none() && self.active_input.is_none();
+        let shortcuts_free = !self.show_settings
+            && !self.show_auto_playlist_modal
+            && self.info_modal.is_none()
+            && self.active_input.is_none();
 
         div()
             .track_focus(&self.focus_handle)
@@ -3344,12 +3493,18 @@ impl Render for MusicPlayer {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
-                if !this.show_settings && this.active_input.is_none() {
+                if !this.show_settings
+                    && !this.show_auto_playlist_modal
+                    && this.active_input.is_none()
+                {
                     this.toggle_track_info_current(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if !this.show_settings && this.info_modal.is_none() {
+                if !this.show_settings
+                    && !this.show_auto_playlist_modal
+                    && this.info_modal.is_none()
+                {
                     this.focus_search(window, cx);
                 }
             }))
@@ -3358,8 +3513,10 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                this.picking_playlist_icon = None;
                 this.close_context_menu(cx);
                 this.close_track_info(cx);
+                this.close_auto_playlist_modal(cx);
                 this.close_settings(cx);
                 cx.notify();
             }))
@@ -3523,6 +3680,7 @@ impl Render for MusicPlayer {
             })
             .children(self.render_context_menu(cx))
             .children(self.render_track_info(cx))
+            .children(self.render_auto_playlist_modal(cx))
             .children(self.render_settings(cx))
     }
 }

@@ -64,6 +64,14 @@ icons! {
     ArrowDown => "arrow-down",
     Edit => "edit",
     Info => "info",
+    Sparkles => "sparkles",
+    Flame => "flame",
+    Moon => "moon",
+    Sun => "sun",
+    Bolt => "bolt",
+    Headphones => "headphones",
+    Star => "star",
+    Compass => "compass",
 }
 
 /// An icon element of the given size and 0xRRGGBB colour.

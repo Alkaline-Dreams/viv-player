@@ -17,7 +17,7 @@ use std::{
 use gpui::{Image, SharedString};
 use serde::{Deserialize, Serialize};
 
-use crate::metadata::BasicTags;
+use crate::{icons::Icon, metadata::BasicTags, playback::Rng};
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
 pub const UNKNOWN_ALBUM: &str = "Unknown Album";
@@ -87,10 +87,162 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, meta.len()))
 }
 
+/// Selectable icon for user and auto-generated playlists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaylistIcon {
+    #[default]
+    ListMusic,
+    Sparkles,
+    Flame,
+    Moon,
+    Sun,
+    Bolt,
+    Headphones,
+    Star,
+    Heart,
+    Disc,
+    Compass,
+    Wolf,
+}
+
+impl PlaylistIcon {
+    pub const ALL: [PlaylistIcon; 12] = [
+        PlaylistIcon::ListMusic,
+        PlaylistIcon::Sparkles,
+        PlaylistIcon::Flame,
+        PlaylistIcon::Moon,
+        PlaylistIcon::Sun,
+        PlaylistIcon::Bolt,
+        PlaylistIcon::Headphones,
+        PlaylistIcon::Star,
+        PlaylistIcon::Heart,
+        PlaylistIcon::Disc,
+        PlaylistIcon::Compass,
+        PlaylistIcon::Wolf,
+    ];
+
+    pub fn icon(self) -> Icon {
+        match self {
+            PlaylistIcon::ListMusic => Icon::ListMusic,
+            PlaylistIcon::Sparkles => Icon::Sparkles,
+            PlaylistIcon::Flame => Icon::Flame,
+            PlaylistIcon::Moon => Icon::Moon,
+            PlaylistIcon::Sun => Icon::Sun,
+            PlaylistIcon::Bolt => Icon::Bolt,
+            PlaylistIcon::Headphones => Icon::Headphones,
+            PlaylistIcon::Star => Icon::Star,
+            PlaylistIcon::Heart => Icon::Heart,
+            PlaylistIcon::Disc => Icon::Disc,
+            PlaylistIcon::Compass => Icon::Compass,
+            PlaylistIcon::Wolf => Icon::Wolf,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlaylistIcon::ListMusic => "Playlist",
+            PlaylistIcon::Sparkles => "Sparkles",
+            PlaylistIcon::Flame => "Flame",
+            PlaylistIcon::Moon => "Moon",
+            PlaylistIcon::Sun => "Sun",
+            PlaylistIcon::Bolt => "Bolt",
+            PlaylistIcon::Headphones => "Headphones",
+            PlaylistIcon::Star => "Star",
+            PlaylistIcon::Heart => "Heart",
+            PlaylistIcon::Disc => "Disc",
+            PlaylistIcon::Compass => "Compass",
+            PlaylistIcon::Wolf => "Wolf",
+        }
+    }
+}
+
+/// Rule for a live auto-generated playlist computed from the library & play stats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutoRule {
+    /// Random mix of `limit` tracks from the library (refreshable with a new seed).
+    QuickMix { limit: usize, seed: u64 },
+    /// Newest `limit` tracks by file modification time.
+    RecentlyAdded { limit: usize },
+    /// Top `limit` tracks by play count.
+    MostPlayed { limit: usize },
+    /// Last `limit` played tracks, most recent first.
+    RecentlyPlayed { limit: usize },
+    /// Tracks with zero plays, sampled up to `limit`.
+    Unplayed { limit: usize, seed: u64 },
+    /// Short, punchy tracks (`duration <= max_secs`).
+    ShortTracks { max_secs: u64 },
+    /// Extended tracks (`duration >= min_secs`).
+    LongTracks { min_secs: u64 },
+    /// All tracks released in `start_year..start_year + 10` (e.g. 2020s).
+    Decade { start_year: u32 },
+    /// All tracks by a specific artist (case-insensitive).
+    Artist { artist: String },
+}
+
+impl AutoRule {
+    pub fn default_name(&self) -> String {
+        match self {
+            AutoRule::QuickMix { .. } => "Quick Mix".into(),
+            AutoRule::RecentlyAdded { .. } => "Recently Added".into(),
+            AutoRule::MostPlayed { .. } => "Most Played".into(),
+            AutoRule::RecentlyPlayed { .. } => "Recently Played".into(),
+            AutoRule::Unplayed { .. } => "Unplayed Gems".into(),
+            AutoRule::ShortTracks { .. } => "Short & Punchy".into(),
+            AutoRule::LongTracks { .. } => "Long Tracks".into(),
+            AutoRule::Decade { start_year } => format!("{start_year}s"),
+            AutoRule::Artist { artist } => format!("{artist} Mix"),
+        }
+    }
+
+    pub fn default_icon(&self) -> PlaylistIcon {
+        match self {
+            AutoRule::QuickMix { .. } => PlaylistIcon::Bolt,
+            AutoRule::RecentlyAdded { .. } => PlaylistIcon::Sparkles,
+            AutoRule::MostPlayed { .. } => PlaylistIcon::Flame,
+            AutoRule::RecentlyPlayed { .. } => PlaylistIcon::Headphones,
+            AutoRule::Unplayed { .. } => PlaylistIcon::Compass,
+            AutoRule::ShortTracks { .. } => PlaylistIcon::Sun,
+            AutoRule::LongTracks { .. } => PlaylistIcon::Moon,
+            AutoRule::Decade { .. } => PlaylistIcon::Disc,
+            AutoRule::Artist { .. } => PlaylistIcon::Star,
+        }
+    }
+
+    pub fn description(&self) -> String {
+        match self {
+            AutoRule::QuickMix { limit, .. } => format!("{limit} random songs · Refresh anytime"),
+            AutoRule::RecentlyAdded { limit } => format!("Newest {limit} songs by file date"),
+            AutoRule::MostPlayed { limit } => format!("Top {limit} songs by play count"),
+            AutoRule::RecentlyPlayed { limit } => format!("Last {limit} songs you listened to"),
+            AutoRule::Unplayed { limit, .. } => format!("Up to {limit} songs you haven't played yet"),
+            AutoRule::ShortTracks { max_secs } => format!("Songs {} min or shorter", max_secs / 60),
+            AutoRule::LongTracks { min_secs } => format!("Songs {} min or longer", min_secs / 60),
+            AutoRule::Decade { start_year } => {
+                format!("Songs from {start_year}–{}", start_year + 9)
+            }
+            AutoRule::Artist { artist } => format!("All songs by {artist}"),
+        }
+    }
+
+    pub fn is_reshuffleable(&self) -> bool {
+        matches!(self, AutoRule::QuickMix { .. } | AutoRule::Unplayed { .. })
+    }
+
+    pub fn reseed(&mut self, new_seed: u64) {
+        match self {
+            AutoRule::QuickMix { seed, .. } | AutoRule::Unplayed { seed, .. } => *seed = new_seed,
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserPlaylist {
     pub name: String,
+    pub icon: PlaylistIcon,
+    /// When `Some`, tracks are computed dynamically from the library & stats.
+    pub auto_rule: Option<AutoRule>,
     pub tracks: Vec<PathBuf>,
 }
 
@@ -104,10 +256,14 @@ pub struct LibraryStore {
     pub standalone_files: Vec<PathBuf>,
     /// Favorited song paths.
     pub favorites: BTreeSet<PathBuf>,
-    /// User-created playlists.
+    /// User-created and auto-generated playlists.
     pub playlists: Vec<UserPlaylist>,
     /// Cached tags keyed by file path so restarts don't re-parse unchanged files.
     pub tag_cache: BTreeMap<PathBuf, CachedTags>,
+    /// Number of times each track has been played.
+    pub play_counts: BTreeMap<PathBuf, u32>,
+    /// Last played Unix timestamp (seconds) per track.
+    pub last_played: BTreeMap<PathBuf, u64>,
 }
 
 impl LibraryStore {
@@ -499,6 +655,194 @@ pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary>
     artists
 }
 
+/// Resolve a playlist's effective track paths (static for manual playlists,
+/// dynamically computed from the library & play history for auto playlists).
+pub fn resolve_playlist_tracks(
+    playlist: &UserPlaylist,
+    tracks: &[LibraryTrack],
+    store: &LibraryStore,
+) -> Vec<PathBuf> {
+    let Some(rule) = &playlist.auto_rule else {
+        return playlist.tracks.clone();
+    };
+    match rule {
+        AutoRule::QuickMix { limit, seed } => {
+            let mut indices: Vec<usize> = (0..tracks.len()).collect();
+            shuffle_slice(&mut indices, *seed);
+            indices
+                .into_iter()
+                .take(*limit)
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::RecentlyAdded { limit } => {
+            let mut items: Vec<(u64, usize)> = tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let mtime = store.tag_cache.get(&t.path).map_or(0, |c| c.mtime_secs);
+                    (mtime, i)
+                })
+                .collect();
+            items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            items
+                .into_iter()
+                .take(*limit)
+                .map(|(_, i)| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::MostPlayed { limit } => {
+            let mut items: Vec<(u32, u64, usize)> = tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    let count = store.play_counts.get(&t.path).copied().unwrap_or(0);
+                    (count > 0).then(|| {
+                        let last = store.last_played.get(&t.path).copied().unwrap_or(0);
+                        (count, last, i)
+                    })
+                })
+                .collect();
+            items.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| natural_cmp(&tracks[a.2].title, &tracks[b.2].title))
+            });
+            items
+                .into_iter()
+                .take(*limit)
+                .map(|(_, _, i)| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::RecentlyPlayed { limit } => {
+            let mut items: Vec<(u64, usize)> = tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    let ts = store.last_played.get(&t.path).copied().unwrap_or(0);
+                    (ts > 0).then_some((ts, i))
+                })
+                .collect();
+            items.sort_by_key(|a| std::cmp::Reverse(a.0));
+            items
+                .into_iter()
+                .take(*limit)
+                .map(|(_, i)| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::Unplayed { limit, seed } => {
+            let mut indices: Vec<usize> = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| store.play_counts.get(&t.path).copied().unwrap_or(0) == 0)
+                .map(|(i, _)| i)
+                .collect();
+            shuffle_slice(&mut indices, *seed);
+            indices
+                .into_iter()
+                .take(*limit)
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::ShortTracks { max_secs } => {
+            let max = Duration::from_secs(*max_secs);
+            let mut indices: Vec<usize> = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.duration.is_some_and(|d| !d.is_zero() && d <= max))
+                .map(|(i, _)| i)
+                .collect();
+            sort_track_indices(tracks, &mut indices, SongSort::Duration, true);
+            indices
+                .into_iter()
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::LongTracks { min_secs } => {
+            let min = Duration::from_secs(*min_secs);
+            let mut indices: Vec<usize> = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.duration.is_some_and(|d| d >= min))
+                .map(|(i, _)| i)
+                .collect();
+            sort_track_indices(tracks, &mut indices, SongSort::Duration, false);
+            indices
+                .into_iter()
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::Decade { start_year } => {
+            let end_year = start_year.saturating_add(10);
+            let mut indices: Vec<usize> = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.year.is_some_and(|y| y >= *start_year && y < end_year))
+                .map(|(i, _)| i)
+                .collect();
+            indices.sort_by(|&ia, &ib| {
+                let (a, b) = (&tracks[ia], &tracks[ib]);
+                a.year
+                    .cmp(&b.year)
+                    .then_with(|| natural_cmp(a.display_album(), b.display_album()))
+                    .then_with(|| album_track_cmp(a, b))
+            });
+            indices
+                .into_iter()
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+        AutoRule::Artist { artist } => {
+            let needle = artist.to_lowercase();
+            let mut indices: Vec<usize> = tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    t.artist
+                        .as_deref()
+                        .is_some_and(|a| a.to_lowercase() == needle)
+                        || t.album_artist
+                            .as_deref()
+                            .is_some_and(|a| a.to_lowercase() == needle)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            indices.sort_by(|&ia, &ib| {
+                let (a, b) = (&tracks[ia], &tracks[ib]);
+                a.year
+                    .unwrap_or(u32::MAX)
+                    .cmp(&b.year.unwrap_or(u32::MAX))
+                    .then_with(|| natural_cmp(a.display_album(), b.display_album()))
+                    .then_with(|| album_track_cmp(a, b))
+            });
+            indices
+                .into_iter()
+                .map(|i| tracks[i].path.clone())
+                .collect()
+        }
+    }
+}
+
+/// Decades represented in the library, sorted newest-first as `(start_year, count)`.
+pub fn available_decades(tracks: &[LibraryTrack]) -> Vec<(u32, usize)> {
+    let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+    for t in tracks {
+        if let Some(year) = t.year {
+            let decade = (year / 10) * 10;
+            *counts.entry(decade).or_default() += 1;
+        }
+    }
+    counts.into_iter().rev().collect()
+}
+
+fn shuffle_slice<T>(slice: &mut [T], seed: u64) {
+    let mut rng = Rng::new(seed);
+    for i in (1..slice.len()).rev() {
+        let j = rng.below(i + 1);
+        slice.swap(i, j);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,5 +915,47 @@ mod tests {
         assert_eq!(restored.track_number, Some(4));
         assert_eq!(restored.year, Some(2025));
         assert_eq!(restored.duration, Some(Duration::from_millis(123_456)));
+    }
+
+    #[test]
+    fn auto_playlists_resolve_from_tags_and_play_stats() {
+        let mut t1 = sample_track("a.flac", "One", "Alpha", "Alb", Some(1), Some(1), Some(2023));
+        t1.duration = Some(Duration::from_secs(140));
+        let mut t2 = sample_track("b.flac", "Two", "Beta", "Alb2", Some(1), Some(1), Some(2015));
+        t2.duration = Some(Duration::from_secs(360));
+        let tracks = vec![t1, t2];
+
+        let mut store = LibraryStore::default();
+        store.play_counts.insert(PathBuf::from("b.flac"), 5);
+        store.last_played.insert(PathBuf::from("b.flac"), 1_700_000_000);
+
+        let pl = |rule| UserPlaylist {
+            name: "Test".into(),
+            icon: PlaylistIcon::Sparkles,
+            auto_rule: Some(rule),
+            tracks: Vec::new(),
+        };
+
+        assert_eq!(
+            resolve_playlist_tracks(&pl(AutoRule::MostPlayed { limit: 10 }), &tracks, &store),
+            vec![PathBuf::from("b.flac")]
+        );
+        assert_eq!(
+            resolve_playlist_tracks(&pl(AutoRule::Unplayed { limit: 10, seed: 7 }), &tracks, &store),
+            vec![PathBuf::from("a.flac")]
+        );
+        assert_eq!(
+            resolve_playlist_tracks(&pl(AutoRule::ShortTracks { max_secs: 180 }), &tracks, &store),
+            vec![PathBuf::from("a.flac")]
+        );
+        assert_eq!(
+            resolve_playlist_tracks(&pl(AutoRule::LongTracks { min_secs: 300 }), &tracks, &store),
+            vec![PathBuf::from("b.flac")]
+        );
+        assert_eq!(
+            resolve_playlist_tracks(&pl(AutoRule::Decade { start_year: 2020 }), &tracks, &store),
+            vec![PathBuf::from("a.flac")]
+        );
+        assert_eq!(available_decades(&tracks), vec![(2020, 1), (2010, 1)]);
     }
 }
