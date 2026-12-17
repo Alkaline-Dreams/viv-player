@@ -21,9 +21,12 @@ use lofty::{
 
 use crate::lyrics::{self, LoadedLyrics};
 
-/// Playlist thumbnails are this many pixels square (2x their on-screen size,
-/// so they stay sharp on high-DPI screens).
+/// Playlist/library thumbnails are this many pixels square (2x their on-screen
+/// size, so they stay sharp on high-DPI screens).
 pub const THUMB_PX: u32 = 96;
+/// Now Playing / Track Info cover art is capped to this square size (3x display
+/// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
+const COVER_PX: u32 = 256;
 
 /// Text tags, length and a small cover thumbnail, read for every library
 /// or queue entry.
@@ -198,13 +201,13 @@ pub fn read_info(path: &Path) -> TrackInfo {
                 .and_then(parse_year);
         }
 
-        info.art = best_picture(file).and_then(|p| image_from_bytes(p.data().to_vec()));
+        info.art = best_picture(file).and_then(|p| cover_art(p.data()));
     }
 
     if info.art.is_none() {
         info.art = folder_cover_path(path)
             .and_then(|p| std::fs::read(p).ok())
-            .and_then(image_from_bytes);
+            .and_then(|bytes| cover_art(&bytes));
     }
 
     info.lyrics_source = lyrics::load(path, tagged.as_ref()).map(|l| {
@@ -255,12 +258,12 @@ pub fn read(path: &Path) -> TrackMeta {
     meta.lyrics = lyrics::load(path, tagged.as_ref());
 
     if let Some(file) = &tagged {
-        meta.art = best_picture(file).and_then(|p| image_from_bytes(p.data().to_vec()));
+        meta.art = best_picture(file).and_then(|p| cover_art(p.data()));
     }
     if meta.art.is_none() {
         meta.art = folder_cover_path(path)
             .and_then(|p| std::fs::read(p).ok())
-            .and_then(image_from_bytes);
+            .and_then(|bytes| cover_art(&bytes));
     }
     meta
 }
@@ -283,6 +286,7 @@ enum ThumbKey {
 }
 
 const MAX_THUMBS: usize = 512;
+const MAX_COVERS: usize = 16;
 
 #[derive(Default)]
 struct ThumbCache {
@@ -317,11 +321,13 @@ impl ThumbCache {
 }
 
 static THUMBS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
+static COVERS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
 
 /// Drop cached thumbnails (e.g. on manual rescan) so memory is reclaimed
 /// and newly added folder covers are picked up.
 pub fn clear_thumb_cache() {
     THUMBS.lock().unwrap().clear();
+    COVERS.lock().unwrap().clear();
 }
 
 fn cached(
@@ -423,7 +429,28 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
     thumbnail_with_key(bytes).map(|(_, img)| img)
 }
 
+/// Downscaled Now Playing / Track Info cover art (256x256), shared by content
+/// hash so switching between songs of an album reuses one GPU texture instead
+/// of decoding a 30–60 MB full-res image every time.
+fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
+    let hash = hash_bytes(bytes);
+    let key = ThumbKey::Picture(hash);
+    if let Some(hit) = COVERS.lock().unwrap().get(&key) {
+        return hit.map(|(_, img)| img);
+    }
+    let img = make_square_jpeg(bytes, COVER_PX, 88)?;
+    COVERS
+        .lock()
+        .unwrap()
+        .insert(key, Some((hash, img.clone())), MAX_COVERS);
+    Some(img)
+}
+
 fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+    make_square_jpeg(bytes, THUMB_PX, 85)
+}
+
+fn make_square_jpeg(bytes: &[u8], target_px: u32, quality: u8) -> Option<Arc<Image>> {
     let full = image::load_from_memory(bytes).ok()?;
     let (w, h) = (full.width(), full.height());
     let side = w.min(h);
@@ -435,14 +462,18 @@ fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
     } else {
         full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
     };
-    // Fast integer box downscaling + compact RGB8 JPEG (tiny in RAM & disk cache).
-    let small = cropped.thumbnail_exact(THUMB_PX, THUMB_PX).to_rgb8();
+    let out_px = side.min(target_px);
+    let small = if side > out_px {
+        cropped.thumbnail_exact(out_px, out_px).to_rgb8()
+    } else {
+        cropped.to_rgb8()
+    };
     let mut jpg = Vec::with_capacity(4096);
-    JpegEncoder::new_with_quality(&mut jpg, 85)
+    JpegEncoder::new_with_quality(&mut jpg, quality)
         .write_image(
             small.as_raw(),
-            THUMB_PX,
-            THUMB_PX,
+            out_px,
+            out_px,
             image::ExtendedColorType::Rgb8,
         )
         .ok()?;
@@ -508,21 +539,6 @@ fn folder_cover_path(track: &Path) -> Option<PathBuf> {
     });
     candidates.into_iter().next()
 }
-
-/// Wrap raw bytes in a GPUI image, sniffing the format from its magic bytes.
-fn image_from_bytes(bytes: Vec<u8>) -> Option<Arc<Image>> {
-    let format = match bytes.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
-        [0xFF, 0xD8, ..] => ImageFormat::Jpeg,
-        [b'G', b'I', b'F', b'8', ..] => ImageFormat::Gif,
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ImageFormat::Webp,
-        [b'B', b'M', ..] => ImageFormat::Bmp,
-        [b'I', b'I', 0x2A, 0x00, ..] | [b'M', b'M', 0x00, 0x2A, ..] => ImageFormat::Tiff,
-        _ => return None,
-    };
-    Some(Arc::new(Image::from_bytes(format, bytes)))
-}
-
 
 #[cfg(test)]
 mod tests {

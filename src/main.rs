@@ -69,7 +69,7 @@ actions!(
 
 pub(crate) const APP_NAME: &str = "V.IV Player";
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
-const ART_SIZE: f32 = 88.;
+const ART_SIZE: f32 = 72.;
 /// Song rows hold two lines: title and artist.
 pub(crate) const ROW_HEIGHT: f32 = 50.;
 /// Album-art thumbnails in track rows.
@@ -203,10 +203,22 @@ pub(crate) struct ViewCache {
     pub(crate) dirty: bool,
     pub(crate) songs: Vec<usize>,
     pub(crate) favorites: Vec<usize>,
-    pub(crate) albums: Vec<library::AlbumSummary>,
+    pub(crate) filtered_albums: Option<Vec<library::AlbumSummary>>,
     pub(crate) all_albums: Vec<library::AlbumSummary>,
-    pub(crate) artists: Vec<library::ArtistSummary>,
+    pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
     pub(crate) all_artists: Vec<library::ArtistSummary>,
+}
+
+impl ViewCache {
+    pub(crate) fn visible_albums(&self) -> &[library::AlbumSummary] {
+        self.filtered_albums.as_deref().unwrap_or(&self.all_albums)
+    }
+
+    pub(crate) fn visible_artists(&self) -> &[library::ArtistSummary] {
+        self.filtered_artists
+            .as_deref()
+            .unwrap_or(&self.all_artists)
+    }
 }
 
 /// State of the Track Info modal.
@@ -260,6 +272,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) drag: Option<PlaylistDrag>,
     pub(crate) playlist_scroll: UniformListScrollHandle,
     pub(crate) library_scroll: UniformListScrollHandle,
+    pub(crate) grid_scroll: UniformListScrollHandle,
     pub(crate) playlist_smooth: SmoothScroll,
     pub(crate) library_smooth: SmoothScroll,
     pub(crate) grid_smooth: SmoothScroll,
@@ -380,8 +393,10 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
     let tile = div()
         .size(px(size))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(5.))
         .overflow_hidden()
+        .border_1()
+        .border_color(with_alpha(0xffffff, 0.06))
         .bg(rgb(TRACK_BG));
     match thumb {
         Some(thumb) => tile.child(img(thumb).size_full().object_fit(ObjectFit::Cover)),
@@ -459,6 +474,7 @@ impl MusicPlayer {
 
         let playlist_scroll = UniformListScrollHandle::new();
         let library_scroll = UniformListScrollHandle::new();
+        let grid_scroll = UniformListScrollHandle::new();
         let lyrics_anim = LyricsAnim::new();
         let lyrics_scroll = lyrics_anim.scroll.clone();
         settings::set_accent(settings.accent);
@@ -504,9 +520,10 @@ impl MusicPlayer {
             drag: None,
             playlist_scroll: playlist_scroll.clone(),
             library_scroll: library_scroll.clone(),
+            grid_scroll: grid_scroll.clone(),
             playlist_smooth: SmoothScroll::new(playlist_scroll.0.borrow().base_handle.clone()),
             library_smooth: SmoothScroll::new(library_scroll.0.borrow().base_handle.clone()),
-            grid_smooth: SmoothScroll::new(ScrollHandle::new()),
+            grid_smooth: SmoothScroll::new(grid_scroll.0.borrow().base_handle.clone()),
             lyrics_smooth: SmoothScroll::new(lyrics_scroll),
             settings_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
@@ -787,7 +804,11 @@ impl MusicPlayer {
             .base_handle
             .set_offset(point(px(0.), px(0.)));
         self.library_smooth.sync();
-        self.grid_smooth.handle.set_offset(point(px(0.), px(0.)));
+        self.grid_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
         self.grid_smooth.sync();
     }
 
@@ -1285,9 +1306,12 @@ impl MusicPlayer {
                 })
                 .unwrap_or_default();
 
-            let rep_batch_size = workers * 8;
+            // Cap concurrent full-image decodes to 3 threads so multi-megapixel
+            // embedded covers don't spike RAM by hundreds of MB on 12+ core CPUs.
+            let img_workers = workers.min(3);
+            let rep_batch_size = img_workers * 6;
             for super_batch in album_groups.chunks(rep_batch_size) {
-                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let sub_size = super_batch.len().div_ceil(img_workers).max(1);
                 let tasks: Vec<_> = super_batch
                     .chunks(sub_size)
                     .map(|sub| {
@@ -1332,9 +1356,9 @@ impl MusicPlayer {
             }
 
             // Phase 2c: tracks without an album tag (singles in shared folders).
-            let single_batch_size = workers * 16;
+            let single_batch_size = img_workers * 8;
             for super_batch in standalone_thumbs.chunks(single_batch_size) {
-                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let sub_size = super_batch.len().div_ceil(img_workers).max(1);
                 let tasks: Vec<_> = super_batch
                     .chunks(sub_size)
                     .map(|sub| {
@@ -1458,26 +1482,20 @@ impl MusicPlayer {
             .collect();
 
         let all_albums = library::group_albums(&self.library_tracks, "");
-        let albums = if query.trim().is_empty() {
-            all_albums.clone()
-        } else {
-            library::group_albums(&self.library_tracks, query)
-        };
+        let filtered_albums = (!query.trim().is_empty())
+            .then(|| library::group_albums(&self.library_tracks, query));
 
         let all_artists = library::group_artists(&self.library_tracks, "");
-        let artists = if query.trim().is_empty() {
-            all_artists.clone()
-        } else {
-            library::group_artists(&self.library_tracks, query)
-        };
+        let filtered_artists = (!query.trim().is_empty())
+            .then(|| library::group_artists(&self.library_tracks, query));
 
         self.view_cache = ViewCache {
             dirty: false,
             songs,
             favorites,
-            albums,
+            filtered_albums,
             all_albums,
-            artists,
+            filtered_artists,
             all_artists,
         };
     }
@@ -2943,6 +2961,8 @@ impl MusicPlayer {
             .size(px(ART_SIZE))
             .rounded_lg()
             .overflow_hidden()
+            .border_1()
+            .border_color(with_alpha(0xffffff, 0.08))
             .bg(rgb(TRACK_BG))
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()
@@ -2957,7 +2977,7 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Music, 36., MUTED)),
+                .child(icon(Icon::Music, 28., MUTED)),
         }
     }
 

@@ -226,7 +226,7 @@ impl MusicPlayer {
             );
 
         div()
-            .w(px(208.))
+            .w(px(216.))
             .flex_none()
             .h_full()
             .flex()
@@ -243,13 +243,16 @@ impl MusicPlayer {
                     .items_center()
                     .justify_between()
                     .px_1p5()
-                    .pb_2()
+                    .pb_2p5()
+                    .mb_0p5()
+                    .border_b_1()
+                    .border_color(with_alpha(TRACK_BG, 0.5))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(Icon::Wolf, 21., p.accent))
+                            .child(icon(Icon::Wolf, 20., p.accent))
                             .child(
                                 div()
                                     .text_base()
@@ -358,21 +361,24 @@ impl MusicPlayer {
             // Bottom utility bar
             .child(
                 div()
-                    .pt_2()
+                    .pt_2p5()
                     .border_t_1()
-                    .border_color(Hsla::from(rgb(TRACK_BG)))
+                    .border_color(with_alpha(TRACK_BG, 0.7))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         small_icon_btn("sb-add-folder", Icon::FolderPlus, "Folder")
+                            .flex_1()
+                            .justify_center()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.prompt_add_library_folder(cx)
                             })),
                     )
                     .child(
                         small_icon_btn("sb-add-files", Icon::FilePlus, "Files")
+                            .flex_1()
+                            .justify_center()
                             .on_click(cx.listener(|this, _, _, cx| this.prompt_add(false, cx))),
                     )
                     .child(
@@ -424,24 +430,65 @@ impl MusicPlayer {
                 .on_click(cx.listener(|this, _, _, cx| this.navigate(NavView::Artists, cx)))
                 .into_any_element(),
             other => {
-                let title = match other {
-                    NavView::Songs => "Songs",
-                    NavView::Albums | NavView::AlbumDetail(_) => "Albums",
-                    NavView::Artists | NavView::ArtistDetail(_) => "Artists",
-                    NavView::Favorites => "Favorites",
-                    NavView::Playlist(ix) => self
-                        .library_store
-                        .playlists
-                        .get(*ix)
-                        .map_or("Playlist", |pl| pl.name.as_str()),
-                    NavView::Queue => "Playback Queue",
-                    NavView::Lyrics => "Lyrics",
+                let (title, meta): (&str, Option<String>) = match other {
+                    NavView::Songs => {
+                        let n = self.cached_visible_song_indices().len();
+                        ("Songs", (n > 0).then(|| format!("{n}")))
+                    }
+                    NavView::Albums | NavView::AlbumDetail(_) => {
+                        let n = self.view_cache.visible_albums().len();
+                        ("Albums", (n > 0).then(|| format!("{n}")))
+                    }
+                    NavView::Artists | NavView::ArtistDetail(_) => {
+                        let n = self.view_cache.visible_artists().len();
+                        ("Artists", (n > 0).then(|| format!("{n}")))
+                    }
+                    NavView::Favorites => {
+                        let n = self.cached_visible_song_indices().len();
+                        ("Favorites", (n > 0).then(|| format!("{n}")))
+                    }
+                    NavView::Playlist(ix) => {
+                        let pl = self.library_store.playlists.get(*ix);
+                        (
+                            pl.map_or("Playlist", |p| p.name.as_str()),
+                            pl.map(|p| format!("{}", p.tracks.len())),
+                        )
+                    }
+                    NavView::Queue => {
+                        let meta = match (self.current, self.tracks.len()) {
+                            (Some(c), n) if n > 0 => Some(format!("{} / {n}", c + 1)),
+                            (_, n) if n > 0 => Some(format!("{n}")),
+                            _ => None,
+                        };
+                        ("Playback Queue", meta)
+                    }
+                    NavView::Lyrics => ("Lyrics", None),
                 };
                 div()
-                    .text_base()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(title.to_string())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(title.to_string()),
+                    )
+                    .when_some(meta, |d, m| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(rgb(BG))
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(m),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -573,6 +620,8 @@ impl MusicPlayer {
             _ => div().flex().items_center().gap_2(),
         };
 
+        let show_search = self.nav != NavView::Lyrics;
+
         div()
             .flex()
             .items_center()
@@ -584,8 +633,15 @@ impl MusicPlayer {
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .child(div().flex_1().min_w_0().flex().items_center().child(left))
-            .child(search_box)
-            .child(right_actions)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(right_actions)
+                    .when(show_search, |d| d.child(search_box)),
+            )
     }
 
     pub(crate) fn render_main_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -707,7 +763,7 @@ impl MusicPlayer {
             };
         }
 
-        let sort_bar = self.render_sort_header(cx);
+        let sort_bar = self.render_sort_header(indices.len(), cx);
         let list = self.render_library_track_list(indices, false, None, cx);
 
         div()
@@ -720,10 +776,12 @@ impl MusicPlayer {
             .into_any_element()
     }
 
-    fn render_sort_header(&self, cx: &mut Context<Self>) -> Div {
+    fn render_sort_header(&self, count: usize, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let current_sort = self.settings.song_sort;
         let asc = self.settings.song_sort_asc;
+        let digits = count.max(1).ilog10() + 1;
+        let num_width = (digits as f32 * 9.).max(20.);
 
         let col_btn = |id: &'static str, label: &'static str, sort: SongSort, cx: &mut Context<Self>| {
             let active = current_sort == sort;
@@ -732,7 +790,7 @@ impl MusicPlayer {
                 .id(id)
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_0p5()
                 .cursor_pointer()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -751,9 +809,17 @@ impl MusicPlayer {
             .pr_4()
             .h(px(30.))
             .border_b_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .border_color(with_alpha(TRACK_BG, 0.7))
             .bg(rgb(BG))
-            .child(div().w(px(28.)).flex_none().text_center().text_xs().text_color(rgb(DIM)).child("#"))
+            .child(
+                div()
+                    .w(px(num_width))
+                    .flex_none()
+                    .text_center()
+                    .text_xs()
+                    .text_color(rgb(DIM))
+                    .child("#"),
+            )
             .child(div().w(px(THUMB_SIZE)).flex_none())
             .child(
                 div()
@@ -761,14 +827,16 @@ impl MusicPlayer {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_4()
+                    .gap_2()
                     .child(col_btn("sort-title", "TITLE", SongSort::Title, cx))
+                    .child(div().text_xs().text_color(rgb(DIM)).child("·"))
                     .child(col_btn("sort-artist", "ARTIST", SongSort::Artist, cx))
+                    .child(div().text_xs().text_color(rgb(DIM)).child("·"))
                     .child(col_btn("sort-added", "ADDED", SongSort::Added, cx)),
             )
             .child(
                 div()
-                    .w(px(170.))
+                    .w(px(180.))
                     .flex_none()
                     .child(col_btn("sort-album", "ALBUM", SongSort::Album, cx)),
             )
@@ -930,7 +998,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id(("row-album", row_ix))
-                                        .w(px(170.))
+                                        .w(px(180.))
                                         .flex_none()
                                         .truncate()
                                         .text_sm()
@@ -1006,8 +1074,8 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let albums = &self.view_cache.albums;
-        if albums.is_empty() {
+        let total = self.view_cache.visible_albums().len();
+        if total == 0 {
             return empty_placeholder(
                 Icon::Disc,
                 "No matching albums",
@@ -1015,25 +1083,46 @@ impl MusicPlayer {
             );
         }
 
-        div()
-            .id("albums-grid")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.grid_smooth.handle)
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                this.grid_smooth.on_scroll(ev.delta.precise());
-                cx.notify();
-            }))
-            .p_5()
-            .flex()
-            .flex_wrap()
-            .content_start()
-            .gap_4()
-            .children(albums.iter().cloned().enumerate().map(|(ix, album)| {
-                self.render_album_card(ix, album, cx)
-            }))
-            .into_any_element()
+        const CARD_W: f32 = 164.;
+        const GAP: f32 = 14.;
+        const PAD_X: f32 = 20.;
+        let view_w = f32::from(self.grid_scroll.0.borrow().base_handle.bounds().size.width);
+        let usable = if view_w > 100. { view_w } else { 740. };
+        let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
+        let row_count = total.div_ceil(cols);
+
+        uniform_list(
+            "albums-grid",
+            row_count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let albums = this.view_cache.visible_albums().to_vec();
+                range
+                    .map(|row| {
+                        let start = row * cols;
+                        let end = (start + cols).min(albums.len());
+                        div()
+                            .id(("album-row", row))
+                            .w_full()
+                            .h(px(228.))
+                            .px(px(PAD_X))
+                            .pt(px(14.))
+                            .flex()
+                            .items_start()
+                            .gap(px(GAP))
+                            .children((start..end).map(|ix| {
+                                this.render_album_card(ix, albums[ix].clone(), cx)
+                            }))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.grid_scroll)
+        .flex_1()
+        .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+            this.grid_smooth.on_scroll(ev.delta.precise());
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     fn render_album_card(
@@ -1054,6 +1143,8 @@ impl MusicPlayer {
             .size(px(144.))
             .rounded_lg()
             .overflow_hidden()
+            .border_1()
+            .border_color(with_alpha(0xffffff, 0.06))
             .bg(rgb(TRACK_BG))
             .map(|d| match album.thumb {
                 Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
@@ -1061,7 +1152,7 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(Icon::Disc, 48., DIM)),
+                    .child(icon(Icon::Disc, 44., DIM)),
             })
             .child(
                 div()
@@ -1069,7 +1160,7 @@ impl MusicPlayer {
                     .absolute()
                     .bottom(px(8.))
                     .right(px(8.))
-                    .size(px(32.))
+                    .size(px(30.))
                     .rounded_full()
                     .bg(rgb(palette().accent))
                     .hover(|s| s.bg(rgb(palette().hover)))
@@ -1077,7 +1168,7 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(Icon::Play, 15., 0xffffff))
+                    .child(icon(Icon::Play, 14., 0xffffff))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -1090,9 +1181,13 @@ impl MusicPlayer {
 
         div()
             .id(("album-card", ix))
-            .w(px(160.))
-            .p_2()
+            .w(px(164.))
+            .flex_none()
+            .p_2p5()
             .rounded_xl()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(with_alpha(TRACK_BG, 0.7))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(ROW_HOVER)))
             .flex()
@@ -1250,8 +1345,8 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let artists = &self.view_cache.artists;
-        if artists.is_empty() {
+        let total = self.view_cache.visible_artists().len();
+        if total == 0 {
             return empty_placeholder(
                 Icon::Users,
                 "No matching artists",
@@ -1259,25 +1354,46 @@ impl MusicPlayer {
             );
         }
 
-        div()
-            .id("artists-grid")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.grid_smooth.handle)
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                this.grid_smooth.on_scroll(ev.delta.precise());
-                cx.notify();
-            }))
-            .p_5()
-            .flex()
-            .flex_wrap()
-            .content_start()
-            .gap_3()
-            .children(artists.iter().cloned().enumerate().map(|(ix, artist)| {
-                self.render_artist_card(ix, artist, cx)
-            }))
-            .into_any_element()
+        const CARD_W: f32 = 228.;
+        const GAP: f32 = 12.;
+        const PAD_X: f32 = 20.;
+        let view_w = f32::from(self.grid_scroll.0.borrow().base_handle.bounds().size.width);
+        let usable = if view_w > 100. { view_w } else { 740. };
+        let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
+        let row_count = total.div_ceil(cols);
+
+        uniform_list(
+            "artists-grid",
+            row_count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let artists = this.view_cache.visible_artists().to_vec();
+                range
+                    .map(|row| {
+                        let start = row * cols;
+                        let end = (start + cols).min(artists.len());
+                        div()
+                            .id(("artist-row", row))
+                            .w_full()
+                            .h(px(86.))
+                            .px(px(PAD_X))
+                            .pt(px(12.))
+                            .flex()
+                            .items_start()
+                            .gap(px(GAP))
+                            .children((start..end).map(|ix| {
+                                this.render_artist_card(ix, artists[ix].clone(), cx)
+                            }))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.grid_scroll)
+        .flex_1()
+        .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+            this.grid_smooth.on_scroll(ev.delta.precise());
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     fn render_artist_card(
@@ -2577,12 +2693,12 @@ impl MusicPlayer {
 
                 let spec_card = |label: &'static str, value: String| {
                     div()
-                        .w(px(152.))
+                        .w(px(154.))
                         .p_2p5()
                         .rounded_lg()
                         .bg(rgb(BG))
                         .border_1()
-                        .border_color(Hsla::from(rgb(TRACK_BG)))
+                        .border_color(with_alpha(TRACK_BG, 0.8))
                         .flex()
                         .flex_col()
                         .gap_0p5()
