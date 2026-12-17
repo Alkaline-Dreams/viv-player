@@ -5,7 +5,7 @@
 //! folder (cover.jpg, folder.png, ...).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
@@ -93,23 +93,62 @@ fn best_picture(file: &lofty::file::TaggedFile) -> Option<&lofty::picture::Pictu
 
 /// Thumbnails already made, so an album's tracks share one image (and one
 /// folder scan). Keyed by a hash of the picture data, or by folder for
-/// cover files.
+/// cover files. Bounded so long sessions don't retain images forever.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ThumbKey {
     Picture(u64),
     Folder(PathBuf),
 }
 
-static THUMBS: LazyLock<Mutex<HashMap<ThumbKey, Option<Arc<Image>>>>> =
-    LazyLock::new(Default::default);
+const MAX_THUMBS: usize = 512;
+
+#[derive(Default)]
+struct ThumbCache {
+    map: HashMap<ThumbKey, Option<Arc<Image>>>,
+    order: VecDeque<ThumbKey>,
+}
+
+impl ThumbCache {
+    fn get(&self, key: &ThumbKey) -> Option<Option<Arc<Image>>> {
+        self.map.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: ThumbKey, value: Option<Arc<Image>>, max: usize) {
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        while self.map.len() >= max {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+}
+
+static THUMBS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
+
+/// Drop cached thumbnails (e.g. when clearing the playlist) so memory is
+/// reclaimed and newly added folder covers are picked up.
+pub fn clear_thumb_cache() {
+    THUMBS.lock().unwrap().clear();
+}
 
 fn cached(key: ThumbKey, make: impl FnOnce() -> Option<Arc<Image>>) -> Option<Arc<Image>> {
     if let Some(hit) = THUMBS.lock().unwrap().get(&key) {
-        return hit.clone();
+        return hit;
     }
     // Made outside the lock; two threads racing just both make it once.
     let thumb = make();
-    THUMBS.lock().unwrap().insert(key, thumb.clone());
+    THUMBS.lock().unwrap().insert(key, thumb.clone(), MAX_THUMBS);
     thumb
 }
 
@@ -275,5 +314,16 @@ mod tests {
         let tags = read_basic(Path::new("definitely/not/here.mp3"));
         assert!(tags.title.is_none() && tags.artist.is_none() && tags.duration.is_none());
         assert!(tags.thumb.is_none());
+    }
+
+    #[test]
+    fn thumb_cache_evicts_oldest_entries_when_full() {
+        let mut cache = ThumbCache::default();
+        cache.insert(ThumbKey::Picture(1), None, 2);
+        cache.insert(ThumbKey::Picture(2), None, 2);
+        cache.insert(ThumbKey::Picture(3), None, 2);
+        assert!(cache.get(&ThumbKey::Picture(1)).is_none());
+        assert!(cache.get(&ThumbKey::Picture(2)).is_some());
+        assert!(cache.get(&ThumbKey::Picture(3)).is_some());
     }
 }

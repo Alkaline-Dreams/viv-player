@@ -94,7 +94,11 @@ impl Settings {
         // Write then rename, so a crash mid-save can't leave a broken file.
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
-        std::fs::rename(tmp, path)
+        if let Err(err) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Clamp values a hand-edited file might have pushed out of range.
@@ -126,6 +130,14 @@ impl LyricsSize {
             LyricsSize::Small => 20.,
             LyricsSize::Medium => 24.,
             LyricsSize::Large => 30.,
+        }
+    }
+
+    pub fn plain_px(self) -> f32 {
+        match self {
+            LyricsSize::Small => 16.,
+            LyricsSize::Medium => 19.,
+            LyricsSize::Large => 24.,
         }
     }
 
@@ -204,12 +216,14 @@ mod tests {
 
     #[test]
     fn round_trips_through_json() {
-        let mut s = Settings::default();
-        s.shuffle = true;
-        s.repeat = Repeat::One;
-        s.accent = Accent::Rust;
-        s.lyrics_offset_ms = -300;
-        s.playlist = vec![PathBuf::from("C:/Music/a.flac")];
+        let s = Settings {
+            shuffle: true,
+            repeat: Repeat::One,
+            accent: Accent::Rust,
+            lyrics_offset_ms: -300,
+            playlist: vec![PathBuf::from("C:/Music/a.flac")],
+            ..Settings::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
     }

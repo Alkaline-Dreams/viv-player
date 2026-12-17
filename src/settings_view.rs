@@ -21,6 +21,14 @@ impl MusicPlayer {
         cx.notify();
     }
 
+    pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        if self.show_settings {
+            self.close_settings(cx);
+        } else {
+            self.open_settings(cx);
+        }
+    }
+
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.show_settings {
             self.show_settings = false;
@@ -30,8 +38,16 @@ impl MusicPlayer {
 
     /// Apply a change to the settings and redraw.
     fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        let old_size = self.settings.lyrics_size;
+        let old_offset = self.settings.lyrics_offset_ms;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
+        if self.settings.lyrics_size != old_size {
+            self.lyrics_anim.invalidate_layout();
+        }
+        if self.settings.lyrics_offset_ms != old_offset {
+            self.update_lyric_line();
+        }
         cx.notify();
     }
 

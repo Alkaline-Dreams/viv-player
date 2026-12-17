@@ -70,7 +70,7 @@ impl AudioEngine {
     }
 
     pub fn volume(&self) -> f32 {
-        self.player.volume() as f32
+        self.player.volume()
     }
 
     pub fn set_volume(&self, volume: f32) {

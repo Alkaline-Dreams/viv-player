@@ -65,6 +65,16 @@ impl SmoothScroll {
         self.handle.set_offset(point(x, px(-y)));
     }
 
+    /// Adopt the container's current offset and drop any wheel glide in
+    /// progress. Call after programmatic scrolling (e.g. lyrics follow or
+    /// drag auto-scroll) so wheel smoothing never overwrites it.
+    pub fn sync(&mut self) {
+        self.shown = self.actual();
+        self.velocity = 0.;
+        self.target = None;
+        self.last_frame = None;
+    }
+
     /// Call from the container's `on_scroll` listener, after GPUI has
     /// applied the event. Returns true if an animation was started.
     pub fn on_scroll(&mut self, precise: bool) -> bool {

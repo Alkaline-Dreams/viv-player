@@ -19,6 +19,14 @@ const SCROLL_OMEGA: f32 = 9.5;
 /// Where the current line sits, as a fraction of the view height.
 pub const ANCHOR: f32 = 0.4;
 
+/// Result of advancing the lyrics animation by one frame.
+pub struct LyricsStep {
+    /// True while anything is still moving and another frame is needed.
+    pub busy: bool,
+    /// True if the scroll offset was updated this frame.
+    pub scrolled: bool,
+}
+
 pub struct LyricsAnim {
     pub scroll: ScrollHandle,
     /// The highlighted line.
@@ -31,6 +39,9 @@ pub struct LyricsAnim {
     scroll_target: Option<f32>,
     /// The line the scroll target was computed for.
     target_line: Option<usize>,
+    /// Viewport height last laid out with anchor padding; changes wait one
+    /// frame so `bounds_for_item` reflects the new padding before snapping.
+    padded_view_h: f32,
     /// Jump instead of animating on the next frame (view opened, new track).
     snap: bool,
     last_frame: Option<Instant>,
@@ -46,6 +57,7 @@ impl LyricsAnim {
             scroll_velocity: 0.,
             scroll_target: None,
             target_line: None,
+            padded_view_h: 0.,
             snap: true,
             last_frame: None,
         }
@@ -63,6 +75,12 @@ impl LyricsAnim {
     /// animating (e.g. when the lyrics view is opened).
     pub fn snap_next_frame(&mut self) {
         self.snap = true;
+        self.target_line = None;
+        self.padded_view_h = 0.;
+    }
+
+    /// Re-anchor the current line after a layout change (e.g. text size).
+    pub fn invalidate_layout(&mut self) {
         self.target_line = None;
     }
 
@@ -89,9 +107,8 @@ impl LyricsAnim {
         self.emphasis.get(ix).copied().unwrap_or(0.)
     }
 
-    /// Advance one frame. Returns true while anything is still moving, in
-    /// which case the caller should request another animation frame.
-    pub fn step(&mut self) -> bool {
+    /// Advance one frame.
+    pub fn step(&mut self) -> LyricsStep {
         let now = Instant::now();
         // After an idle period, start from a nominal 60fps frame.
         let dt = self
@@ -101,6 +118,7 @@ impl LyricsAnim {
             .min(0.1);
         let snap = self.snap;
         let mut busy = false;
+        let mut scrolled = false;
 
         // ---- highlight cross-fade ----
         let k = if snap { 1. } else { 1. - (-FADE_RATE * dt).exp() };
@@ -114,8 +132,19 @@ impl LyricsAnim {
             }
         }
 
-        // ---- retarget the scroll when the line changes ----
-        if let Some(line) = self.current
+        // ---- retarget the scroll when the line or viewport changes ----
+        let view_h = f32::from(self.scroll.bounds().size.height);
+        let padding_pending = view_h > 0. && (view_h - self.padded_view_h).abs() > 0.5;
+        if padding_pending {
+            // `render_lyrics` is about to apply the new anchor padding for
+            // `view_h`; wait one frame so item bounds include that padding.
+            self.padded_view_h = view_h;
+            self.target_line = None;
+            self.scroll_target = None;
+            if self.current.is_some() {
+                busy = true;
+            }
+        } else if let Some(line) = self.current
             && self.target_line != Some(line)
             && let Some(target) = self.target_for(line)
         {
@@ -163,10 +192,11 @@ impl LyricsAnim {
                 busy = true;
             }
             self.scroll.set_offset(point(px(0.), px(-self.scroll_y)));
+            scrolled = true;
         }
 
         self.last_frame = busy.then_some(now);
-        busy
+        LyricsStep { busy, scrolled }
     }
 
     /// Scroll distance that puts `line` at the anchor, from the previous
@@ -181,6 +211,7 @@ impl LyricsAnim {
         // Child bounds are unscrolled layout positions.
         let item_center =
             f32::from(item.top() - viewport.top()) + f32::from(item.size.height) / 2.;
-        Some((item_center - view_h * ANCHOR).max(0.))
+        let max = f32::from(self.scroll.max_offset().y).max(0.);
+        Some((item_center - view_h * ANCHOR).clamp(0., max))
     }
 }

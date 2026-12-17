@@ -14,6 +14,8 @@ mod smooth_scroll;
 
 use std::{
     cell::Cell,
+    cmp::Ordering,
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -91,6 +93,8 @@ const DIM: u32 = 0x5d6270;
 const ERROR: u32 = 0xff6b6b;
 
 struct Track {
+    /// Unique per-playlist-entry id so duplicate paths remain distinguishable.
+    id: u64,
     path: PathBuf,
     /// The tag title, or the file name until tags are read (or if none).
     title: SharedString,
@@ -106,8 +110,9 @@ struct Track {
 }
 
 impl Track {
-    fn new(path: PathBuf) -> Self {
+    fn new(id: u64, path: PathBuf) -> Self {
         Self {
+            id,
             title: file_title(&path).into(),
             path,
             artist: None,
@@ -156,6 +161,9 @@ enum SliderKind {
 struct MusicPlayer {
     engine: Option<AudioEngine>,
     tracks: Vec<Track>,
+    next_track_id: u64,
+    /// Incremented on `clear_playlist` so obsolete background tag scans stop.
+    tag_scan_gen: u64,
     current: Option<usize>,
     duration: Option<Duration>,
     position: Duration,
@@ -196,19 +204,29 @@ struct MusicPlayer {
     // ---- play order ----
     shuffle: bool,
     repeat: Repeat,
-    /// Songs played while shuffling, most recent last, for Previous.
-    history: Vec<PathBuf>,
-    /// Song picked with "Play next" while shuffling.
-    up_next: Option<PathBuf>,
+    /// Track IDs played while shuffling, most recent last, for Previous.
+    history: Vec<u64>,
+    /// Track IDs stepped back from via Previous while shuffling, for Next.
+    forward: Vec<u64>,
+    /// Track ID picked with "Play next" while shuffling.
+    up_next: Option<u64>,
     rng: Rng,
 
     // ---- settings ----
     settings: Settings,
     /// What was last written to disk, to save only on change.
     saved_settings: Settings,
+    /// True when launched with CLI paths so we don't overwrite the saved playlist.
+    cli_session: bool,
     show_settings: bool,
     /// Ticks until the next save check (saves at most about once a second).
     save_countdown: u8,
+}
+
+impl Drop for MusicPlayer {
+    fn drop(&mut self) {
+        self.save_settings_if_changed();
+    }
 }
 
 /// How many shuffled songs Previous can step back through.
@@ -388,6 +406,8 @@ impl MusicPlayer {
         let mut player = Self {
             engine,
             tracks: Vec::new(),
+            next_track_id: 0,
+            tag_scan_gen: 0,
             current: None,
             duration: None,
             position: Duration::ZERO,
@@ -412,10 +432,12 @@ impl MusicPlayer {
             shuffle: settings.shuffle,
             repeat: settings.repeat,
             history: Vec::new(),
+            forward: Vec::new(),
             up_next: None,
             rng: Rng::from_time(),
             settings: settings.clone(),
             saved_settings: settings.clone(),
+            cli_session: false,
             show_settings: false,
             save_countdown: 10,
         };
@@ -439,14 +461,28 @@ impl MusicPlayer {
         }
         if paths.is_empty() && settings.restore_playlist {
             // Reopen last session's playlist, minus files that have gone.
-            let saved = settings.playlist.iter().filter(|p| p.exists()).cloned().collect();
-            player.add_paths(saved, cx);
+            let saved: Vec<PathBuf> = settings
+                .playlist
+                .iter()
+                .filter(|p| p.exists())
+                .cloned()
+                .collect();
+            let mut audio = Vec::new();
+            for path in saved {
+                collect_audio_paths(&path, &mut audio, 0);
+            }
+            player.add_audio_paths(audio, false, cx);
             player.current = settings
                 .last_track
                 .as_ref()
                 .and_then(|path| player.tracks.iter().position(|t| &t.path == path));
-        } else {
-            player.add_paths(paths, cx);
+        } else if !paths.is_empty() {
+            player.cli_session = true;
+            let mut audio = Vec::new();
+            for path in paths {
+                collect_audio_paths(&path, &mut audio, 0);
+            }
+            player.add_audio_paths(audio, true, cx);
         }
         if autoplay && !player.tracks.is_empty() {
             player.play_index(player.current.unwrap_or(0), cx);
@@ -456,37 +492,61 @@ impl MusicPlayer {
 
     /// The settings as they stand now, including remembered player state.
     fn settings_snapshot(&self) -> Settings {
+        let (playlist, last_track) = if self.cli_session {
+            // One-off CLI launch: keep the user's saved playlist intact.
+            (self.settings.playlist.clone(), self.settings.last_track.clone())
+        } else if self.settings.restore_playlist {
+            (
+                self.tracks.iter().map(|t| t.path.clone()).collect(),
+                self.current.and_then(|c| self.tracks.get(c)).map(|t| t.path.clone()),
+            )
+        } else {
+            (Vec::new(), None)
+        };
         Settings {
             volume: if self.engine.is_some() { self.volume() } else { self.settings.volume },
             shuffle: self.shuffle,
             repeat: self.repeat,
-            playlist: self.tracks.iter().map(|t| t.path.clone()).collect(),
-            last_track: self.current.and_then(|c| self.tracks.get(c)).map(|t| t.path.clone()),
+            playlist,
+            last_track,
             ..self.settings.clone()
         }
     }
 
-    /// Write settings to disk if anything changed. Called from `tick`, so it
-    /// runs at most about once a second however fast things change.
-    fn save_settings_if_changed(&mut self) {
+    /// Write settings to disk if anything changed. Called from `tick` (at most
+    /// about once a second) and on exit. Returns true if `self.status` changed.
+    fn save_settings_if_changed(&mut self) -> bool {
         let now = self.settings_snapshot();
         if now != self.saved_settings {
+            let mut status_changed = false;
             if let Err(err) = now.save() {
                 self.status = Some(format!("Couldn't save settings: {err}").into());
+                status_changed = true;
             }
             self.saved_settings = now;
+            return status_changed;
         }
+        false
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        let mut notify = false;
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
             self.save_countdown = 10;
-            self.save_settings_if_changed();
+            notify |= self.save_settings_if_changed();
         }
 
-        let Some(engine) = &self.engine else { return };
+        let Some(engine) = &self.engine else {
+            if notify {
+                cx.notify();
+            }
+            return;
+        };
         if !self.active {
+            if notify {
+                cx.notify();
+            }
             return;
         }
         if engine.is_empty() {
@@ -507,6 +567,7 @@ impl MusicPlayer {
     }
 
     fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
+        self.context_menu = None;
         self.show_lyrics = !self.show_lyrics;
         // Open straight onto the current line rather than scrolling to it.
         self.lyrics_anim.snap_next_frame();
@@ -600,11 +661,14 @@ impl MusicPlayer {
         if self.is_playing() {
             self.update_lyric_line();
         }
-        let moving = self.lyrics_anim.step();
+        let step = self.lyrics_anim.step();
+        if step.scrolled {
+            self.lyrics_smooth.sync();
+        }
         // Keep redrawing while the current line is still filling. Once it's
         // fully lit, the tick wakes us again when the next line starts.
         let sweeping = self.is_playing() && self.current_sweep().is_some_and(|p| p < 1.);
-        if moving || sweeping {
+        if step.busy || sweeping {
             window.request_animation_frame();
         }
     }
@@ -633,55 +697,71 @@ impl MusicPlayer {
 
     // ---------- playlist ----------
 
-    fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn add_audio_paths(&mut self, paths: Vec<PathBuf>, had_input: bool, cx: &mut Context<Self>) {
         let before = self.tracks.len();
         for path in paths {
-            collect_audio_files(&path, &mut self.tracks, 0);
+            let id = self.next_track_id;
+            self.next_track_id += 1;
+            self.tracks.push(Track::new(id, path));
         }
         let added = self.tracks.len() - before;
         if added == 0 {
-            if self.status.is_none() && before > 0 {
+            if had_input && self.status.is_none() {
                 self.status = Some("No supported audio files found.".into());
             }
         } else if self.engine.is_some() {
             self.status = None;
         }
-        let new_paths = self.tracks[before..].iter().map(|t| t.path.clone()).collect();
-        self.load_tags(new_paths, cx);
+        let new_items = self.tracks[before..]
+            .iter()
+            .map(|t| (t.id, t.path.clone()))
+            .collect();
+        self.load_tags(new_items, cx);
     }
 
-    /// Read tags for `paths` off the UI thread, a batch at a time, so a big
+    /// Read tags for `items` off the UI thread, a batch at a time, so a big
     /// folder fills in progressively instead of freezing the window.
-    fn load_tags(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if paths.is_empty() {
+    fn load_tags(&mut self, items: Vec<(u64, PathBuf)>, cx: &mut Context<Self>) {
+        if items.is_empty() {
             return;
         }
+        let scan_gen = self.tag_scan_gen;
         cx.spawn(async move |this, cx| {
-            for chunk in paths.chunks(24) {
+            for chunk in items.chunks(24) {
                 let chunk = chunk.to_vec();
                 let results = cx
                     .background_executor()
                     .spawn(async move {
                         chunk
                             .into_iter()
-                            .map(|p| {
+                            .map(|(id, p)| {
                                 let tags = metadata::read_basic(&p);
-                                (p, tags)
+                                (id, tags)
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<HashMap<_, _>>()
                     })
                     .await;
-                let applied = this.update(cx, |this, cx| {
-                    for (path, tags) in results {
-                        // Match by path: the playlist may have changed meanwhile.
-                        for track in this.tracks.iter_mut().filter(|t| t.path == path) {
-                            track.apply_tags(tags.clone());
+                let keep_going = this.update(cx, |this, cx| {
+                    if this.tag_scan_gen != scan_gen {
+                        return false;
+                    }
+                    let mut results = results;
+                    for (ix, track) in this.tracks.iter_mut().enumerate() {
+                        if let Some(tags) = results.remove(&track.id) {
+                            track.apply_tags(tags);
+                            if this.current == Some(ix)
+                                && this.duration.is_none()
+                                && track.duration.is_some()
+                            {
+                                this.duration = track.duration;
+                            }
                         }
                     }
                     cx.notify();
+                    true
                 });
-                if applied.is_err() {
-                    break; // Window closed.
+                if !matches!(keep_going, Ok(true)) {
+                    break; // Window closed or playlist cleared.
                 }
             }
         })
@@ -697,9 +777,20 @@ impl MusicPlayer {
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
+                let had_input = !paths.is_empty();
+                let audio = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut out = Vec::new();
+                        for path in paths {
+                            collect_audio_paths(&path, &mut out, 0);
+                        }
+                        out
+                    })
+                    .await;
                 this.update(cx, |this, cx| {
                     let had_tracks = !this.tracks.is_empty();
-                    this.add_paths(paths, cx);
+                    this.add_audio_paths(audio, had_input, cx);
                     if !had_tracks && !this.tracks.is_empty() && this.current.is_none() {
                         this.current = Some(0);
                     }
@@ -713,10 +804,23 @@ impl MusicPlayer {
 
     fn clear_playlist(&mut self, cx: &mut Context<Self>) {
         self.stop(cx);
+        self.tag_scan_gen += 1;
         self.tracks.clear();
         self.current = None;
+        self.duration = None;
         self.meta = None;
         self.context_menu = None;
+        self.drag = None;
+        self.history.clear();
+        self.forward.clear();
+        self.up_next = None;
+        self.lyrics_anim.reset();
+        self.lyrics_smooth.sync();
+        self.playlist_smooth.sync();
+        metadata::clear_thumb_cache();
+        if self.engine.is_some() {
+            self.status = None;
+        }
         cx.notify();
     }
 
@@ -734,6 +838,7 @@ impl MusicPlayer {
                 self.meta = None;
                 self.duration = None;
                 self.lyrics_anim.reset();
+                self.lyrics_smooth.sync();
                 self.current = (!self.tracks.is_empty()).then(|| ix.min(self.tracks.len() - 1));
             }
             Some(c) if c > ix => self.current = Some(c - 1),
@@ -752,7 +857,7 @@ impl MusicPlayer {
         if self.shuffle
             && let Some(track) = self.tracks.get(ix)
         {
-            self.up_next = Some(track.path.clone());
+            self.up_next = Some(track.id);
         }
         self.move_track(ix, gap, cx);
     }
@@ -812,11 +917,12 @@ impl MusicPlayer {
         drag.last_frame = Some(now);
 
         let handle = self.playlist_scroll.0.borrow().base_handle.clone();
-        let max = f32::from(handle.max_offset().y);
+        let max = f32::from(handle.max_offset().y).max(0.);
         let old = -f32::from(handle.offset().y);
         let new = (old + velocity * dt).clamp(0., max);
         if new != old {
             handle.set_offset(point(px(0.), px(-new)));
+            self.playlist_smooth.sync();
             self.update_drop_gap();
         }
         // Keep going while the pointer is in a zone, even if we're at the end
@@ -837,25 +943,62 @@ impl MusicPlayer {
 
     // ---------- transport ----------
 
+    /// Open the default audio output device if startup couldn't (e.g.
+    /// headphones plugged in after launch).
+    fn ensure_engine(&mut self) -> bool {
+        if self.engine.is_some() {
+            return true;
+        }
+        match AudioEngine::new() {
+            Ok(engine) => {
+                engine.set_volume(self.settings.volume);
+                self.engine = Some(engine);
+                self.status = None;
+                true
+            }
+            Err(err) => {
+                self.status = Some(format!("{err:#}").into());
+                false
+            }
+        }
+    }
+
     fn play_index(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.play_index_with(ix, true, cx);
+        self.play_index_with(ix, true, true, cx);
     }
 
     /// `record`: remember the song we're leaving, so Previous can return to
     /// it while shuffling. Previous itself passes false.
-    fn play_index_with(&mut self, ix: usize, record: bool, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else { return };
+    /// `clear_forward`: drop any "forward" stack built by Previous.
+    fn play_index_with(
+        &mut self,
+        ix: usize,
+        record: bool,
+        clear_forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ensure_engine() {
+            cx.notify();
+            return;
+        }
         let Some(track) = self.tracks.get(ix) else {
             return;
         };
+        let track_id = track.id;
         let path = track.path.clone();
+        let tag_duration = track.duration;
+        let same_track = self.current == Some(ix) && self.meta.is_some();
+
+        if clear_forward {
+            self.forward.clear();
+        }
         if self.current != Some(ix) {
             self.meta = None;
             if record
                 && self.shuffle
                 && let Some(leaving) = self.current.and_then(|c| self.tracks.get(c))
             {
-                self.history.push(leaving.path.clone());
+                self.history.push(leaving.id);
                 if self.history.len() > HISTORY_LIMIT {
                     self.history.remove(0);
                 }
@@ -865,26 +1008,37 @@ impl MusicPlayer {
         self.current = Some(ix);
         self.position = Duration::ZERO;
         self.seek_preview = None;
+        if self.dragging == Some(SliderKind::Seek) {
+            self.dragging = None;
+        }
         self.lyrics_anim.reset();
-        match engine.load(&path) {
+        self.lyrics_smooth.sync();
+
+        let loaded = self.engine.as_ref().unwrap().load(&path);
+        match loaded {
             Ok(duration) => {
-                self.duration = duration;
+                self.duration = duration.or(tag_duration);
                 self.active = true;
                 self.status = None;
+                if same_track {
+                    self.update_lyric_line();
+                } else {
+                    self.load_metadata(track_id, path, cx);
+                }
             }
             Err(err) => {
                 self.duration = None;
                 self.active = false;
+                self.meta = None;
                 self.status = Some(format!("{err:#}").into());
             }
         }
-        self.load_metadata(path, cx);
         cx.notify();
     }
 
     /// Read tags and cover art off the UI thread, then show them if the
     /// same track is still current.
-    fn load_metadata(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move { metadata::read(&path) }
@@ -892,15 +1046,16 @@ impl MusicPlayer {
         cx.spawn(async move |this, cx| {
             let meta = task.await;
             this.update(cx, |this, cx| {
-                // By path: the playlist may have been reordered meanwhile.
+                // By track ID: survives reordering and duplicate file paths.
                 let still_current = this
                     .current
                     .and_then(|c| this.tracks.get(c))
-                    .is_some_and(|t| t.path == path);
+                    .is_some_and(|t| t.id == track_id);
                 if still_current {
                     this.meta = Some(meta);
                     // Lyrics just arrived: show the right line straight away.
                     this.lyrics_anim.reset();
+                    this.lyrics_smooth.sync();
                     this.update_lyric_line();
                     cx.notify();
                 }
@@ -911,14 +1066,15 @@ impl MusicPlayer {
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = &self.engine else { return };
         if self.active {
-            if engine.is_paused() {
-                engine.play();
-            } else {
-                engine.pause();
+            if let Some(engine) = &self.engine {
+                if engine.is_paused() {
+                    engine.play();
+                } else {
+                    engine.pause();
+                }
+                cx.notify();
             }
-            cx.notify();
         } else if !self.tracks.is_empty() {
             self.play_index(self.current.unwrap_or(0), cx);
         }
@@ -931,6 +1087,9 @@ impl MusicPlayer {
         self.active = false;
         self.position = Duration::ZERO;
         self.seek_preview = None;
+        if self.dragging == Some(SliderKind::Seek) {
+            self.dragging = None;
+        }
         cx.notify();
     }
 
@@ -956,10 +1115,21 @@ impl MusicPlayer {
             .up_next
             .take()
             .filter(|_| self.shuffle)
-            .and_then(|path| self.tracks.iter().position(|t| t.path == path));
-        let pick = if let Some(ix) = queued {
-            Some(ix)
-        } else if self.shuffle {
+            .and_then(|id| self.tracks.iter().position(|t| t.id == id));
+        if let Some(ix) = queued {
+            self.play_index(ix, cx);
+            return;
+        }
+        // If we stepped back with Previous while shuffling, re-play forward first.
+        if self.shuffle {
+            while let Some(id) = self.forward.pop() {
+                if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
+                    self.play_index_with(ix, true, false, cx);
+                    return;
+                }
+            }
+        }
+        let pick = if self.shuffle {
             let played: Vec<bool> = self.tracks.iter().map(|t| t.played).collect();
             match playback::shuffle_pick(&played, self.current, wrap, &mut self.rng) {
                 ShufflePick::Play(ix) => Some(ix),
@@ -990,15 +1160,24 @@ impl MusicPlayer {
         if self.shuffle {
             // Walk back through what actually played, skipping songs that
             // have since been removed. Nothing left: restart this one.
-            while let Some(path) = self.history.pop() {
-                if let Some(ix) = self.tracks.iter().position(|t| t.path == path) {
-                    self.play_index_with(ix, false, cx);
+            while let Some(id) = self.history.pop() {
+                if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
+                    if let Some(leaving) = self.current.and_then(|c| self.tracks.get(c)) {
+                        self.forward.push(leaving.id);
+                    }
+                    self.play_index_with(ix, false, false, cx);
                     return;
                 }
             }
             if self.active {
                 self.seek_to(Duration::ZERO, cx);
+            } else {
+                self.play_index(self.current.unwrap_or(0), cx);
             }
+            return;
+        }
+        if self.active && self.current == Some(0) && self.repeat == Repeat::Off {
+            self.seek_to(Duration::ZERO, cx);
             return;
         }
         let last = self.tracks.len() - 1;
@@ -1015,6 +1194,7 @@ impl MusicPlayer {
         // Each time shuffle is switched on, start a fresh round from the
         // current song; Previous history from an old round is meaningless.
         self.history.clear();
+        self.forward.clear();
         self.up_next = None;
         for (i, track) in self.tracks.iter_mut().enumerate() {
             track.played = self.current == Some(i);
@@ -1033,7 +1213,14 @@ impl MusicPlayer {
 
     fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
         if let Some(duration) = self.duration {
-            self.seek_to(duration.mul_f32(fraction.clamp(0.0, 1.0)), cx);
+            let fraction = fraction.clamp(0.0, 1.0);
+            // Keep just inside the stream so decoders don't reject exact EOF.
+            let pos = if fraction >= 1.0 && duration > Duration::from_millis(100) {
+                duration - Duration::from_millis(50)
+            } else {
+                duration.mul_f32(fraction)
+            };
+            self.seek_to(pos, cx);
         }
     }
 
@@ -1043,7 +1230,11 @@ impl MusicPlayer {
             return;
         }
         match engine.seek(pos) {
-            Ok(()) => self.position = pos,
+            Ok(()) => {
+                self.position = pos;
+                self.status = None;
+                self.update_lyric_line();
+            }
             Err(err) => self.status = Some(format!("{err:#}").into()),
         }
         cx.notify();
@@ -1169,10 +1360,13 @@ impl MusicPlayer {
                 .into_any_element();
         }
 
+        let digits = self.tracks.len().max(1).ilog10() + 1;
+        let num_width = (digits as f32 * 9.).max(18.);
+
         uniform_list(
             "playlist",
             self.tracks.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
                     .map(|ix| {
                         let track = &this.tracks[ix];
@@ -1228,9 +1422,11 @@ impl MusicPlayer {
                                 }),
                             )
                             .child(
-                                // Right-aligned so the numbers sit snug against the art.
+                                // Right-aligned and fixed to the max digit width so
+                                // thumbnails stay vertically aligned past row 99.
                                 div()
-                                    .min_w(px(18.))
+                                    .w(px(num_width))
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -1316,7 +1512,7 @@ impl MusicPlayer {
         // stays right while auto-scroll slides rows under a still pointer.
         .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
             let from = ev.drag(cx).ix;
-            let drag = this.drag.get_or_insert_with(|| PlaylistDrag {
+            let drag = this.drag.get_or_insert(PlaylistDrag {
                 from,
                 gap: None,
                 pointer: ev.event.position,
@@ -1426,7 +1622,7 @@ impl MusicPlayer {
                 "menu-play",
                 play_icon,
                 play_label,
-                self.engine.is_some(),
+                true,
                 false,
                 |this, ix, cx| {
                     if this.current == Some(ix) && this.active {
@@ -1642,19 +1838,22 @@ impl MusicPlayer {
                             )
                     }))
             }
-            Lyrics::Plain(lines) => list.py(px(LYRIC_EDGE_FADE)).children(
-                lines.iter().enumerate().map(|(i, line)| {
-                    div()
-                        .id(("lyric", i))
-                        .w_full()
-                        .text_size(px(19.))
-                        .line_height(relative(1.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(with_alpha(TEXT, 0.85))
-                        // A space keeps blank verse separators at full height.
-                        .child(if line.is_empty() { " ".to_string() } else { line.clone() })
-                }),
-            ),
+            Lyrics::Plain(lines) => {
+                let plain_size = self.settings.lyrics_size.plain_px();
+                list.py(px(LYRIC_EDGE_FADE)).children(
+                    lines.iter().enumerate().map(move |(i, line)| {
+                        div()
+                            .id(("lyric", i))
+                            .w_full()
+                            .text_size(px(plain_size))
+                            .line_height(relative(1.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(with_alpha(TEXT, 0.85))
+                            // A space keeps blank verse separators at full height.
+                            .child(if line.is_empty() { " ".to_string() } else { line.clone() })
+                    }),
+                )
+            }
         };
 
         // Soft fades at the top and bottom edges, so lines dissolve into
@@ -1945,24 +2144,56 @@ impl Render for MusicPlayer {
         div()
             .track_focus(&self.focus_handle)
             .key_context("MusicPlayer")
-            .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_play(cx)))
-            .on_action(cx.listener(|this, _: &NextTrack, _, cx| this.next(cx)))
-            .on_action(cx.listener(|this, _: &PrevTrack, _, cx| this.prev(cx)))
-            .on_action(cx.listener(|this, _: &ToggleLyrics, _, cx| this.toggle_lyrics(cx)))
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+                if !this.show_settings {
+                    this.toggle_play(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTrack, _, cx| {
+                if !this.show_settings {
+                    this.next(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevTrack, _, cx| {
+                if !this.show_settings {
+                    this.prev(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleLyrics, _, cx| {
+                if !this.show_settings {
+                    this.toggle_lyrics(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseMenu, _, cx| {
                 this.close_context_menu(cx);
                 this.close_settings(cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
-            .on_action(cx.listener(|this, _: &ToggleShuffle, _, cx| this.toggle_shuffle(cx)))
-            .on_action(cx.listener(|this, _: &CycleRepeat, _, cx| this.cycle_repeat(cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.toggle_settings(cx)))
+            .on_action(cx.listener(|this, _: &ToggleShuffle, _, cx| {
+                if !this.show_settings {
+                    this.toggle_shuffle(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CycleRepeat, _, cx| {
+                if !this.show_settings {
+                    this.cycle_repeat(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &VolumeUp, _, cx| {
-                let v = this.volume();
-                this.set_volume(v + 0.05, cx)
+                if !this.show_settings {
+                    let v = this.volume();
+                    this.set_volume(v + 0.05, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &VolumeDown, _, cx| {
-                let v = this.volume();
-                this.set_volume(v - 0.05, cx)
+                if !this.show_settings {
+                    let v = this.volume();
+                    this.set_volume(v - 0.05, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.save_settings_if_changed();
+                cx.quit();
             }))
             // Drag tracking lives on the root so it keeps working when the
             // pointer leaves the slider during a drag.
@@ -2165,11 +2396,50 @@ fn is_audio_file(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Add `path` (a file, or every audio file under a directory) to `out`, sorted by name.
-fn collect_audio_files(path: &Path, out: &mut Vec<Track>, depth: usize) {
+/// Case-insensitive natural sort ("2 - Track" before "10 - Track").
+fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    while let (Some(&ac), Some(&bc)) = (ai.peek(), bi.peek()) {
+        if ac.is_ascii_digit() && bc.is_ascii_digit() {
+            let take_digits = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                let mut s = String::new();
+                while let Some(&c) = it.peek() {
+                    if c.is_ascii_digit() {
+                        s.push(c);
+                        it.next();
+                    } else {
+                        break;
+                    }
+                }
+                s
+            };
+            let (da, db) = (take_digits(&mut ai), take_digits(&mut bi));
+            let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
+            let ord = ta
+                .len()
+                .cmp(&tb.len())
+                .then_with(|| ta.cmp(tb))
+                .then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            let ord = ac.to_ascii_lowercase().cmp(&bc.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ai.next();
+            bi.next();
+        }
+    }
+    ai.peek().is_some().cmp(&bi.peek().is_some())
+}
+
+/// Add `path` (a file, or every audio file under a directory) to `out`, sorted naturally.
+fn collect_audio_paths(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     if path.is_file() {
         if is_audio_file(path) {
-            out.push(Track::new(path.to_path_buf()));
+            out.push(path.to_path_buf());
         }
         return;
     }
@@ -2180,9 +2450,13 @@ fn collect_audio_files(path: &Path, out: &mut Vec<Track>, depth: usize) {
         return;
     };
     let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    children.sort();
+    children.sort_by(|a, b| {
+        let a_name = a.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let b_name = b.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
+        natural_cmp(&a_name, &b_name)
+    });
     for child in children {
-        collect_audio_files(&child, out, depth + 1);
+        collect_audio_paths(&child, out, depth + 1);
     }
 }
 
@@ -2202,9 +2476,10 @@ fn main() {
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
 
         let bounds = Bounds::centered(None, size(px(760.), px(620.)), cx);
+        let player_entity = Rc::new(std::cell::OnceCell::new());
+        let window_player = Rc::clone(&player_entity);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2214,12 +2489,38 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| MusicPlayer::new(window, cx)),
+            move |window, cx| {
+                let entity = cx.new(|cx| MusicPlayer::new(window, cx));
+                let _ = window_player.set(entity.downgrade());
+                entity
+            },
         )
         .detach_and_log_err(cx);
 
-        // Quit when the window is closed.
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let quit_player = Rc::clone(&player_entity);
+        cx.on_action(move |_: &Quit, cx| {
+            if let Some(player) = quit_player.get() {
+                player
+                    .update(cx, |this, _| {
+                        this.save_settings_if_changed();
+                    })
+                    .ok();
+            }
+            cx.quit();
+        });
+
+        // Flush settings and quit when the window is closed.
+        cx.on_window_closed(move |cx, _| {
+            if let Some(player) = player_entity.get() {
+                player
+                    .update(cx, |this, _| {
+                        this.save_settings_if_changed();
+                    })
+                    .ok();
+            }
+            cx.quit();
+        })
+        .detach();
         cx.activate(true);
     });
 }
@@ -2227,7 +2528,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTOSCROLL_MAX_SPEED, AUTOSCROLL_ZONE, autoscroll_velocity, gap_at, shifted_index};
+    use super::{
+        AUTOSCROLL_MAX_SPEED, AUTOSCROLL_ZONE, autoscroll_velocity, gap_at, natural_cmp,
+        shifted_index,
+    };
+
+    #[test]
+    fn natural_sort_orders_track_numbers_and_case() {
+        let mut names = vec!["10 - Ten.mp3", "2 - Two.mp3", "1 - One.mp3", "zebra.mp3", "Alpha.mp3"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names, ["1 - One.mp3", "2 - Two.mp3", "10 - Ten.mp3", "Alpha.mp3", "zebra.mp3"]);
+    }
 
     #[test]
     fn autoscroll_only_in_edge_zones_and_ramps_up() {
