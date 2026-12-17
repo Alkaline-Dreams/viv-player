@@ -1,0 +1,572 @@
+//! Persistent music library: watched folders, tag cache, albums, artists,
+//! favorites, user playlists, sorting and multi-word search.
+//!
+//! Stored at `%APPDATA%\V.IV Player\library.json` alongside `settings.json`.
+//! Caching parsed text tags + file timestamps lets multi-thousand-track
+//! libraries open instantaneously on subsequent launches while only re-reading
+//! new or modified files.
+
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
+
+use gpui::{Image, SharedString};
+use serde::{Deserialize, Serialize};
+
+use crate::metadata::BasicTags;
+
+pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
+pub const UNKNOWN_ALBUM: &str = "Unknown Album";
+
+/// Cached text metadata for one audio file, validated by mtime + byte length.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CachedTags {
+    pub mtime_secs: u64,
+    pub file_size: u64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub album: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub year: Option<u32>,
+    pub duration_ms: Option<u64>,
+}
+
+impl CachedTags {
+    pub fn from_basic(tags: &BasicTags, stamp: (u64, u64)) -> Self {
+        Self {
+            mtime_secs: stamp.0,
+            file_size: stamp.1,
+            title: tags.title.clone(),
+            artist: tags.artist.clone(),
+            album_artist: tags.album_artist.clone(),
+            album: tags.album.clone(),
+            track_number: tags.track_number,
+            disc_number: tags.disc_number,
+            year: tags.year,
+            duration_ms: tags.duration.map(|d| d.as_millis() as u64),
+        }
+    }
+
+    pub fn matches_stamp(&self, stamp: (u64, u64)) -> bool {
+        self.mtime_secs == stamp.0 && self.file_size == stamp.1
+    }
+
+    pub fn to_basic(&self) -> BasicTags {
+        BasicTags {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album_artist: self.album_artist.clone(),
+            album: self.album.clone(),
+            track_number: self.track_number,
+            disc_number: self.disc_number,
+            year: self.year,
+            duration: self.duration_ms.map(Duration::from_millis),
+            thumb: None,
+        }
+    }
+}
+
+/// Returns `(mtime_secs, file_size)` for cache validation.
+pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Some((mtime, meta.len()))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserPlaylist {
+    pub name: String,
+    pub tracks: Vec<PathBuf>,
+}
+
+/// Everything persisted in `library.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryStore {
+    /// Watched root folders scanned for audio files.
+    pub folders: Vec<PathBuf>,
+    /// Individual audio files added outside watched folders.
+    pub standalone_files: Vec<PathBuf>,
+    /// Favorited song paths.
+    pub favorites: BTreeSet<PathBuf>,
+    /// User-created playlists.
+    pub playlists: Vec<UserPlaylist>,
+    /// Cached tags keyed by file path so restarts don't re-parse unchanged files.
+    pub tag_cache: BTreeMap<PathBuf, CachedTags>,
+}
+
+impl LibraryStore {
+    pub fn path() -> Option<PathBuf> {
+        let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
+        Some(base.join("V.IV Player").join("library.json"))
+    }
+
+    pub fn exists_on_disk() -> bool {
+        Self::path().is_some_and(|p| p.exists())
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str::<LibraryStore>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(path) = Self::path() else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        if let Err(err) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+/// The user's OS `Music` directory (`%USERPROFILE%\Music` on Windows), if present.
+pub fn default_music_folder() -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    let dir = Path::new(&home).join("Music");
+    dir.is_dir().then_some(dir)
+}
+
+/// One unique track in the in-memory music library.
+#[derive(Clone)]
+pub struct LibraryTrack {
+    pub path: PathBuf,
+    pub title: SharedString,
+    pub artist: Option<SharedString>,
+    pub album_artist: Option<SharedString>,
+    pub album: Option<SharedString>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub year: Option<u32>,
+    pub duration: Option<Duration>,
+    pub thumb: Option<Arc<Image>>,
+    pub tags_loaded: bool,
+    pub added_order: usize,
+}
+
+impl LibraryTrack {
+    pub fn new(path: PathBuf, added_order: usize) -> Self {
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Self {
+            path,
+            title: title.into(),
+            artist: None,
+            album_artist: None,
+            album: None,
+            track_number: None,
+            disc_number: None,
+            year: None,
+            duration: None,
+            thumb: None,
+            tags_loaded: false,
+            added_order,
+        }
+    }
+
+    pub fn apply_tags(&mut self, tags: BasicTags) {
+        if let Some(title) = tags.title {
+            self.title = title.into();
+        }
+        self.artist = tags.artist.map(Into::into);
+        self.album_artist = tags.album_artist.map(Into::into);
+        self.album = tags.album.map(Into::into);
+        self.track_number = tags.track_number;
+        self.disc_number = tags.disc_number;
+        self.year = tags.year;
+        self.duration = tags.duration;
+        if tags.thumb.is_some() {
+            self.thumb = tags.thumb;
+        }
+        self.tags_loaded = true;
+    }
+
+    pub fn display_artist(&self) -> &str {
+        self.artist.as_deref().unwrap_or(UNKNOWN_ARTIST)
+    }
+
+    pub fn group_artist(&self) -> &str {
+        self.album_artist
+            .as_deref()
+            .or(self.artist.as_deref())
+            .unwrap_or(UNKNOWN_ARTIST)
+    }
+
+    pub fn display_album(&self) -> &str {
+        self.album.as_deref().unwrap_or(UNKNOWN_ALBUM)
+    }
+}
+
+/// Column sort modes for the Library Songs table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SongSort {
+    #[default]
+    Title,
+    Artist,
+    Album,
+    Duration,
+    Added,
+}
+
+/// Case-insensitive natural sort ("2 - Track" before "10 - Track").
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    while let (Some(&ac), Some(&bc)) = (ai.peek(), bi.peek()) {
+        if ac.is_ascii_digit() && bc.is_ascii_digit() {
+            let take_digits = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                let mut s = String::new();
+                while let Some(&c) = it.peek() {
+                    if c.is_ascii_digit() {
+                        s.push(c);
+                        it.next();
+                    } else {
+                        break;
+                    }
+                }
+                s
+            };
+            let (da, db) = (take_digits(&mut ai), take_digits(&mut bi));
+            let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
+            let ord = ta
+                .len()
+                .cmp(&tb.len())
+                .then_with(|| ta.cmp(tb))
+                .then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            let ord = ac.to_ascii_lowercase().cmp(&bc.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ai.next();
+            bi.next();
+        }
+    }
+    ai.peek().is_some().cmp(&bi.peek().is_some())
+}
+
+/// Album-tracklist comparator: disc #, then track #, then natural title.
+pub fn album_track_cmp(a: &LibraryTrack, b: &LibraryTrack) -> Ordering {
+    a.disc_number
+        .unwrap_or(1)
+        .cmp(&b.disc_number.unwrap_or(1))
+        .then_with(|| {
+            a.track_number
+                .unwrap_or(u32::MAX)
+                .cmp(&b.track_number.unwrap_or(u32::MAX))
+        })
+        .then_with(|| natural_cmp(&a.title, &b.title))
+}
+
+/// Sort a slice of `LibraryTrack` indices according to `sort` and direction.
+pub fn sort_track_indices(
+    tracks: &[LibraryTrack],
+    indices: &mut [usize],
+    sort: SongSort,
+    ascending: bool,
+) {
+    indices.sort_by(|&ia, &ib| {
+        let (a, b) = (&tracks[ia], &tracks[ib]);
+        let ord = match sort {
+            SongSort::Title => natural_cmp(&a.title, &b.title)
+                .then_with(|| natural_cmp(a.display_artist(), b.display_artist()))
+                .then_with(|| natural_cmp(a.display_album(), b.display_album())),
+            SongSort::Artist => natural_cmp(a.display_artist(), b.display_artist())
+                .then_with(|| a.year.unwrap_or(u32::MAX).cmp(&b.year.unwrap_or(u32::MAX)))
+                .then_with(|| natural_cmp(a.display_album(), b.display_album()))
+                .then_with(|| album_track_cmp(a, b)),
+            SongSort::Album => natural_cmp(a.display_album(), b.display_album())
+                .then_with(|| natural_cmp(a.group_artist(), b.group_artist()))
+                .then_with(|| album_track_cmp(a, b)),
+            SongSort::Duration => {
+                let da = a.duration.unwrap_or(Duration::MAX);
+                let db = b.duration.unwrap_or(Duration::MAX);
+                da.cmp(&db).then_with(|| natural_cmp(&a.title, &b.title))
+            }
+            SongSort::Added => a.added_order.cmp(&b.added_order),
+        };
+        if ascending { ord } else { ord.reverse() }
+    });
+}
+
+/// Case-insensitive multi-word search across title, artist, album artist,
+/// album, and year.
+pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let year_buf = track.year.map(|y| y.to_string());
+    query.split_whitespace().all(|token| {
+        contains_ignore_case(&track.title, token)
+            || track.artist.as_deref().is_some_and(|s| contains_ignore_case(s, token))
+            || track
+                .album_artist
+                .as_deref()
+                .is_some_and(|s| contains_ignore_case(s, token))
+            || track.album.as_deref().is_some_and(|s| contains_ignore_case(s, token))
+            || year_buf.as_deref().is_some_and(|s| s.contains(token))
+    })
+}
+
+pub fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let nb = needle.as_bytes();
+        return haystack
+            .as_bytes()
+            .windows(nb.len())
+            .any(|w| w.eq_ignore_ascii_case(nb));
+    }
+    let h = haystack.to_lowercase();
+    let n = needle.to_lowercase();
+    h.contains(&n)
+}
+
+/// Case-insensitive key identifying an album: `(album_lower, artist_lower)`.
+pub type AlbumKey = (String, String);
+
+pub fn album_key_for(track: &LibraryTrack) -> AlbumKey {
+    (
+        track.display_album().to_lowercase(),
+        track.group_artist().to_lowercase(),
+    )
+}
+
+pub fn artist_key_for(track: &LibraryTrack) -> String {
+    track.display_artist().to_lowercase()
+}
+
+#[derive(Clone)]
+pub struct AlbumSummary {
+    pub key: AlbumKey,
+    pub title: SharedString,
+    pub artist: SharedString,
+    pub year: Option<u32>,
+    /// Indices into `LibraryTrack` slice, ordered by disc & track number.
+    pub track_indices: Vec<usize>,
+    pub total_duration: Duration,
+    pub thumb: Option<Arc<Image>>,
+}
+
+#[derive(Clone)]
+pub struct ArtistSummary {
+    pub key: String,
+    pub name: SharedString,
+    pub album_count: usize,
+    /// Indices into `LibraryTrack` slice, ordered chronologically by album & track.
+    pub track_indices: Vec<usize>,
+    pub total_duration: Duration,
+    pub thumb: Option<Arc<Image>>,
+}
+
+/// Group library tracks into albums, sorted by album title (and filtered by `query`).
+pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
+    let mut map: HashMap<AlbumKey, AlbumSummary> = HashMap::new();
+    for (ix, track) in tracks.iter().enumerate() {
+        if !matches_query(track, query) {
+            continue;
+        }
+        let key = album_key_for(track);
+        let entry = map.entry(key.clone()).or_insert_with(|| AlbumSummary {
+            key,
+            title: track.display_album().to_string().into(),
+            artist: track.group_artist().to_string().into(),
+            year: track.year,
+            track_indices: Vec::new(),
+            total_duration: Duration::ZERO,
+            thumb: track.thumb.clone(),
+        });
+        entry.track_indices.push(ix);
+        if let Some(d) = track.duration {
+            entry.total_duration += d;
+        }
+        if entry.year.is_none() && track.year.is_some() {
+            entry.year = track.year;
+        }
+        if entry.thumb.is_none() && track.thumb.is_some() {
+            entry.thumb = track.thumb.clone();
+        }
+    }
+
+    let mut albums: Vec<AlbumSummary> = map.into_values().collect();
+    for album in &mut albums {
+        album
+            .track_indices
+            .sort_by(|&a, &b| album_track_cmp(&tracks[a], &tracks[b]));
+    }
+    albums.sort_by(|a, b| {
+        // Put tagged albums ahead of "Unknown Album".
+        let a_unknown = a.title.as_ref() == UNKNOWN_ALBUM;
+        let b_unknown = b.title.as_ref() == UNKNOWN_ALBUM;
+        a_unknown
+            .cmp(&b_unknown)
+            .then_with(|| natural_cmp(&a.title, &b.title))
+            .then_with(|| natural_cmp(&a.artist, &b.artist))
+    });
+    albums
+}
+
+/// Group library tracks into artists, sorted by artist name (and filtered by `query`).
+pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary> {
+    struct Builder {
+        summary: ArtistSummary,
+        albums: HashSet<String>,
+    }
+
+    let mut map: HashMap<String, Builder> = HashMap::new();
+    for (ix, track) in tracks.iter().enumerate() {
+        if !matches_query(track, query) {
+            continue;
+        }
+        let key = artist_key_for(track);
+        let entry = map.entry(key.clone()).or_insert_with(|| Builder {
+            summary: ArtistSummary {
+                key,
+                name: track.display_artist().to_string().into(),
+                album_count: 0,
+                track_indices: Vec::new(),
+                total_duration: Duration::ZERO,
+                thumb: track.thumb.clone(),
+            },
+            albums: HashSet::new(),
+        });
+        entry.summary.track_indices.push(ix);
+        entry.albums.insert(track.display_album().to_lowercase());
+        if let Some(d) = track.duration {
+            entry.summary.total_duration += d;
+        }
+        if entry.summary.thumb.is_none() && track.thumb.is_some() {
+            entry.summary.thumb = track.thumb.clone();
+        }
+    }
+
+    let mut artists: Vec<ArtistSummary> = map
+        .into_values()
+        .map(|mut b| {
+            b.summary.album_count = b.albums.len();
+            b.summary.track_indices.sort_by(|&ia, &ib| {
+                let (ta, tb) = (&tracks[ia], &tracks[ib]);
+                ta.year
+                    .unwrap_or(u32::MAX)
+                    .cmp(&tb.year.unwrap_or(u32::MAX))
+                    .then_with(|| natural_cmp(ta.display_album(), tb.display_album()))
+                    .then_with(|| album_track_cmp(ta, tb))
+            });
+            b.summary
+        })
+        .collect();
+
+    artists.sort_by(|a, b| {
+        let a_unknown = a.name.as_ref() == UNKNOWN_ARTIST;
+        let b_unknown = b.name.as_ref() == UNKNOWN_ARTIST;
+        a_unknown
+            .cmp(&b_unknown)
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
+    artists
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_track(
+        path: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        disc: Option<u32>,
+        track_no: Option<u32>,
+        year: Option<u32>,
+    ) -> LibraryTrack {
+        let mut t = LibraryTrack::new(PathBuf::from(path), 0);
+        t.apply_tags(BasicTags {
+            title: Some(title.into()),
+            artist: Some(artist.into()),
+            album_artist: None,
+            album: Some(album.into()),
+            track_number: track_no,
+            disc_number: disc,
+            year,
+            duration: Some(Duration::from_secs(180)),
+            thumb: None,
+        });
+        t
+    }
+
+    #[test]
+    fn groups_albums_and_orders_tracks_by_disc_and_track_number() {
+        let tracks = vec![
+            sample_track("c.flac", "Zeta", "Vesper", "Rubicon", Some(1), Some(3), Some(2023)),
+            sample_track("a.flac", "Alpha", "Vesper", "Rubicon", Some(2), Some(1), Some(2023)),
+            sample_track("b.flac", "Beta", "Vesper", "Rubicon", Some(1), Some(1), Some(2023)),
+        ];
+        let albums = group_albums(&tracks, "");
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].title.as_ref(), "Rubicon");
+        // Disc 1 Track 1 -> Disc 1 Track 3 -> Disc 2 Track 1
+        assert_eq!(albums[0].track_indices, vec![2, 0, 1]);
+        assert_eq!(albums[0].total_duration, Duration::from_secs(540));
+    }
+
+    #[test]
+    fn multi_word_search_matches_across_fields() {
+        let t = sample_track("a.flac", "Coral Riff", "Rusty", "Fires of Rubicon", Some(1), Some(2), Some(2023));
+        assert!(matches_query(&t, "rusty coral"));
+        assert!(matches_query(&t, "RUBICON 2023"));
+        assert!(!matches_query(&t, "rusty missing"));
+    }
+
+    #[test]
+    fn cached_tags_validate_stamp_and_round_trip() {
+        let basic = BasicTags {
+            title: Some("Song".into()),
+            artist: Some("Artist".into()),
+            album_artist: Some("Album Artist".into()),
+            album: Some("Album".into()),
+            track_number: Some(4),
+            disc_number: Some(1),
+            year: Some(2025),
+            duration: Some(Duration::from_millis(123_456)),
+            thumb: None,
+        };
+        let cached = CachedTags::from_basic(&basic, (1000, 4096));
+        assert!(cached.matches_stamp((1000, 4096)));
+        assert!(!cached.matches_stamp((1001, 4096)));
+        let restored = cached.to_basic();
+        assert_eq!(restored.title.as_deref(), Some("Song"));
+        assert_eq!(restored.track_number, Some(4));
+        assert_eq!(restored.year, Some(2025));
+        assert_eq!(restored.duration, Some(Duration::from_millis(123_456)));
+    }
+}

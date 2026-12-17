@@ -4,33 +4,39 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 
 ## Features
 
-- Playlist with drag-and-drop reordering, auto-scroll and a right-click menu
-- Shuffle and repeat (all / one)
-- Album art, title and artist from tags, with cover thumbnails in the playlist
-- Synced lyrics (.lrc files or embedded in tags) with a karaoke-style wipe;
-  click a line to jump to it
-- Settings: remembered playlist, lyrics timing and text size, accent colours
-- Smooth scrolling throughout
+- **Music Library** with watched folders and persistent tag caching (`library.json`) for instant startup
+- Browse by **Songs** (sortable columns), **Albums** (cover grid + disc/tracklist detail), **Artists**, and **Favorites**
+- **Instant multi-word search** across title, artist, album, and year (`Ctrl+F` or `/`)
+- **User Playlists** & separate **Playback Queue** with drag-and-drop reordering, auto-scroll, and right-click context menus
+- Drag and drop folders or audio files straight from Windows Explorer
+- Shuffle and repeat (all / one), hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
+- Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it
+- Settings: watched library folders, remembered queue, lyrics timing and text size, accent colours
 
 ## Using it
 
 Unzip anywhere and run `V.IV Player.exe`. Nothing to install.
-Add songs with **Add files** / **Add folder**, or pass paths on the command line.
+On first launch your Windows `Music` folder is indexed automatically; add or remove folders anytime from the sidebar, Settings, or by dragging them into the window.
 
 | Key | Action |
 | --- | --- |
 | Space | Play / pause |
 | Left / Right | Previous / next track |
+| Shift+Left / Shift+Right | Seek −5s / +5s |
 | Up / Down | Volume |
+| M | Mute / unmute |
+| F | Favorite / unfavorite current track |
+| Ctrl+F or / | Search library |
+| Q | Playback queue |
 | L | Lyrics view |
 | S / R | Shuffle / repeat |
 | Ctrl+, | Settings |
+| Escape | Clear search / close menu |
 | Ctrl+Q | Quit |
 
-Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the
-same name next to the song.
+Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the same name next to the song.
 
-Settings are saved to `%APPDATA%\V.IV Player\settings.json`.
+Settings and the library index are saved to `%APPDATA%\V.IV Player\`.
 
 ## Building
 
@@ -44,5 +50,4 @@ To make the portable zip in `dist\`:
 powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
-The app icon is drawn in `assets/viv-icon.svg`; `assets/viv.ico` is rendered
-from it at 16–256 px.
+The app icon is drawn in `assets/viv-icon.svg`; `assets/viv.ico` is rendered from it at 16–256 px.

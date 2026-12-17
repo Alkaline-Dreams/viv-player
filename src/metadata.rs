@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui::{Image, ImageFormat};
-use lofty::{picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
+use lofty::{config::ParseOptions, picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
 
 use crate::lyrics::{self, LoadedLyrics};
 
@@ -21,13 +21,17 @@ use crate::lyrics::{self, LoadedLyrics};
 /// so they stay sharp on high-DPI screens).
 pub const THUMB_PX: u32 = 96;
 
-/// Text tags, length and a small cover thumbnail, read for every playlist
-/// entry.
+/// Text tags, length and a small cover thumbnail, read for every library
+/// or queue entry.
 #[derive(Clone, Default)]
 pub struct BasicTags {
     pub title: Option<String>,
     pub artist: Option<String>,
+    pub album_artist: Option<String>,
     pub album: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub year: Option<u32>,
     pub duration: Option<Duration>,
     pub thumb: Option<Arc<Image>>,
 }
@@ -51,12 +55,46 @@ pub fn read_basic(path: &Path) -> BasicTags {
     };
     // Prefer the format's main tag, then any other tag the file carries.
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        let album_artist = non_empty(tag.get_string(ItemKey::AlbumArtist).map(Into::into));
         tags.title = non_empty(tag.title());
-        tags.artist = non_empty(tag.artist())
-            .or_else(|| non_empty(tag.get_string(ItemKey::AlbumArtist).map(Into::into)));
+        tags.artist = non_empty(tag.artist()).or_else(|| album_artist.clone());
+        tags.album_artist = album_artist;
         tags.album = non_empty(tag.album());
+        tags.track_number = tag.track().filter(|&n| n > 0);
+        tags.disc_number = tag.disk().filter(|&n| n > 0);
+        tags.year = tag
+            .get_string(ItemKey::Year)
+            .or_else(|| tag.get_string(ItemKey::RecordingDate))
+            .and_then(parse_year);
     }
     tags
+}
+
+/// Fast thumbnail-only read for tracks whose text tags were already cached
+/// in `library.json` (skips decoding audio stream properties).
+pub fn read_thumb_only(path: &Path) -> Option<Arc<Image>> {
+    let file = Probe::open(path)
+        .ok()
+        .map(|p| p.options(ParseOptions::new().read_properties(false)))
+        .and_then(|p| p.read().ok());
+    file.as_ref()
+        .and_then(best_picture)
+        .and_then(|pic| thumbnail(pic.data()))
+        .or_else(|| folder_thumb(path))
+}
+
+fn parse_year(raw: &str) -> Option<u32> {
+    let bytes = raw.as_bytes();
+    for window in bytes.windows(4) {
+        if window.iter().all(u8::is_ascii_digit)
+            && let Ok(s) = std::str::from_utf8(window)
+            && let Ok(y) = s.parse::<u32>()
+            && (1000..=2999).contains(&y)
+        {
+            return Some(y);
+        }
+    }
+    None
 }
 
 /// Cover art and lyrics, loaded for the track that is playing.
@@ -325,5 +363,12 @@ mod tests {
         assert!(cache.get(&ThumbKey::Picture(1)).is_none());
         assert!(cache.get(&ThumbKey::Picture(2)).is_some());
         assert!(cache.get(&ThumbKey::Picture(3)).is_some());
+    }
+
+    #[test]
+    fn parses_four_digit_years_from_dates() {
+        assert_eq!(parse_year("2024"), Some(2024));
+        assert_eq!(parse_year("2019-11-08T00:00:00Z"), Some(2019));
+        assert_eq!(parse_year("99"), None);
     }
 }

@@ -6,9 +6,12 @@ use gpui::{
     prelude::*, px, relative, rgb,
 };
 
-use super::{BUTTON, BUTTON_HOVER, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette, with_alpha};
-use crate::settings::{
-    self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
+use super::{BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette, with_alpha};
+use crate::{
+    library,
+    settings::{
+        self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
+    },
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
@@ -67,6 +70,82 @@ impl MusicPlayer {
                 pill("settings-done", "Done", false)
                     .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             );
+
+        // ---- library ----
+        let default_music = library::default_music_folder()
+            .filter(|dir| !self.library_store.folders.contains(dir));
+        let library_actions = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(
+                pill("lib-add-folder", "Add folder", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx))),
+            )
+            .when_some(default_music, |d, music_dir| {
+                d.child(
+                    pill("lib-add-default-music", "Use Music folder", false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.add_library_folder(music_dir.clone(), cx);
+                        }),
+                    ),
+                )
+            })
+            .child(
+                pill("lib-rescan", "Rescan", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.manual_rescan_library(cx))),
+            );
+
+        let folder_list = if self.library_store.folders.is_empty() {
+            div()
+                .py_2()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child("No watched music folders yet. Add a folder so new music shows up automatically.")
+        } else {
+            div().flex().flex_col().children(
+                self.library_store
+                    .folders
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, folder)| {
+                        let display = folder.display().to_string();
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .py_1p5()
+                            .border_b_1()
+                            .border_color(Hsla::from(rgb(TRACK_BG)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT))
+                                    .child(display),
+                            )
+                            .child(
+                                div()
+                                    .id(("remove-lib-folder", i))
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .text_color(rgb(ERROR))
+                                    .cursor_pointer()
+                                    .hover(|st| st.bg(rgb(0x3a2328)))
+                                    .child("Remove")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_library_folder(&folder, cx);
+                                    })),
+                            )
+                    }),
+            )
+        };
 
         // ---- playback ----
         let restore = toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
@@ -141,7 +220,7 @@ impl MusicPlayer {
         let card = div()
             .id("settings-card")
             .occlude()
-            .w(px(480.))
+            .w(px(520.))
             .max_h(relative(0.9))
             .overflow_y_scroll()
             .track_scroll(&self.settings_smooth.handle)
@@ -161,10 +240,17 @@ impl MusicPlayer {
             // Clicks inside the card mustn't reach the backdrop and close it.
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(title_bar)
+            .child(section("Music Library"))
+            .child(row(
+                "Watched folders",
+                format!("{} songs indexed in library", self.library_tracks.len()),
+                library_actions,
+            ))
+            .child(folder_list)
             .child(section("Playback"))
             .child(row(
-                "Reopen last playlist",
-                "Start with the same songs next time.",
+                "Reopen last queue",
+                "Restore your playback queue and current track next time.",
                 restore,
             ))
             .child(section("Lyrics"))

@@ -49,6 +49,20 @@ icons! {
     VolumeHigh => "volume-high",
     VolumeLow => "volume-low",
     VolumeMute => "volume-mute",
+    Search => "search",
+    Disc => "disc",
+    Users => "users",
+    Queue => "queue",
+    Heart => "heart",
+    HeartFilled => "heart-filled",
+    Refresh => "refresh",
+    Plus => "plus",
+    Close => "close",
+    ChevronLeft => "chevron-left",
+    ListMusic => "list-music",
+    ArrowUp => "arrow-up",
+    ArrowDown => "arrow-down",
+    Edit => "edit",
 }
 
 /// An icon element of the given size and 0xRRGGBB colour.

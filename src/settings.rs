@@ -12,20 +12,25 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::playback::Repeat;
+use crate::{library::SongSort, playback::Repeat};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    // ---- playback (remembered automatically) ----
+    // ---- playback & library (remembered automatically) ----
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
-    /// Reopen the last playlist on launch.
+    /// Reopen the last playback queue on launch.
     pub restore_playlist: bool,
     pub playlist: Vec<PathBuf>,
     /// The selected song, by path so it survives missing files.
     pub last_track: Option<PathBuf>,
+    pub song_sort: SongSort,
+    pub song_sort_asc: bool,
+    pub show_remaining_time: bool,
+    /// True once first-run migration / Music-folder check has completed.
+    pub library_initialized: bool,
 
     // ---- lyrics ----
     /// The karaoke wipe across the current line.
@@ -50,6 +55,10 @@ impl Default for Settings {
             restore_playlist: true,
             playlist: Vec::new(),
             last_track: None,
+            song_sort: SongSort::Title,
+            song_sort_asc: true,
+            show_remaining_time: false,
+            library_initialized: false,
             karaoke: true,
             karaoke_pace: PACE_DEFAULT,
             lyrics_offset_ms: 0,
