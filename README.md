@@ -26,6 +26,7 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | Up / Down | Volume |
 | M | Mute / unmute |
 | F | Favorite / unfavorite current track |
+| I | Track info (codec, bitrate, sample rate, tags) |
 | Ctrl+F or / | Search library |
 | Q | Playback queue |
 | L | Lyrics view |

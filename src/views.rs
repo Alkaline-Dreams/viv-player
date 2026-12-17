@@ -6,12 +6,12 @@ use std::{path::PathBuf, time::Duration};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent,
     ObjectFit, Point, ScrollEvent, SharedString, Stateful, anchored, deferred, div, img,
-    prelude::*, px, rgb, uniform_list,
+    prelude::*, px, relative, rgb, uniform_list,
 };
 
 use crate::{
-    ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, MUTED,
-    MusicPlayer, PANEL, PlaylistDrag, ROW_HEIGHT, ROW_HOVER, SIDEBAR_BG, TEXT, THUMB_SIZE,
+    ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
+    MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HEIGHT, ROW_HOVER, SIDEBAR_BG, TEXT, THUMB_SIZE,
     TRACK_BG, format_duration_long, format_time,
     icons::{Icon, icon},
     library::{
@@ -157,6 +157,9 @@ impl MusicPlayer {
                     .map(|(ix, pl)| {
                         let selected = self.nav == NavView::Playlist(ix);
                         let editing = self.active_input == Some(ActiveInput::PlaylistName(ix));
+                        let menu_here = self.context_menu.as_ref().is_some_and(|m| {
+                            m.target == ContextTarget::SidebarPlaylist(ix)
+                        });
                         let fg = if selected { p.accent } else { TEXT };
                         let display_name = if editing {
                             format!("{}|", pl.name)
@@ -181,10 +184,22 @@ impl MusicPlayer {
                                 d.bg(rgb(p.row_active))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                             })
+                            .when(!selected && menu_here, |d| d.bg(rgb(ROW_HOVER)))
                             .when(!selected, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
                             .when(editing, |d| {
                                 d.border_1().border_color(Hsla::from(rgb(p.accent)))
                             })
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    this.open_context_menu(
+                                        ContextTarget::SidebarPlaylist(ix),
+                                        ev.position,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -532,7 +547,16 @@ impl MusicPlayer {
                 .items_center()
                 .gap_2()
                 .when(!self.tracks.is_empty(), |d| {
-                    d.child(
+                    d.when(self.current.is_some(), |d| {
+                        d.child(
+                            action_btn("queue-jump-cur", Icon::Play, "Now playing", false)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.scroll_queue_to_current();
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
                         action_btn("queue-save-pl", Icon::Plus, "Save as playlist", false)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let paths: Vec<PathBuf> =
@@ -788,7 +812,7 @@ impl MusicPlayer {
                             ContextTarget::Library { path: p, playlist_row } => {
                                 p == &path && *playlist_row == playlist_context.map(|pl| (pl, row_ix))
                             }
-                            ContextTarget::Queue(_) => false,
+                            ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => false,
                         });
 
                         let marker = if is_current && this.is_playing() {
@@ -1824,8 +1848,11 @@ impl MusicPlayer {
                         let fav_path = track.path.clone();
                         let menu_row = this.context_menu.as_ref().and_then(|m| match m.target {
                             ContextTarget::Queue(q) => Some(q),
-                            ContextTarget::Library { .. } => None,
+                            ContextTarget::Library { .. } | ContextTarget::SidebarPlaylist(_) => {
+                                None
+                            }
                         });
+                        let is_up_next = this.up_next_queue.contains(&track.id);
                         let dragging_from = this.drag.as_ref().map(|d| d.from);
                         let indicator = this.drag.as_ref().and_then(|d| {
                             let (from, gap) = (d.from, d.gap?);
@@ -1928,6 +1955,19 @@ impl MusicPlayer {
                                             .child(artist),
                                     ),
                             )
+                            .when(is_up_next && !is_current, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(rgb(palette().row_active))
+                                        .text_xs()
+                                        .text_color(rgb(palette().accent))
+                                        .child("Up next"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(("fav-queue", ix))
@@ -2031,11 +2071,119 @@ impl MusicPlayer {
         .into_any_element()
     }
 
-    /// Floating right-click menu for either a Library track or a Queue entry.
+    /// Floating right-click menu for a Library track, Queue entry, or Sidebar playlist.
     pub(crate) fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let target = menu.target.clone();
         let position = menu.position;
+        let separator = || div().h(px(1.)).mx_2().my_1().bg(rgb(TRACK_BG));
+
+        if let ContextTarget::SidebarPlaylist(pl_ix) = target {
+            let pl = self.library_store.playlists.get(pl_ix)?;
+            let name = if pl.name.is_empty() {
+                "Untitled".to_string()
+            } else {
+                pl.name.clone()
+            };
+            let count = pl.tracks.len();
+            let subtitle = format!("{count} {}", if count == 1 { "song" } else { "songs" });
+            let paths_play = pl.tracks.clone();
+            let paths_shuffle = pl.tracks.clone();
+            let paths_queue = pl.tracks.clone();
+
+            let body = div()
+                .id("context-menu")
+                .occlude()
+                .min_w(px(210.))
+                .p_1()
+                .flex()
+                .flex_col()
+                .bg(rgb(PANEL))
+                .border_1()
+                .border_color(Hsla::from(rgb(TRACK_BG)))
+                .rounded_lg()
+                .shadow_lg()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .px_3()
+                        .pt_1()
+                        .pb_1p5()
+                        .max_w(px(230.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(subtitle)),
+                )
+                .when(!pl.tracks.is_empty(), |d| {
+                    d.child(separator())
+                        .child(
+                            menu_row_el("pl-menu-play", Icon::Play, "Play", false).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.play_paths_list(&paths_play, 0, false, cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            menu_row_el("pl-menu-shuffle", Icon::Shuffle, "Shuffle", false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.play_paths_list(&paths_shuffle, 0, true, cx);
+                                })),
+                        )
+                        .child(
+                            menu_row_el("pl-menu-queue", Icon::Queue, "Add to queue", false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.enqueue_paths(paths_queue.clone(), cx);
+                                })),
+                        )
+                })
+                .child(separator())
+                .child(
+                    menu_row_el("pl-menu-rename", Icon::Edit, "Rename", false).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.context_menu = None;
+                            this.start_renaming_playlist(pl_ix, window, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    menu_row_el("pl-menu-dup", Icon::Copy, "Duplicate", false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            this.duplicate_playlist(pl_ix, cx);
+                        }),
+                    ),
+                )
+                .child(separator())
+                .child(
+                    menu_row_el("pl-menu-delete", Icon::Trash, "Delete playlist", true).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            this.delete_playlist(pl_ix, cx);
+                        }),
+                    ),
+                )
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+
+            return Some(
+                deferred(
+                    anchored()
+                        .position(position)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(body),
+                )
+                .with_priority(1)
+                .into_any_element(),
+            );
+        }
 
         let (path, title, artist, album_key, artist_key, queue_ix, playlist_row) = match &target {
             ContextTarget::Queue(ix) => {
@@ -2067,6 +2215,7 @@ impl MusicPlayer {
                     *playlist_row,
                 )
             }
+            ContextTarget::SidebarPlaylist(_) => unreachable!(),
         };
 
         let is_playing_this = match queue_ix {
@@ -2080,8 +2229,6 @@ impl MusicPlayer {
             _ => (Icon::Play, "Play"),
         };
         let is_fav = self.library_store.favorites.contains(&path);
-
-        let separator = || div().h(px(1.)).mx_2().my_1().bg(rgb(TRACK_BG));
 
         let header = div()
             .flex()
@@ -2105,6 +2252,7 @@ impl MusicPlayer {
         let next_path = path.clone();
         let enqueue_path = path.clone();
         let fav_path = path.clone();
+        let info_path = path.clone();
         let reveal_path = path.clone();
         let copy_path = path.clone();
         let new_pl_path = path.clone();
@@ -2229,9 +2377,19 @@ impl MusicPlayer {
         body = body
             .child(separator())
             .child(
+                menu_row_el("menu-info", Icon::Info, "Track info…", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.open_track_info(info_path.clone(), cx);
+                    },
+                )),
+            )
+            .child(
                 menu_row_el("menu-reveal", Icon::Folder, "Show in folder", false).on_click(
-                    cx.listener(move |_, _, _, cx| {
+                    cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
                         cx.reveal_path(&reveal_path);
+                        cx.notify();
                     }),
                 ),
             )
@@ -2290,6 +2448,379 @@ impl MusicPlayer {
             .with_priority(1)
             .into_any_element(),
         )
+    }
+
+    /// Track Info modal showing tags, codec, bitrate, sample rate, bit depth,
+    /// channels, file size, and file path.
+    pub(crate) fn render_track_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let modal = self.info_modal.as_ref()?;
+        let p = palette();
+
+        let title_bar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pb_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(Icon::Info, 18., p.accent))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Track Info"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("info-done")
+                    .flex()
+                    .items_center()
+                    .h(px(28.))
+                    .px_3()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .bg(rgb(BUTTON))
+                    .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                    .child("Done")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_track_info(cx))),
+            );
+
+        let content: AnyElement = match modal {
+            InfoModalState::Loading(path) => div()
+                .py_8()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .text_color(rgb(MUTED))
+                .child(div().text_sm().child("Reading audio metadata…"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(DIM))
+                        .truncate()
+                        .max_w(px(440.))
+                        .child(path.display().to_string()),
+                )
+                .into_any_element(),
+            InfoModalState::Ready(info) => {
+                let bitrate = info
+                    .audio_bitrate_kbps
+                    .or(info.overall_bitrate_kbps)
+                    .map(|b| format!("{b} kbps"))
+                    .unwrap_or_else(|| "—".into());
+                let sample_rate = info
+                    .sample_rate_hz
+                    .map(|r| {
+                        if r % 1000 == 0 {
+                            format!("{} kHz", r / 1000)
+                        } else {
+                            format!("{:.1} kHz", r as f32 / 1000.)
+                        }
+                    })
+                    .unwrap_or_else(|| "—".into());
+                let bit_depth = info
+                    .bit_depth
+                    .map(|b| format!("{b}-bit"))
+                    .unwrap_or_else(|| "—".into());
+                let channels = info
+                    .channels
+                    .map(|c| match c {
+                        1 => "Mono (1 ch)".into(),
+                        2 => "Stereo (2 ch)".into(),
+                        n => format!("{n} channels"),
+                    })
+                    .unwrap_or_else(|| "—".into());
+                let duration = info
+                    .duration
+                    .map(format_time)
+                    .unwrap_or_else(|| "—".into());
+                let file_size = info
+                    .file_size_bytes
+                    .map(format_bytes)
+                    .unwrap_or_else(|| "—".into());
+
+                let track_pos = match (info.track_number, info.track_total) {
+                    (Some(n), Some(t)) => Some(format!("{n} of {t}")),
+                    (Some(n), None) => Some(format!("{n}")),
+                    _ => None,
+                };
+                let disc_pos = match (info.disc_number, info.disc_total) {
+                    (Some(n), Some(t)) => Some(format!("{n} of {t}")),
+                    (Some(n), None) => Some(format!("{n}")),
+                    _ => None,
+                };
+                let subtitle = match (&info.artist, &info.album) {
+                    (Some(a), Some(al)) => format!("{a} — {al}"),
+                    (Some(one), None) | (None, Some(one)) => one.clone(),
+                    (None, None) => String::new(),
+                };
+
+                let reveal_path = info.path.clone();
+                let copy_path = info.path.clone();
+
+                let spec_card = |label: &'static str, value: String| {
+                    div()
+                        .w(px(152.))
+                        .p_2p5()
+                        .rounded_lg()
+                        .bg(rgb(BG))
+                        .border_1()
+                        .border_color(Hsla::from(rgb(TRACK_BG)))
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(label))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(value),
+                        )
+                };
+
+                let meta_row = |label: &'static str, value: String| {
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_4()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(Hsla::from(rgb(TRACK_BG)))
+                        .child(div().text_xs().text_color(rgb(MUTED)).flex_none().child(label))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_right()
+                                .min_w_0()
+                                .truncate()
+                                .child(value),
+                        )
+                };
+
+                let hero = div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .pb_3()
+                    .child(
+                        div()
+                            .size(px(76.))
+                            .flex_none()
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .bg(rgb(TRACK_BG))
+                            .map(|d| match info.art.clone() {
+                                Some(art) => d.child(img(art).size_full().object_fit(ObjectFit::Cover)),
+                                None => d
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(Icon::Music, 30., DIM)),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(info.title.clone()),
+                            )
+                            .when(!subtitle.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(MUTED))
+                                        .truncate()
+                                        .child(subtitle),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .pt_0p5()
+                                    .text_xs()
+                                    .text_color(rgb(p.accent))
+                                    .child(format!("{} · {} · {}", info.codec, bitrate, sample_rate)),
+                            ),
+                    );
+
+                let audio_grid = div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(spec_card("Codec", info.codec.clone()))
+                    .child(spec_card("Bitrate", bitrate))
+                    .child(spec_card("Sample Rate", sample_rate))
+                    .child(spec_card("Bit Depth", bit_depth))
+                    .child(spec_card("Channels", channels))
+                    .child(spec_card("Duration", duration));
+
+                let mut tags_block = div()
+                    .flex()
+                    .flex_col()
+                    .child(meta_row("Title", info.title.clone()))
+                    .when_some(info.artist.clone(), |d, v| d.child(meta_row("Artist", v)));
+                if info.album_artist.is_some() && info.album_artist != info.artist {
+                    tags_block = tags_block.child(meta_row(
+                        "Album Artist",
+                        info.album_artist.clone().unwrap_or_default(),
+                    ));
+                }
+                tags_block = tags_block
+                    .when_some(info.album.clone(), |d, v| d.child(meta_row("Album", v)))
+                    .when_some(track_pos, |d, v| d.child(meta_row("Track", v)))
+                    .when_some(disc_pos, |d, v| d.child(meta_row("Disc", v)))
+                    .when_some(info.year, |d, y| d.child(meta_row("Year", y.to_string())))
+                    .when_some(info.genre.clone(), |d, v| d.child(meta_row("Genre", v)))
+                    .child(meta_row(
+                        "Lyrics",
+                        info.lyrics_source
+                            .clone()
+                            .unwrap_or_else(|| "None".into()),
+                    ));
+
+                let file_block = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(meta_row("File Size", file_size))
+                    .child(
+                        div()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(BG))
+                            .border_1()
+                            .border_color(Hsla::from(rgb(TRACK_BG)))
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(info.path.display().to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                action_btn("info-reveal", Icon::Folder, "Show in folder", false)
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.reveal_path(&reveal_path);
+                                    })),
+                            )
+                            .child(
+                                action_btn("info-copy", Icon::Copy, "Copy path", false).on_click(
+                                    cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_path.display().to_string(),
+                                        ));
+                                    }),
+                                ),
+                            ),
+                    );
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(hero)
+                    .child(info_section("Audio"))
+                    .child(audio_grid)
+                    .child(info_section("Tags"))
+                    .child(tags_block)
+                    .child(info_section("File"))
+                    .child(file_block)
+                    .into_any_element()
+            }
+        };
+
+        let card = div()
+            .id("track-info-card")
+            .occlude()
+            .w(px(520.))
+            .max_h(relative(0.88))
+            .overflow_y_scroll()
+            .track_scroll(&self.info_smooth.handle)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                this.info_smooth.on_scroll(ev.delta.precise());
+                cx.notify();
+            }))
+            .flex()
+            .flex_col()
+            .p_5()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .rounded_xl()
+            .shadow_lg()
+            .text_color(rgb(TEXT))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .child(title_bar)
+            .child(content);
+
+        Some(
+            deferred(
+                div()
+                    .id("track-info-backdrop")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(with_alpha(0x000000, 0.55))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_track_info(cx)),
+                    )
+                    .child(card),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+}
+
+fn info_section(title: &'static str) -> Div {
+    div()
+        .pt_2()
+        .pb_0p5()
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(palette().accent))
+        .child(title.to_uppercase())
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.;
+    const MB: f64 = KB * 1024.;
+    const GB: f64 = MB * 1024.;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
     }
 }
 

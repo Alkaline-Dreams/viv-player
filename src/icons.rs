@@ -63,6 +63,7 @@ icons! {
     ArrowUp => "arrow-up",
     ArrowDown => "arrow-down",
     Edit => "edit",
+    Info => "info",
 }
 
 /// An icon element of the given size and 0xRRGGBB colour.

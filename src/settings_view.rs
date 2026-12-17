@@ -20,6 +20,7 @@ const PACE_FACTOR: f32 = 1.12;
 impl MusicPlayer {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
+        self.info_modal = None;
         self.show_settings = true;
         cx.notify();
     }

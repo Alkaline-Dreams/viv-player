@@ -17,7 +17,10 @@ use image::{
     ImageEncoder as _,
     codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder},
 };
-use lofty::{config::ParseOptions, picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
+use lofty::{
+    config::ParseOptions, file::FileType, picture::PictureType, prelude::*, probe::Probe,
+    tag::ItemKey,
+};
 
 use crate::lyrics::{self, LoadedLyrics};
 
@@ -118,6 +121,126 @@ fn parse_year(raw: &str) -> Option<u32> {
         }
     }
     None
+}
+
+/// Full metadata + technical audio properties shown in the Track Info modal.
+#[derive(Clone, Default)]
+pub struct TrackInfo {
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub track_number: Option<u32>,
+    pub track_total: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub duration: Option<Duration>,
+    pub codec: String,
+    pub audio_bitrate_kbps: Option<u32>,
+    pub overall_bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub file_size_bytes: Option<u64>,
+    pub lyrics_source: Option<String>,
+    pub art: Option<Arc<Image>>,
+}
+
+/// Blocking: read comprehensive tags, codec/bitrate properties, file size,
+/// lyrics source, and cover art for the Track Info dialog.
+pub fn read_info(path: &Path) -> TrackInfo {
+    let fallback_title = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let file_size_bytes = std::fs::metadata(path).ok().map(|m| m.len());
+
+    let tagged = Probe::open(path).ok().and_then(|p| p.read().ok());
+    let mut info = TrackInfo {
+        path: path.to_path_buf(),
+        title: fallback_title,
+        codec: path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_else(|| "Unknown".into()),
+        file_size_bytes,
+        ..Default::default()
+    };
+
+    if let Some(file) = &tagged {
+        info.codec = codec_label(file.file_type(), path);
+        let props = file.properties();
+        info.duration = Some(props.duration()).filter(|d| !d.is_zero());
+        info.audio_bitrate_kbps = props.audio_bitrate().filter(|&b| b > 0);
+        info.overall_bitrate_kbps = props.overall_bitrate().filter(|&b| b > 0);
+        info.sample_rate_hz = props.sample_rate().filter(|&r| r > 0);
+        info.bit_depth = props.bit_depth().filter(|&d| d > 0);
+        info.channels = props.channels().filter(|&c| c > 0);
+
+        if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+            let album_artist = non_empty(tag.get_string(ItemKey::AlbumArtist).map(Into::into));
+            if let Some(title) = non_empty(tag.title()) {
+                info.title = title;
+            }
+            info.artist = non_empty(tag.artist()).or_else(|| album_artist.clone());
+            info.album_artist = album_artist;
+            info.album = non_empty(tag.album());
+            info.genre = non_empty(tag.genre());
+            info.track_number = tag.track().filter(|&n| n > 0);
+            info.track_total = tag.track_total().filter(|&n| n > 0);
+            info.disc_number = tag.disk().filter(|&n| n > 0);
+            info.disc_total = tag.disk_total().filter(|&n| n > 0);
+            info.year = tag
+                .get_string(ItemKey::Year)
+                .or_else(|| tag.get_string(ItemKey::RecordingDate))
+                .and_then(parse_year);
+        }
+
+        info.art = best_picture(file).and_then(|p| image_from_bytes(p.data().to_vec()));
+    }
+
+    if info.art.is_none() {
+        info.art = folder_cover_path(path)
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(image_from_bytes);
+    }
+
+    info.lyrics_source = lyrics::load(path, tagged.as_ref()).map(|l| {
+        let kind = if l.lyrics.is_synced() {
+            "Synced"
+        } else {
+            "Unsynced"
+        };
+        format!("{kind} · {}", l.source)
+    });
+
+    info
+}
+
+fn codec_label(ft: FileType, path: &Path) -> String {
+    match ft {
+        FileType::Flac => "FLAC (Lossless)".into(),
+        FileType::Mpeg => "MP3 (MPEG Audio)".into(),
+        FileType::Mp4 => "AAC / MP4 Audio".into(),
+        FileType::Aac => "AAC (ADTS)".into(),
+        FileType::Vorbis => "Ogg Vorbis".into(),
+        FileType::Opus => "Opus".into(),
+        FileType::Wav => "WAV (PCM)".into(),
+        FileType::Aiff => "AIFF (PCM)".into(),
+        FileType::WavPack => "WavPack".into(),
+        FileType::Ape => "Monkey's Audio (APE)".into(),
+        FileType::Mpc => "Musepack".into(),
+        FileType::Speex => "Speex".into(),
+        _ => path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_else(|| format!("{ft:?}")),
+    }
 }
 
 /// Cover art and lyrics, loaded for the track that is playing.
@@ -408,5 +531,22 @@ mod tests {
         assert_eq!(parse_year("2024"), Some(2024));
         assert_eq!(parse_year("2019-11-08T00:00:00Z"), Some(2019));
         assert_eq!(parse_year("99"), None);
+    }
+
+    #[test]
+    fn reads_full_track_info_properties() {
+        let dir = std::env::temp_dir().join(format!("viv_info_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("info.wav");
+        std::fs::write(&path, silent_wav()).unwrap();
+
+        let info = read_info(&path);
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(info.codec, "WAV (PCM)");
+        assert_eq!(info.sample_rate_hz, Some(8000));
+        assert_eq!(info.channels, Some(1));
+        assert_eq!(info.bit_depth, Some(16));
+        assert!(info.file_size_bytes.is_some_and(|n| n > 16_000));
     }
 }
