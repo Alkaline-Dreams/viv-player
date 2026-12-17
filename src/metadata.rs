@@ -13,6 +13,10 @@ use std::{
 };
 
 use gpui::{Image, ImageFormat};
+use image::{
+    ImageEncoder as _,
+    codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder},
+};
 use lofty::{config::ParseOptions, picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
 
 use crate::lyrics::{self, LoadedLyrics};
@@ -36,7 +40,21 @@ pub struct BasicTags {
     pub thumb: Option<Arc<Image>>,
 }
 
-/// Blocking: read this on a background thread.
+/// Fast text-tag + duration read that skips reading or decoding embedded
+/// cover art bytes from disk. Used to populate the library table immediately
+/// before thumbnails are loaded.
+pub fn read_tags_only(path: &Path) -> BasicTags {
+    let file = Probe::open(path)
+        .ok()
+        .map(|p| p.options(ParseOptions::new().read_cover_art(false)))
+        .and_then(|p| p.read().ok());
+    let Some(file) = file else {
+        return BasicTags::default();
+    };
+    extract_text_tags(&file)
+}
+
+/// Blocking: read text tags, duration and thumbnail on a background thread.
 pub fn read_basic(path: &Path) -> BasicTags {
     let file = Probe::open(path).ok().and_then(|p| p.read().ok());
     let Some(file) = file else {
@@ -46,11 +64,16 @@ pub fn read_basic(path: &Path) -> BasicTags {
         };
     };
 
+    let mut tags = extract_text_tags(&file);
+    tags.thumb = best_picture(&file)
+        .and_then(|pic| thumbnail(pic.data()))
+        .or_else(|| folder_thumb(path));
+    tags
+}
+
+fn extract_text_tags(file: &lofty::file::TaggedFile) -> BasicTags {
     let mut tags = BasicTags {
         duration: Some(file.properties().duration()).filter(|d| !d.is_zero()),
-        thumb: best_picture(&file)
-            .and_then(|pic| thumbnail(pic.data()))
-            .or_else(|| folder_thumb(path)),
         ..Default::default()
     };
     // Prefer the format's main tag, then any other tag the file carries.
@@ -199,11 +222,26 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
 
 fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
     let full = image::load_from_memory(bytes).ok()?;
-    let small = full.resize_to_fill(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
-    let mut png = Vec::new();
-    small
-        .to_rgba8()
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    let (w, h) = (full.width(), full.height());
+    let side = w.min(h);
+    if side == 0 {
+        return None;
+    }
+    let cropped = if w == h {
+        full
+    } else {
+        full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
+    };
+    // Fast integer box downscaling + fast uncompressed-filter PNG encoding.
+    let small = cropped.thumbnail_exact(THUMB_PX, THUMB_PX).to_rgba8();
+    let mut png = Vec::with_capacity((THUMB_PX * THUMB_PX * 4) as usize);
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::NoFilter)
+        .write_image(
+            small.as_raw(),
+            THUMB_PX,
+            THUMB_PX,
+            image::ExtendedColorType::Rgba8,
+        )
         .ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
 }

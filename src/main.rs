@@ -214,7 +214,6 @@ pub(crate) struct MusicPlayer {
     pub(crate) nav: NavView,
     last_non_lyrics_view: NavView,
     pub(crate) library_store: LibraryStore,
-    saved_library: LibraryStore,
     library_dirty: bool,
     pub(crate) library_tracks: Vec<LibraryTrack>,
     pub(crate) library_by_path: HashMap<PathBuf, usize>,
@@ -453,7 +452,6 @@ impl MusicPlayer {
             volume_before_mute: 0.7,
             nav: NavView::Songs,
             last_non_lyrics_view: NavView::Songs,
-            saved_library: library_store.clone(),
             library_store,
             library_dirty: migrated,
             library_tracks: Vec::new(),
@@ -577,6 +575,10 @@ impl MusicPlayer {
     }
 
     pub(crate) fn flush_persistence(&mut self) -> bool {
+        self.flush_persistence_inner(true)
+    }
+
+    fn flush_persistence_inner(&mut self, force_library: bool) -> bool {
         let mut status_changed = false;
         let now = self.settings_snapshot();
         if now != self.saved_settings {
@@ -586,12 +588,13 @@ impl MusicPlayer {
             }
             self.saved_settings = now;
         }
-        if self.library_dirty || self.library_store != self.saved_library {
+        // Defer writing the tag cache until an active tag scan finishes (unless
+        // exiting), so we don't rewrite a multi-MB cache every second mid-scan.
+        if self.library_dirty && (force_library || self.scanning_library == 0) {
             if let Err(err) = self.library_store.save() {
                 self.status = Some(format!("Couldn't save library: {err}").into());
                 status_changed = true;
             } else {
-                self.saved_library = self.library_store.clone();
                 self.library_dirty = false;
             }
         }
@@ -603,7 +606,7 @@ impl MusicPlayer {
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
             self.save_countdown = 10;
-            notify |= self.flush_persistence();
+            notify |= self.flush_persistence_inner(false);
         }
 
         let Some(engine) = &self.engine else {
@@ -888,8 +891,8 @@ impl MusicPlayer {
     }
 
     /// Discover all audio files in watched folders + standalone files off the
-    /// UI thread, hydrate instant cached tags, then scan new/changed tags and
-    /// thumbnails progressively.
+    /// UI thread, hydrate instant cached tags, then scan uncached text tags
+    /// and cover thumbnails in parallel across CPU cores.
     pub(crate) fn rescan_library(&mut self, cx: &mut Context<Self>) {
         self.library_scan_gen += 1;
         let scan_gen = self.library_scan_gen;
@@ -906,6 +909,8 @@ impl MusicPlayer {
 
         self.scanning_library += 1;
         cx.notify();
+
+        let workers = worker_count();
 
         cx.spawn(async move |this, cx| {
             let discovered = cx
@@ -928,10 +933,9 @@ impl MusicPlayer {
                         }
                     }
 
-                    // Partition into cache hits vs files that need full tag parsing.
+                    // Partition into cache hits vs files that need text-tag parsing.
                     let mut initial = Vec::with_capacity(paths.len());
                     let mut uncached = Vec::new();
-                    let mut need_thumbs = Vec::new();
                     for (order, path) in paths.into_iter().enumerate() {
                         let mut track = LibraryTrack::new(path.clone(), order);
                         if let Some(cached) = cache_snapshot.get(&path)
@@ -939,23 +943,29 @@ impl MusicPlayer {
                             && cached.matches_stamp(stamp)
                         {
                             track.apply_tags(cached.to_basic());
-                            need_thumbs.push(path);
                         } else {
                             uncached.push(path);
                         }
                         initial.push(track);
                     }
-                    (initial, uncached, need_thumbs)
+                    (initial, uncached)
                 })
                 .await;
 
-            let (initial, uncached, need_thumbs) = discovered;
+            let (initial, uncached) = discovered;
+            let finish_scanning = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+                this.update(cx, |this, cx| {
+                    this.scanning_library = this.scanning_library.saturating_sub(1);
+                    cx.notify();
+                })
+                .ok();
+            };
+
             let installed = this.update(cx, |this, cx| {
-                this.scanning_library = this.scanning_library.saturating_sub(1);
                 if this.library_scan_gen != scan_gen {
+                    this.scanning_library = this.scanning_library.saturating_sub(1);
                     return false;
                 }
-                // Preserve any already-loaded thumbnails across rescans.
                 let mut old_thumbs: HashMap<PathBuf, Arc<gpui::Image>> = this
                     .library_tracks
                     .drain(..)
@@ -969,7 +979,6 @@ impl MusicPlayer {
                     this.library_by_path.insert(track.path.clone(), ix);
                     this.library_tracks.push(track);
                 }
-                // Sync already-cached tags onto any matching queue tracks too.
                 for qt in &mut this.tracks {
                     if !qt.tags_loaded
                         && let Some(&ix) = this.library_by_path.get(&qt.path)
@@ -993,25 +1002,34 @@ impl MusicPlayer {
                 return;
             }
 
-            // Phase 1: full tag + thumbnail read for new or modified tracks.
-            for chunk in uncached.chunks(24) {
-                let chunk = chunk.to_vec();
-                let parsed = cx
-                    .background_executor()
-                    .spawn(async move {
-                        chunk
-                            .into_iter()
-                            .map(|p| {
-                                let stamp = library::file_stamp(&p);
-                                let tags = metadata::read_basic(&p);
-                                (p, tags, stamp)
-                            })
-                            .collect::<Vec<_>>()
+            // Phase 1: parallel fast text-tag + duration scan (skips cover art bytes!).
+            let tag_batch_size = workers * 24;
+            for super_batch in uncached.chunks(tag_batch_size) {
+                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let tasks: Vec<_> = super_batch
+                    .chunks(sub_size)
+                    .map(|sub| {
+                        let sub = sub.to_vec();
+                        cx.background_executor().spawn(async move {
+                            sub.into_iter()
+                                .map(|p| {
+                                    let stamp = library::file_stamp(&p);
+                                    let tags = metadata::read_tags_only(&p);
+                                    (p, tags, stamp)
+                                })
+                                .collect::<Vec<_>>()
+                        })
                     })
-                    .await;
+                    .collect();
+
+                let mut parsed = Vec::with_capacity(super_batch.len());
+                for task in tasks {
+                    parsed.extend(task.await);
+                }
 
                 let ok = this.update(cx, |this, cx| {
                     if this.library_scan_gen != scan_gen {
+                        this.scanning_library = this.scanning_library.saturating_sub(1);
                         return false;
                     }
                     for (path, tags, stamp) in parsed {
@@ -1031,49 +1049,114 @@ impl MusicPlayer {
                 }
             }
 
-            // Phase 2: lazy thumbnail hydration for cached tracks lacking art in memory.
-            let missing_thumbs: Vec<PathBuf> = this
+            // Text tags are all in: drop the "Scanning…" badge now.
+            finish_scanning(&this, cx);
+
+            // Phase 2: parallel cover thumbnails, deduplicated by `(folder, album)`
+            // first so every album lights up immediately without reading duplicate
+            // multi-MB embedded pictures for every track of the same album.
+            let (album_reps, standalone_thumbs) = this
                 .read_with(cx, |this, _| {
-                    need_thumbs
-                        .into_iter()
-                        .filter(|p| {
-                            this.library_by_path
-                                .get(p)
-                                .is_some_and(|&ix| this.library_tracks[ix].thumb.is_none())
+                    let mut groups: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+                    let mut singles = Vec::new();
+                    for track in &this.library_tracks {
+                        if track.thumb.is_some() {
+                            continue;
+                        }
+                        match (track.path.parent(), track.album.as_ref()) {
+                            (Some(dir), Some(album)) => {
+                                groups
+                                    .entry((dir.to_path_buf(), album.to_lowercase()))
+                                    .or_default()
+                                    .push(track.path.clone());
+                            }
+                            _ => singles.push(track.path.clone()),
+                        }
+                    }
+                    let reps: Vec<(PathBuf, Vec<PathBuf>)> = groups
+                        .into_values()
+                        .filter_map(|mut members| {
+                            let rep = members.first()?.clone();
+                            Some((rep, std::mem::take(&mut members)))
                         })
-                        .collect()
+                        .collect();
+                    (reps, singles)
                 })
                 .unwrap_or_default();
 
-            for chunk in missing_thumbs.chunks(32) {
-                let chunk = chunk.to_vec();
-                let thumbs = cx
-                    .background_executor()
-                    .spawn(async move {
-                        chunk
-                            .into_iter()
-                            .filter_map(|p| {
-                                let thumb = metadata::read_thumb_only(&p)?;
-                                Some((p, thumb))
-                            })
-                            .collect::<Vec<_>>()
+            let rep_batch_size = workers * 8;
+            for super_batch in album_reps.chunks(rep_batch_size) {
+                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let tasks: Vec<_> = super_batch
+                    .chunks(sub_size)
+                    .map(|sub| {
+                        let sub = sub.to_vec();
+                        cx.background_executor().spawn(async move {
+                            sub.into_iter()
+                                .filter_map(|(rep, members)| {
+                                    let thumb = metadata::read_thumb_only(&rep)?;
+                                    Some((members, thumb))
+                                })
+                                .collect::<Vec<_>>()
+                        })
                     })
-                    .await;
+                    .collect();
+
+                let mut loaded = Vec::new();
+                for task in tasks {
+                    loaded.extend(task.await);
+                }
 
                 let ok = this.update(cx, |this, cx| {
                     if this.library_scan_gen != scan_gen {
                         return false;
                     }
-                    if !thumbs.is_empty() {
-                        for (path, thumb) in thumbs {
-                            if let Some(&ix) = this.library_by_path.get(&path) {
-                                this.library_tracks[ix].thumb = Some(thumb.clone());
+                    if !loaded.is_empty() {
+                        for (members, thumb) in loaded {
+                            for path in members {
+                                this.apply_thumb_for_path(&path, thumb.clone());
                             }
-                            for qt in this.tracks.iter_mut().filter(|t| t.path == path) {
-                                if qt.thumb.is_none() {
-                                    qt.thumb = Some(thumb.clone());
-                                }
-                            }
+                        }
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(ok, Ok(true)) {
+                    return;
+                }
+            }
+
+            // Phase 2b: tracks without an album tag (singles in shared folders).
+            let single_batch_size = workers * 16;
+            for super_batch in standalone_thumbs.chunks(single_batch_size) {
+                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let tasks: Vec<_> = super_batch
+                    .chunks(sub_size)
+                    .map(|sub| {
+                        let sub = sub.to_vec();
+                        cx.background_executor().spawn(async move {
+                            sub.into_iter()
+                                .filter_map(|p| {
+                                    let thumb = metadata::read_thumb_only(&p)?;
+                                    Some((p, thumb))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+
+                let mut loaded = Vec::new();
+                for task in tasks {
+                    loaded.extend(task.await);
+                }
+
+                let ok = this.update(cx, |this, cx| {
+                    if this.library_scan_gen != scan_gen {
+                        return false;
+                    }
+                    if !loaded.is_empty() {
+                        for (path, thumb) in loaded {
+                            this.apply_thumb_for_path(&path, thumb);
                         }
                         cx.notify();
                     }
@@ -1085,6 +1168,17 @@ impl MusicPlayer {
             }
         })
         .detach();
+    }
+
+    fn apply_thumb_for_path(&mut self, path: &Path, thumb: Arc<gpui::Image>) {
+        if let Some(&ix) = self.library_by_path.get(path) {
+            self.library_tracks[ix].thumb = Some(thumb.clone());
+        }
+        for qt in this_queue_matches(&mut self.tracks, path) {
+            if qt.thumb.is_none() {
+                qt.thumb = Some(thumb.clone());
+            }
+        }
     }
 
     fn apply_tags_for_path(&mut self, path: &Path, tags: metadata::BasicTags) {
@@ -1569,26 +1663,34 @@ impl MusicPlayer {
             return;
         }
         let scan_gen = self.queue_scan_gen;
+        let workers = worker_count();
         cx.spawn(async move |this, cx| {
-            for chunk in items.chunks(24) {
-                let chunk = chunk.to_vec();
-                let results = cx
-                    .background_executor()
-                    .spawn(async move {
-                        chunk
-                            .into_iter()
-                            .map(|(id, p)| {
-                                let tags = metadata::read_basic(&p);
-                                (id, tags)
-                            })
-                            .collect::<HashMap<_, _>>()
+            let batch_size = workers * 16;
+            for super_batch in items.chunks(batch_size) {
+                let sub_size = super_batch.len().div_ceil(workers).max(1);
+                let tasks: Vec<_> = super_batch
+                    .chunks(sub_size)
+                    .map(|sub| {
+                        let sub = sub.to_vec();
+                        cx.background_executor().spawn(async move {
+                            sub.into_iter()
+                                .map(|(id, p)| (id, metadata::read_basic(&p)))
+                                .collect::<Vec<_>>()
+                        })
                     })
-                    .await;
+                    .collect();
+
+                let mut results = HashMap::with_capacity(super_batch.len());
+                for task in tasks {
+                    for (id, tags) in task.await {
+                        results.insert(id, tags);
+                    }
+                }
+
                 let keep_going = this.update(cx, |this, cx| {
                     if this.queue_scan_gen != scan_gen {
                         return false;
                     }
-                    let mut results = results;
                     for (ix, track) in this.tracks.iter_mut().enumerate() {
                         if let Some(tags) = results.remove(&track.id) {
                             track.apply_tags(&tags);
@@ -3146,6 +3248,14 @@ pub(crate) fn format_duration_long(d: Duration) -> String {
     } else {
         format!("{} min", mins.max(1))
     }
+}
+
+fn worker_count() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 12))
+}
+
+fn this_queue_matches<'a>(tracks: &'a mut [Track], path: &'a Path) -> impl Iterator<Item = &'a mut Track> {
+    tracks.iter_mut().filter(move |t| t.path == path)
 }
 
 fn is_audio_file(path: &Path) -> bool {
