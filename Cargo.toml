@@ -8,6 +8,7 @@ description = "V.IV Player: a music player built with GPUI"
 anyhow = "1.0.105"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 lofty = "0.26.0"
 rodio = "0.23.0"
 serde = { version = "1.0.230", features = ["derive"] }

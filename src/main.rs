@@ -16,6 +16,7 @@ use std::{
     cell::Cell,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -61,6 +62,8 @@ const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "
 const ART_SIZE: f32 = 112.;
 /// Playlist rows hold two lines: title and artist.
 const ROW_HEIGHT: f32 = 50.;
+/// Album-art thumbnails in playlist rows.
+const THUMB_SIZE: f32 = 36.;
 
 // ---------- synced lyrics look ----------
 // All lines share one size and weight (size set in Settings), so
@@ -94,6 +97,8 @@ struct Track {
     artist: Option<SharedString>,
     album: Option<SharedString>,
     duration: Option<Duration>,
+    /// Small cover image for the playlist row.
+    thumb: Option<Arc<gpui::Image>>,
     /// Whether the background tag scan has reached this track yet.
     tags_loaded: bool,
     /// Already played in the current shuffle round.
@@ -108,6 +113,7 @@ impl Track {
             artist: None,
             album: None,
             duration: None,
+            thumb: None,
             tags_loaded: false,
             played: false,
         }
@@ -120,6 +126,7 @@ impl Track {
         self.artist = tags.artist.map(Into::into);
         self.album = tags.album.map(Into::into);
         self.duration = tags.duration;
+        self.thumb = tags.thumb;
         self.tags_loaded = true;
     }
 
@@ -307,6 +314,24 @@ fn shifted_index(ix: usize, from: usize, to: usize) -> usize {
         ix + 1
     } else {
         ix
+    }
+}
+
+/// A track's cover thumbnail, or a quiet placeholder tile without one.
+fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
+    let tile = div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .bg(rgb(TRACK_BG));
+    match thumb {
+        Some(thumb) => tile.child(img(thumb).size_full().object_fit(ObjectFit::Cover)),
+        None => tile
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(Icon::Music, size * 0.45, DIM)),
     }
 }
 
@@ -1214,6 +1239,7 @@ impl MusicPlayer {
                                         None => d.child(SharedString::from(format!("{}", ix + 1))),
                                     }),
                             )
+                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE))
                             .child(
                                 div()
                                     .flex_1()

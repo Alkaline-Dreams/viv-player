@@ -4,34 +4,49 @@
 //! PICTURE, MP4 covr, ...) and falls back to a cover image in the same
 //! folder (cover.jpg, folder.png, ...).
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
 
 use gpui::{Image, ImageFormat};
-use lofty::{config::ParseOptions, picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
+use lofty::{picture::PictureType, prelude::*, probe::Probe, tag::ItemKey};
 
 use crate::lyrics::{self, LoadedLyrics};
 
-/// Text tags and length, read for every playlist entry.
-#[derive(Clone, Debug, Default)]
+/// Playlist thumbnails are this many pixels square (2x their on-screen size,
+/// so they stay sharp on high-DPI screens).
+pub const THUMB_PX: u32 = 96;
+
+/// Text tags, length and a small cover thumbnail, read for every playlist
+/// entry.
+#[derive(Clone, Default)]
 pub struct BasicTags {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
     pub duration: Option<Duration>,
+    pub thumb: Option<Arc<Image>>,
 }
 
-/// Blocking. Skips cover art so whole folders can be scanned quickly.
+/// Blocking: read this on a background thread.
 pub fn read_basic(path: &Path) -> BasicTags {
-    let file = Probe::open(path)
-        .ok()
-        .map(|p| p.options(ParseOptions::new().read_cover_art(false)))
-        .and_then(|p| p.read().ok());
+    let file = Probe::open(path).ok().and_then(|p| p.read().ok());
     let Some(file) = file else {
-        return BasicTags::default();
+        return BasicTags {
+            thumb: folder_thumb(path),
+            ..Default::default()
+        };
     };
 
     let mut tags = BasicTags {
         duration: Some(file.properties().duration()).filter(|d| !d.is_zero()),
+        thumb: best_picture(&file)
+            .and_then(|pic| thumbnail(pic.data()))
+            .or_else(|| folder_thumb(path)),
         ..Default::default()
     };
     // Prefer the format's main tag, then any other tag the file carries.
@@ -57,26 +72,73 @@ pub fn read(path: &Path) -> TrackMeta {
     let tagged = lofty::read_from_path(path).ok();
     meta.lyrics = lyrics::load(path, tagged.as_ref());
 
-    if let Some(file) = tagged {
-        // Look at every tag the file has for a picture.
-        let pictures = file.tags().iter().flat_map(|t| t.pictures());
-        let mut best: Option<&lofty::picture::Picture> = None;
-        for pic in pictures {
-            let is_front = pic.pic_type() == PictureType::CoverFront;
-            if best.is_none() || is_front {
-                best = Some(pic);
-            }
-            if is_front {
-                break;
-            }
-        }
-        meta.art = best.and_then(|p| image_from_bytes(p.data().to_vec()));
+    if let Some(file) = &tagged {
+        meta.art = best_picture(file).and_then(|p| image_from_bytes(p.data().to_vec()));
     }
-
     if meta.art.is_none() {
-        meta.art = folder_cover(path);
+        meta.art = folder_cover_path(path)
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(image_from_bytes);
     }
     meta
+}
+
+/// The front cover if the file has one, else its first picture.
+fn best_picture(file: &lofty::file::TaggedFile) -> Option<&lofty::picture::Picture> {
+    let pictures = || file.tags().iter().flat_map(|t| t.pictures());
+    pictures()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures().next())
+}
+
+/// Thumbnails already made, so an album's tracks share one image (and one
+/// folder scan). Keyed by a hash of the picture data, or by folder for
+/// cover files.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ThumbKey {
+    Picture(u64),
+    Folder(PathBuf),
+}
+
+static THUMBS: LazyLock<Mutex<HashMap<ThumbKey, Option<Arc<Image>>>>> =
+    LazyLock::new(Default::default);
+
+fn cached(key: ThumbKey, make: impl FnOnce() -> Option<Arc<Image>>) -> Option<Arc<Image>> {
+    if let Some(hit) = THUMBS.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    // Made outside the lock; two threads racing just both make it once.
+    let thumb = make();
+    THUMBS.lock().unwrap().insert(key, thumb.clone());
+    thumb
+}
+
+/// A small square thumbnail of encoded image bytes (cropped to fill).
+fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    cached(ThumbKey::Picture(hasher.finish()), || make_thumbnail(bytes))
+}
+
+fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
+    let full = image::load_from_memory(bytes).ok()?;
+    let small = full.resize_to_fill(THUMB_PX, THUMB_PX, image::imageops::FilterType::Triangle);
+    let mut png = Vec::new();
+    small
+        .to_rgba8()
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+}
+
+/// Thumbnail of the cover image in the track's folder, if any.
+fn folder_thumb(track: &Path) -> Option<Arc<Image>> {
+    let dir = track.parent()?.to_path_buf();
+    cached(ThumbKey::Folder(dir), || {
+        folder_cover_path(track)
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| make_thumbnail(&bytes))
+    })
 }
 
 fn non_empty(value: Option<std::borrow::Cow<'_, str>>) -> Option<String> {
@@ -86,7 +148,7 @@ fn non_empty(value: Option<std::borrow::Cow<'_, str>>) -> Option<String> {
 }
 
 /// Look for a conventional cover image next to the track.
-fn folder_cover(track: &Path) -> Option<Arc<Image>> {
+fn folder_cover_path(track: &Path) -> Option<PathBuf> {
     const NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart"];
     const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 
@@ -122,9 +184,7 @@ fn folder_cover(track: &Path) -> Option<Arc<Image>> {
             .to_ascii_lowercase();
         NAMES.iter().position(|n| *n == stem).unwrap_or(NAMES.len())
     });
-    candidates
-        .into_iter()
-        .find_map(|p| std::fs::read(p).ok().and_then(image_from_bytes))
+    candidates.into_iter().next()
 }
 
 /// Wrap raw bytes in a GPUI image, sniffing the format from its magic bytes.
@@ -195,8 +255,25 @@ mod tests {
     }
 
     #[test]
+    fn thumbnails_are_small_squares_shared_between_tracks() {
+        // A wide 300x200 picture, as a cover file would hold it.
+        let mut bytes = Vec::new();
+        image::RgbImage::from_pixel(300, 200, image::Rgb([200, 40, 40]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+
+        let thumb = thumbnail(&bytes).expect("thumbnail");
+        let decoded = image::load_from_memory(&thumb.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (THUMB_PX, THUMB_PX));
+        // Same picture again (another track of the album): the same image.
+        assert!(Arc::ptr_eq(&thumb, &thumbnail(&bytes).unwrap()));
+        assert!(thumbnail(b"not an image").is_none());
+    }
+
+    #[test]
     fn untagged_or_missing_files_are_empty() {
         let tags = read_basic(Path::new("definitely/not/here.mp3"));
         assert!(tags.title.is_none() && tags.artist.is_none() && tags.duration.is_none());
+        assert!(tags.thumb.is_none());
     }
 }

@@ -6,7 +6,7 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 
 - Playlist with drag-and-drop reordering, auto-scroll and a right-click menu
 - Shuffle and repeat (all / one)
-- Album art, title and artist from tags
+- Album art, title and artist from tags, with cover thumbnails in the playlist
 - Synced lyrics (.lrc files or embedded in tags) with a karaoke-style wipe;
   click a line to jump to it
 - Settings: remembered playlist, lyrics timing and text size, accent colours
