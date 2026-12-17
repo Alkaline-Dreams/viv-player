@@ -1241,7 +1241,7 @@ impl MusicPlayer {
                                         None => d.child(SharedString::from(format!("{}", ix + 1))),
                                     }),
                             )
-                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE).ml(px(-4.)))
+                            .child(thumbnail(track.thumb.clone(), THUMB_SIZE).ml(px(-1.)))
                             .child(
                                 div()
                                     .flex_1()
