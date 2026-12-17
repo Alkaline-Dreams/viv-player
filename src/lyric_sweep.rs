@@ -133,6 +133,10 @@ pub fn paint_lit(
     let total: f32 = row_widths.iter().sum();
 
     for (from, to, strength) in bands(total, progress) {
+        let band_spans = spans(&row_widths, from, to);
+        if band_spans.is_empty() {
+            continue;
+        }
         // The bright copy is drawn over the dim one, so pick its alpha such
         // that the two together come out at the wanted brightness.
         let target = unlit.a + (lit.a - unlit.a) * strength;
@@ -140,8 +144,17 @@ pub fn paint_lit(
         if alpha <= 0. {
             continue;
         }
-        let Some(line) = shape(Hsla { a: alpha, ..lit }, window) else { continue };
-        for span in spans(&row_widths, from, to) {
+        // Reuse the already-shaped `lit` layout when the alpha matches (the
+        // common case for the solid band once the line is fully highlighted).
+        let shaped;
+        let line = if (alpha - lit.a).abs() < 1e-3 {
+            &layout
+        } else {
+            let Some(l) = shape(Hsla { a: alpha, ..lit }, window) else { continue };
+            shaped = l;
+            &shaped
+        };
+        for span in band_spans {
             let clip = Bounds::new(
                 point(
                     bounds.origin.x + px(span.x0),

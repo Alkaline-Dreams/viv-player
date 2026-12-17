@@ -102,8 +102,10 @@ fn sidecar(track: &Path, ext: &str) -> Option<LoadedLyrics> {
 fn decode_text(bytes: &[u8]) -> String {
     fn utf16(bytes: &[u8], le: bool) -> String {
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) })
             .collect();
         String::from_utf16_lossy(&units)
     }
@@ -193,7 +195,7 @@ fn sylt_to_lyrics(entries: &[(u32, String)]) -> Option<Lyrics> {
 
 /// Parse LRC text. Falls back to plain lyrics if there are no timestamps.
 pub fn parse(text: &str) -> Option<Lyrics> {
-    let mut synced = Vec::new();
+    let mut raw_synced = Vec::new();
     let mut offset_ms: i64 = 0;
 
     for raw in text.lines() {
@@ -206,8 +208,12 @@ pub fn parse(text: &str) -> Option<Lyrics> {
             let tag = &after[..end];
             if let Some(t) = parse_timestamp(tag) {
                 times.push(t);
-            } else if let Some(value) = tag.strip_prefix("offset:") {
-                offset_ms = value.trim().parse().unwrap_or(0);
+            } else if let Some((key, value)) = tag.split_once(':')
+                && key.eq_ignore_ascii_case("offset")
+            {
+                if let Ok(parsed) = value.trim().parse::<i64>() {
+                    offset_ms = parsed;
+                }
             } else if !is_metadata_tag(tag) {
                 // Not an LRC tag at all, e.g. "[Chorus]": keep it as text.
                 break;
@@ -220,16 +226,20 @@ pub fn parse(text: &str) -> Option<Lyrics> {
         }
         let text = strip_word_timestamps(rest);
         for t in times {
-            synced.push(LyricLine {
-                time: apply_offset(t, offset_ms),
-                text: text.clone(),
-            });
+            raw_synced.push((t, text.clone()));
         }
     }
 
-    if synced.is_empty() {
+    if raw_synced.is_empty() {
         return plain(text);
     }
+    let mut synced: Vec<LyricLine> = raw_synced
+        .into_iter()
+        .map(|(t, text)| LyricLine {
+            time: apply_offset(t, offset_ms),
+            text,
+        })
+        .collect();
     synced.sort_by_key(|l| l.time);
     Some(Lyrics::Synced(synced))
 }
@@ -255,14 +265,16 @@ fn parse_timestamp(tag: &str) -> Option<Duration> {
     if !all_digits(min) || !all_digits(sec) {
         return None;
     }
-    let mut ms = min.parse::<u64>().ok()? * 60_000 + sec.parse::<u64>().ok()? * 1000;
+    let min_ms = min.parse::<u64>().ok()?.checked_mul(60_000)?;
+    let sec_ms = sec.parse::<u64>().ok()?.checked_mul(1000)?;
+    let mut ms = min_ms.checked_add(sec_ms)?;
     if let Some(frac) = frac {
         if !all_digits(frac) {
             return None;
         }
         // Scale to milliseconds: ".5" -> 500, ".05" -> 50, ".123456" -> 123.
         let digits: String = frac.chars().chain("000".chars()).take(3).collect();
-        ms += digits.parse::<u64>().ok()?;
+        ms = ms.checked_add(digits.parse::<u64>().ok()?)?;
     }
     Some(Duration::from_millis(ms))
 }
@@ -298,8 +310,8 @@ fn strip_word_timestamps(text: &str) -> String {
 
 /// A positive LRC offset makes lyrics appear earlier.
 fn apply_offset(t: Duration, offset_ms: i64) -> Duration {
-    let shifted = t.as_millis() as i64 - offset_ms;
-    Duration::from_millis(shifted.max(0) as u64)
+    let shifted = (t.as_millis() as i128 - i128::from(offset_ms)).clamp(0, u64::MAX as i128);
+    Duration::from_millis(shifted as u64)
 }
 
 #[cfg(test)]
@@ -342,6 +354,17 @@ mod tests {
         let lrc = "[offset:500]\n[00:02.00]<00:02.00>Hello <00:02.50>world";
         let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
         assert_eq!(lines[0], LyricLine { time: ms(1500), text: "Hello world".into() });
+
+        // Offset tag at the bottom or uppercase still applies to every line.
+        let lrc = "[00:02.00]Line\n[OFFSET:+250]";
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
+        assert_eq!(lines[0].time, ms(1750));
+    }
+
+    #[test]
+    fn rejects_overflowing_timestamps() {
+        assert_eq!(parse_timestamp("9999999999999999:00"), None);
+        assert_eq!(parse_timestamp("00:99999999999999999"), None);
     }
 
     #[test]
