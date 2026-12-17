@@ -1,0 +1,235 @@
+//! User settings, saved as JSON in the user's app-data folder
+//! (`%APPDATA%\V.IV Player\settings.json` on Windows).
+//!
+//! Every field has a default and unknown fields are ignored, so files from
+//! older or newer versions still load. A file that can't be read at all
+//! is simply replaced by defaults.
+
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::playback::Repeat;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    // ---- playback (remembered automatically) ----
+    pub volume: f32,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    /// Reopen the last playlist on launch.
+    pub restore_playlist: bool,
+    pub playlist: Vec<PathBuf>,
+    /// The selected song, by path so it survives missing files.
+    pub last_track: Option<PathBuf>,
+
+    // ---- lyrics ----
+    /// The karaoke wipe across the current line.
+    pub karaoke: bool,
+    /// Wipe speed, in seconds per letter.
+    pub karaoke_pace: f32,
+    /// Shift all lyrics in time. Positive shows them earlier, for lyric
+    /// files that run late.
+    pub lyrics_offset_ms: i32,
+    pub lyrics_size: LyricsSize,
+
+    // ---- appearance ----
+    pub accent: Accent,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            volume: 0.7,
+            shuffle: false,
+            repeat: Repeat::Off,
+            restore_playlist: true,
+            playlist: Vec::new(),
+            last_track: None,
+            karaoke: true,
+            karaoke_pace: PACE_DEFAULT,
+            lyrics_offset_ms: 0,
+            lyrics_size: LyricsSize::Medium,
+            accent: Accent::Blue,
+        }
+    }
+}
+
+/// Karaoke pace range and step, in seconds per letter.
+pub const PACE_MIN: f32 = 0.04;
+pub const PACE_MAX: f32 = 0.15;
+pub const PACE_DEFAULT: f32 = 0.075;
+/// Lyrics offset range and step.
+pub const OFFSET_LIMIT_MS: i32 = 5000;
+pub const OFFSET_STEP_MS: i32 = 100;
+
+impl Settings {
+    /// Where settings live: the OS's per-user app-data folder.
+    pub fn path() -> Option<PathBuf> {
+        let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
+        Some(base.join("V.IV Player").join("settings.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+            .map(Settings::sanitized)
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(path) = Self::path() else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        // Write then rename, so a crash mid-save can't leave a broken file.
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(tmp, path)
+    }
+
+    /// Clamp values a hand-edited file might have pushed out of range.
+    fn sanitized(mut self) -> Self {
+        self.volume = if self.volume.is_finite() { self.volume.clamp(0., 1.) } else { 0.7 };
+        self.karaoke_pace = if self.karaoke_pace.is_finite() {
+            self.karaoke_pace.clamp(PACE_MIN, PACE_MAX)
+        } else {
+            PACE_DEFAULT
+        };
+        self.lyrics_offset_ms = self.lyrics_offset_ms.clamp(-OFFSET_LIMIT_MS, OFFSET_LIMIT_MS);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LyricsSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl LyricsSize {
+    pub const ALL: [LyricsSize; 3] = [LyricsSize::Small, LyricsSize::Medium, LyricsSize::Large];
+
+    pub fn px(self) -> f32 {
+        match self {
+            LyricsSize::Small => 20.,
+            LyricsSize::Medium => 24.,
+            LyricsSize::Large => 30.,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsSize::Small => "Small",
+            LyricsSize::Medium => "Medium",
+            LyricsSize::Large => "Large",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Accent {
+    #[default]
+    Blue,
+    /// For a certain Vesper.
+    Rust,
+    Green,
+    Purple,
+    Pink,
+}
+
+/// The colours that follow the accent choice.
+pub struct Palette {
+    pub accent: u32,
+    pub hover: u32,
+    /// Background of the playing row: a dark tint of the accent.
+    pub row_active: u32,
+    /// Hover for accent-tinted pills.
+    pub soft_hover: u32,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 5] = [Accent::Blue, Accent::Rust, Accent::Green, Accent::Purple, Accent::Pink];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Blue => "Blue",
+            Accent::Rust => "Rust",
+            Accent::Green => "Green",
+            Accent::Purple => "Purple",
+            Accent::Pink => "Pink",
+        }
+    }
+
+    pub fn palette(self) -> Palette {
+        let (accent, hover, row_active, soft_hover) = match self {
+            Accent::Blue => (0x5b8cff, 0x7aa2ff, 0x2f3a52, 0x394766),
+            Accent::Rust => (0xe0773a, 0xf0915a, 0x47322a, 0x5a3e32),
+            Accent::Green => (0x3fbf7f, 0x5fd699, 0x26443a, 0x2f5546),
+            Accent::Purple => (0x9a7bff, 0xb197ff, 0x3a3354, 0x473f68),
+            Accent::Pink => (0xf06292, 0xf584a9, 0x4a2c3a, 0x5c3648),
+        };
+        Palette { accent, hover, row_active, soft_hover }
+    }
+}
+
+thread_local! {
+    /// The accent in use. UI code runs on one thread, and free helper
+    /// functions (buttons, sliders) read it without threading it through.
+    static CURRENT_ACCENT: Cell<Accent> = const { Cell::new(Accent::Blue) };
+}
+
+pub fn set_accent(accent: Accent) {
+    CURRENT_ACCENT.with(|c| c.set(accent));
+}
+
+pub fn palette() -> Palette {
+    CURRENT_ACCENT.with(|c| c.get()).palette()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_json() {
+        let mut s = Settings::default();
+        s.shuffle = true;
+        s.repeat = Repeat::One;
+        s.accent = Accent::Rust;
+        s.lyrics_offset_ms = -300;
+        s.playlist = vec![PathBuf::from("C:/Music/a.flac")];
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
+    }
+
+    #[test]
+    fn missing_and_unknown_fields_are_fine() {
+        let s: Settings = serde_json::from_str(r#"{ "shuffle": true, "from_the_future": 1 }"#).unwrap();
+        assert!(s.shuffle);
+        assert_eq!(s.karaoke_pace, PACE_DEFAULT);
+        assert_eq!(s.accent, Accent::Blue);
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let s: Settings =
+            serde_json::from_str(r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999 }"#)
+                .unwrap();
+        let s = s.sanitized();
+        assert_eq!(s.volume, 1.);
+        assert_eq!(s.karaoke_pace, PACE_MAX);
+        assert_eq!(s.lyrics_offset_ms, -OFFSET_LIMIT_MS);
+    }
+}

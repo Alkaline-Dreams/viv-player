@@ -1,0 +1,317 @@
+//! The Settings panel: a card over a dimmed window. Changes apply at once;
+//! the player saves them to disk on its next tick.
+
+use gpui::{
+    AnyElement, Context, Div, Hsla, MouseButton, SharedString, Stateful, deferred, div,
+    prelude::*, px, relative, rgb,
+};
+
+use super::{BUTTON, BUTTON_HOVER, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette, with_alpha};
+use crate::settings::{
+    self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
+};
+
+/// Each Slower/Faster click changes the karaoke pace by this factor.
+const PACE_FACTOR: f32 = 1.12;
+
+impl MusicPlayer {
+    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.show_settings = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.show_settings {
+            self.show_settings = false;
+            cx.notify();
+        }
+    }
+
+    /// Apply a change to the settings and redraw.
+    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        f(&mut self.settings);
+        settings::set_accent(self.settings.accent);
+        cx.notify();
+    }
+
+    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.show_settings {
+            return None;
+        }
+        let s = &self.settings;
+
+        let title_bar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pb_2()
+            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Settings"))
+            .child(
+                pill("settings-done", "Done", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            );
+
+        // ---- playback ----
+        let restore = toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
+            this.change(|s| s.restore_playlist = !s.restore_playlist, cx)
+        }));
+
+        // ---- lyrics ----
+        let karaoke = toggle("karaoke", s.karaoke).on_click(
+            cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)),
+        );
+        let pace = stepper(
+            ("pace-slower", "Slower", |s: &mut Settings| {
+                s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX)
+            }),
+            ("pace-faster", "Faster", |s: &mut Settings| {
+                s.karaoke_pace = (s.karaoke_pace / PACE_FACTOR).max(PACE_MIN)
+            }),
+            format!("{:.0} letters/s", 1. / s.karaoke_pace),
+            s.karaoke,
+            cx,
+        );
+        let offset = stepper(
+            ("offset-later", "Later", |s: &mut Settings| {
+                s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS)
+            }),
+            ("offset-earlier", "Earlier", |s: &mut Settings| {
+                s.lyrics_offset_ms = (s.lyrics_offset_ms + OFFSET_STEP_MS).min(OFFSET_LIMIT_MS)
+            }),
+            offset_label(s.lyrics_offset_ms),
+            true,
+            cx,
+        );
+        let sizes = div().flex().gap_1().children(LyricsSize::ALL.into_iter().enumerate().map(
+            |(i, size)| {
+                pill(("lyrics-size", i), size.label(), size == s.lyrics_size).on_click(
+                    cx.listener(move |this, _, _, cx| this.change(|s| s.lyrics_size = size, cx)),
+                )
+            },
+        ));
+
+        // ---- appearance ----
+        let swatches = div().flex().gap_2().children(Accent::ALL.into_iter().enumerate().map(
+            |(i, accent)| {
+                let selected = accent == s.accent;
+                div()
+                    .id(("accent", i))
+                    .size(px(26.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(rgb(accent.palette().accent))
+                    .border_2()
+                    .border_color(if selected {
+                        Hsla::from(rgb(0xffffff))
+                    } else {
+                        with_alpha(0xffffff, 0.)
+                    })
+                    .when(!selected, |d| d.hover(|st| st.border_color(with_alpha(0xffffff, 0.4))))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.change(|s| s.accent = accent, cx)),
+                    )
+            },
+        ));
+
+        let footer = div().pt_3().text_xs().text_color(rgb(MUTED)).child(match Settings::path() {
+            Some(path) => format!(
+                "Volume, shuffle and repeat are always remembered. Saved automatically to {}",
+                path.display()
+            ),
+            None => "Settings can't be saved on this system.".to_string(),
+        });
+
+        let card = div()
+            .id("settings-card")
+            .occlude()
+            .w(px(480.))
+            .max_h(relative(0.9))
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_smooth.handle)
+            .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                this.settings_smooth.on_scroll(ev.delta.precise());
+                cx.notify();
+            }))
+            .flex()
+            .flex_col()
+            .p_5()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .rounded_xl()
+            .shadow_lg()
+            .text_color(rgb(TEXT))
+            // Clicks inside the card mustn't reach the backdrop and close it.
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(title_bar)
+            .child(section("Playback"))
+            .child(row(
+                "Reopen last playlist",
+                "Start with the same songs next time.",
+                restore,
+            ))
+            .child(section("Lyrics"))
+            .child(row("Karaoke wipe", "Light up the current line as it's sung.", karaoke))
+            .child(row("Wipe speed", "If it runs ahead of or behind the singer.", pace))
+            .child(row("Timing offset", "For lyric files that are early or late.", offset))
+            .child(row("Text size", "", sizes))
+            .child(section("Appearance"))
+            .child(row("Accent colour", s.accent.label(), swatches))
+            .child(footer);
+
+        Some(
+            deferred(
+                div()
+                    .id("settings-backdrop")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(with_alpha(0x000000, 0.55))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_settings(cx)),
+                    )
+                    .child(card),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+}
+
+fn offset_label(ms: i32) -> String {
+    match ms {
+        0 => "In sync".to_string(),
+        ms if ms > 0 => format!("{:.1}s earlier", ms as f32 / 1000.),
+        ms => format!("{:.1}s later", -ms as f32 / 1000.),
+    }
+}
+
+fn section(title: &'static str) -> Div {
+    div()
+        .pt_3()
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(palette().accent))
+        .child(title.to_uppercase())
+}
+
+/// A setting: label and hint on the left, its control on the right.
+fn row(label: &'static str, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {
+    let hint: SharedString = hint.into();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .py_2p5()
+        .border_b_1()
+        .border_color(Hsla::from(rgb(TRACK_BG)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().text_sm().child(label))
+                .when(!hint.is_empty(), |d| {
+                    d.child(div().text_xs().text_color(rgb(MUTED)).child(hint))
+                }),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// An on/off switch.
+fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .w(px(40.))
+        .h(px(22.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(rgb(if on { palette().accent } else { TRACK_BG }))
+        .child(
+            div()
+                .absolute()
+                .top(px(3.))
+                .left(px(if on { 21. } else { 3. }))
+                .size(px(16.))
+                .rounded_full()
+                .bg(rgb(0xffffff)),
+        )
+}
+
+/// A small text button; `selected` marks the active choice in a group.
+fn pill(id: impl Into<gpui::ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
+    let p = palette();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(28.))
+        .px_3()
+        .rounded_md()
+        .text_sm()
+        .cursor_pointer()
+        .map(|d| {
+            if selected {
+                d.bg(rgb(p.row_active)).text_color(rgb(p.accent))
+            } else {
+                d.bg(rgb(BUTTON)).hover(|s| s.bg(rgb(BUTTON_HOVER)))
+            }
+        })
+        .child(label)
+}
+
+type Step = (&'static str, &'static str, fn(&mut Settings));
+
+/// `[less] value [more]`, greyed out and inert when not `enabled`.
+fn stepper(
+    less: Step,
+    more: Step,
+    value: String,
+    enabled: bool,
+    cx: &mut Context<MusicPlayer>,
+) -> Div {
+    let button = |(id, label, apply): Step, cx: &mut Context<MusicPlayer>| {
+        pill(id, label, false).when(enabled, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| this.change(apply, cx)))
+        })
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(!enabled, |d| d.opacity(0.4))
+        .child(button(less, cx))
+        .child(
+            div()
+                .w(px(92.))
+                .flex()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(MUTED))
+                .child(value),
+        )
+        .child(button(more, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offset_label;
+
+    #[test]
+    fn offset_labels_read_naturally() {
+        assert_eq!(offset_label(0), "In sync");
+        assert_eq!(offset_label(300), "0.3s earlier");
+        assert_eq!(offset_label(-1500), "1.5s later");
+    }
+}

@@ -1,0 +1,393 @@
+//! Lyrics: LRC parsing and finding lyrics for a track.
+//!
+//! Sources, in order of preference (the first *synced* result wins; if none
+//! is synced, the first plain result is used):
+//!   1. `<track>.lrc` next to the audio file
+//!   2. ID3v2 `SYLT` (synchronized lyrics) frames in MP3 files
+//!   3. Lyrics tags (ID3 `USLT`, Vorbis `LYRICS`, MP4 `©lyr`, ...), which
+//!      are parsed as LRC because many taggers store timestamped text there
+//!   4. `<track>.txt` next to the audio file
+
+use std::{path::Path, time::Duration};
+
+use lofty::{file::TaggedFile, prelude::*, tag::ItemKey};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LyricLine {
+    pub time: Duration,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lyrics {
+    /// Timestamped lines, sorted by time.
+    Synced(Vec<LyricLine>),
+    /// Plain text, one entry per line (blank entries separate verses).
+    Plain(Vec<String>),
+}
+
+impl Lyrics {
+    /// Index of the line that should be highlighted at `position`.
+    pub fn line_at(&self, position: Duration) -> Option<usize> {
+        match self {
+            Lyrics::Synced(lines) => lines
+                .partition_point(|l| l.time <= position)
+                .checked_sub(1),
+            Lyrics::Plain(_) => None,
+        }
+    }
+
+    pub fn is_synced(&self) -> bool {
+        matches!(self, Lyrics::Synced(_))
+    }
+}
+
+pub struct LoadedLyrics {
+    pub lyrics: Lyrics,
+    /// Where they came from, for display ("Embedded", "song.lrc").
+    pub source: String,
+}
+
+/// Find lyrics for `path`. `tagged` is the already-parsed tag data, if any.
+pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
+    // Each source is only read if the ones before it didn't yield synced
+    // lyrics, so the common case (an .lrc file) stays cheap.
+    let sources: [&dyn Fn() -> Option<LoadedLyrics>; 4] = [
+        &|| sidecar(path, "lrc"),
+        &|| {
+            read_sylt(path).map(|lyrics| LoadedLyrics {
+                lyrics,
+                source: "Embedded (synced)".into(),
+            })
+        },
+        &|| {
+            embedded_text(tagged?).and_then(|text| {
+                Some(LoadedLyrics {
+                    lyrics: parse(&text)?,
+                    source: "Embedded".into(),
+                })
+            })
+        },
+        &|| sidecar(path, "txt"),
+    ];
+
+    let mut fallback = None;
+    for source in sources {
+        if let Some(found) = source() {
+            if found.lyrics.is_synced() {
+                return Some(found);
+            }
+            fallback.get_or_insert(found);
+        }
+    }
+    fallback
+}
+
+fn sidecar(track: &Path, ext: &str) -> Option<LoadedLyrics> {
+    let path = track.with_extension(ext);
+    let bytes = std::fs::read(&path).ok()?;
+    let text = decode_text(&bytes);
+    let lyrics = if ext == "lrc" {
+        parse(&text)?
+    } else {
+        plain(&text)?
+    };
+    Some(LoadedLyrics {
+        lyrics,
+        source: path.file_name()?.to_string_lossy().into_owned(),
+    })
+}
+
+/// Decode a text file, honouring UTF-8/UTF-16 byte order marks.
+fn decode_text(bytes: &[u8]) -> String {
+    fn utf16(bytes: &[u8], le: bool) -> String {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    }
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+fn embedded_text(tagged: &TaggedFile) -> Option<String> {
+    tagged.tags().iter().find_map(|tag| {
+        tag.get_string(ItemKey::Lyrics)
+            .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+    })
+}
+
+/// Read synchronized lyrics from an MP3's ID3v2 `SYLT` frame.
+fn read_sylt(path: &Path) -> Option<Lyrics> {
+    use lofty::{
+        config::{ParseOptions, ParsingMode},
+        id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat},
+        mpeg::MpegFile,
+    };
+
+    let is_mp3 = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
+    if !is_mp3 {
+        return None;
+    }
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new().read_properties(false)).ok()?;
+    let tag = mpeg.id3v2()?;
+
+    for frame in tag {
+        let Frame::Binary(binary) = frame else { continue };
+        if binary.id().as_str() != "SYLT" {
+            continue;
+        }
+        let Ok(sylt) =
+            SynchronizedTextFrame::parse(&binary.data, ParsingMode::BestAttempt, binary.flags())
+        else {
+            continue;
+        };
+        // Only millisecond timestamps can be mapped to playback time.
+        if sylt.timestamp_format != TimestampFormat::MS
+            || !matches!(sylt.content_type, SyncTextContentType::Lyrics | SyncTextContentType::Other)
+        {
+            continue;
+        }
+        if let Some(lyrics) = sylt_to_lyrics(&sylt.content) {
+            return Some(lyrics);
+        }
+    }
+    None
+}
+
+/// SYLT entries are either whole lines, or syllables where a leading
+/// newline starts a new line (the ID3 spec's karaoke convention).
+fn sylt_to_lyrics(entries: &[(u32, String)]) -> Option<Lyrics> {
+    let karaoke = entries
+        .iter()
+        .skip(1)
+        .any(|(_, t)| t.starts_with('\n') || t.starts_with('\r'));
+    let mut lines: Vec<LyricLine> = Vec::new();
+    for (ms, text) in entries {
+        let starts_line = !karaoke || lines.is_empty() || text.starts_with(['\n', '\r']);
+        if starts_line {
+            lines.push(LyricLine {
+                time: Duration::from_millis(u64::from(*ms)),
+                text: text.trim().to_string(),
+            });
+        } else if let Some(last) = lines.last_mut() {
+            last.text.push_str(text.trim_end_matches(['\n', '\r']));
+        }
+    }
+    lines.iter_mut().for_each(|l| l.text = l.text.trim().to_string());
+    lines.sort_by_key(|l| l.time);
+    (!lines.is_empty()).then_some(Lyrics::Synced(lines))
+}
+
+/// Parse LRC text. Falls back to plain lyrics if there are no timestamps.
+pub fn parse(text: &str) -> Option<Lyrics> {
+    let mut synced = Vec::new();
+    let mut offset_ms: i64 = 0;
+
+    for raw in text.lines() {
+        let mut rest = raw.trim_start_matches('\u{feff}').trim();
+        let mut times = Vec::new();
+
+        // A line may start with several tags: [00:12.00][01:30.50]text
+        while let Some(after) = rest.strip_prefix('[') {
+            let Some(end) = after.find(']') else { break };
+            let tag = &after[..end];
+            if let Some(t) = parse_timestamp(tag) {
+                times.push(t);
+            } else if let Some(value) = tag.strip_prefix("offset:") {
+                offset_ms = value.trim().parse().unwrap_or(0);
+            } else if !is_metadata_tag(tag) {
+                // Not an LRC tag at all, e.g. "[Chorus]": keep it as text.
+                break;
+            }
+            rest = after[end + 1..].trim_start();
+        }
+
+        if times.is_empty() {
+            continue;
+        }
+        let text = strip_word_timestamps(rest);
+        for t in times {
+            synced.push(LyricLine {
+                time: apply_offset(t, offset_ms),
+                text: text.clone(),
+            });
+        }
+    }
+
+    if synced.is_empty() {
+        return plain(text);
+    }
+    synced.sort_by_key(|l| l.time);
+    Some(Lyrics::Synced(synced))
+}
+
+fn plain(text: &str) -> Option<Lyrics> {
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.trim_start_matches('\u{feff}').trim().to_string())
+        .collect();
+    let start = lines.iter().position(|l| !l.is_empty())?;
+    let end = lines.iter().rposition(|l| !l.is_empty())?;
+    Some(Lyrics::Plain(lines[start..=end].to_vec()))
+}
+
+/// `mm:ss`, `mm:ss.xx`, `mm:ss.xxx` or `mm:ss:xx`.
+fn parse_timestamp(tag: &str) -> Option<Duration> {
+    let (min, rest) = tag.split_once(':')?;
+    let (sec, frac) = match rest.find(['.', ':']) {
+        Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+        None => (rest, None),
+    };
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !all_digits(min) || !all_digits(sec) {
+        return None;
+    }
+    let mut ms = min.parse::<u64>().ok()? * 60_000 + sec.parse::<u64>().ok()? * 1000;
+    if let Some(frac) = frac {
+        if !all_digits(frac) {
+            return None;
+        }
+        // Scale to milliseconds: ".5" -> 500, ".05" -> 50, ".123456" -> 123.
+        let digits: String = frac.chars().chain("000".chars()).take(3).collect();
+        ms += digits.parse::<u64>().ok()?;
+    }
+    Some(Duration::from_millis(ms))
+}
+
+fn is_metadata_tag(tag: &str) -> bool {
+    match tag.split_once(':') {
+        Some((key, _)) => {
+            !key.is_empty() && key.len() <= 8 && key.chars().all(|c| c.is_ascii_alphabetic())
+        }
+        None => false,
+    }
+}
+
+/// Remove enhanced-LRC word timings: "<00:01.20>Hello <00:01.80>world".
+fn strip_word_timestamps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        match rest[start..].find('>') {
+            Some(len) if parse_timestamp(&rest[start + 1..start + len]).is_some() => {
+                out.push_str(&rest[..start]);
+                rest = &rest[start + len + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=start]);
+                rest = &rest[start + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A positive LRC offset makes lyrics appear earlier.
+fn apply_offset(t: Duration, offset_ms: i64) -> Duration {
+    let shifted = t.as_millis() as i64 - offset_ms;
+    Duration::from_millis(shifted.max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn parses_basic_lrc() {
+        let lrc = "[ti:Song]\n[ar:Artist]\n[00:01.50]First\n[00:03.00]Second\n";
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!("expected synced") };
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], LyricLine { time: ms(1500), text: "First".into() });
+        assert_eq!(lines[1].time, ms(3000));
+    }
+
+    #[test]
+    fn handles_repeated_timestamps_and_sorting() {
+        let lrc = "[00:10.00][00:30.00]Chorus\n[00:20.00]Verse";
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
+        let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Chorus", "Verse", "Chorus"]);
+    }
+
+    #[test]
+    fn timestamp_formats() {
+        assert_eq!(parse_timestamp("01:02"), Some(ms(62_000)));
+        assert_eq!(parse_timestamp("01:02.5"), Some(ms(62_500)));
+        assert_eq!(parse_timestamp("01:02.05"), Some(ms(62_050)));
+        assert_eq!(parse_timestamp("01:02.123"), Some(ms(62_123)));
+        assert_eq!(parse_timestamp("01:02:34"), Some(ms(62_340)));
+        assert_eq!(parse_timestamp("ar:Someone"), None);
+    }
+
+    #[test]
+    fn offset_and_word_timings() {
+        let lrc = "[offset:500]\n[00:02.00]<00:02.00>Hello <00:02.50>world";
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
+        assert_eq!(lines[0], LyricLine { time: ms(1500), text: "Hello world".into() });
+    }
+
+    #[test]
+    fn plain_text_fallback() {
+        let text = "\n\nLine one\n\nLine two\n\n";
+        assert_eq!(
+            parse(text),
+            Some(Lyrics::Plain(vec!["Line one".into(), "".into(), "Line two".into()]))
+        );
+        // Section labels in brackets are not timestamps.
+        assert!(matches!(parse("[Chorus]\nLa la"), Some(Lyrics::Plain(_))));
+    }
+
+    #[test]
+    fn line_at_position() {
+        let Some(lyrics) = parse("[00:01.00]A\n[00:05.00]B") else { panic!() };
+        assert_eq!(lyrics.line_at(ms(500)), None);
+        assert_eq!(lyrics.line_at(ms(1000)), Some(0));
+        assert_eq!(lyrics.line_at(ms(4999)), Some(0));
+        assert_eq!(lyrics.line_at(ms(9000)), Some(1));
+    }
+
+    #[test]
+    fn sylt_lines_and_karaoke() {
+        let lines = [(1000, "Hello".to_string()), (2000, "World".to_string())];
+        let Some(Lyrics::Synced(l)) = sylt_to_lyrics(&lines) else { panic!() };
+        assert_eq!(l.len(), 2);
+
+        let karaoke = [
+            (1000, "Hel".to_string()),
+            (1200, "lo".to_string()),
+            (2000, "\nWor".to_string()),
+            (2200, "ld".to_string()),
+        ];
+        let Some(Lyrics::Synced(k)) = sylt_to_lyrics(&karaoke) else { panic!() };
+        let texts: Vec<_> = k.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Hello", "World"]);
+        assert_eq!(k[1].time, ms(2000));
+    }
+
+    #[test]
+    fn decodes_utf16_bom() {
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in "[00:01.00]Hi".encode_utf16() {
+            bytes.extend(u.to_le_bytes());
+        }
+        assert_eq!(decode_text(&bytes), "[00:01.00]Hi");
+    }
+}

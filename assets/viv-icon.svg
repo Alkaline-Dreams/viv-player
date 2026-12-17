@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- V.IV Player app icon: a low-poly wolf head on a navy tile. -->
+  <rect width="64" height="64" rx="14" fill="#1b2a4a"/>
+  <g transform="translate(5.6 4.5) scale(2.2)">
+    <path fill="#dfe4ee" d="M3.5 3L8.5 8.5L12 7.5L15.5 8.5L20.5 3L21.5 10L23 13L19.5 15L15 20.5L12 22L9 20.5L4.5 15L1 13L2.5 10Z"/>
+    <path fill="#b8c1d2" d="M12 7.5L15 8.5L12 13L9 8.5Z"/>
+    <path fill="#a9b3c6" d="M1 13L4.5 15L9 20.5L9.5 15Z"/>
+    <path fill="#8e99ae" d="M23 13L19.5 15L15 20.5L14.5 15Z"/>
+    <path fill="#2a3a5e" d="M4.6 4.6L8 8.4L6.4 9.4ZM19.4 4.6L16 8.4L17.6 9.4Z"/>
+    <path fill="#5b8cff" d="M7 11.5L10.3 12.6L8.2 13.4ZM17 11.5L13.7 12.6L15.8 13.4Z"/>
+    <path fill="#1b2a4a" d="M10.3 18.2L13.7 18.2L12 19.9Z"/>
+  </g>
+</svg>

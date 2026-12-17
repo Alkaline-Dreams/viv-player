@@ -1,0 +1,26 @@
+// GPUI's Windows backend uses icon resource #1 for the window and taskbar.
+1 ICON "assets/viv.ico"
+
+// File details shown in Explorer's Properties and Task Manager.
+1 VERSIONINFO
+FILEVERSION VIV_VERSION_COMMAS
+PRODUCTVERSION VIV_VERSION_COMMAS
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "V.IV Player"
+      VALUE "ProductName", "V.IV Player"
+      VALUE "OriginalFilename", "V.IV Player.exe"
+      VALUE "FileVersion", VIV_VERSION
+      VALUE "ProductVersion", VIV_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
