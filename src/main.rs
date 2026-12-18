@@ -35,24 +35,23 @@ use std::{
 };
 
 use gpui::{
-    ClipboardItem, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, Hsla,
-    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
-    PathPromptOptions, Pixels, Point, Rgba, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, canvas, div, 
-    point, prelude::*, px, relative, rgb, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, Div, DragMoveEvent, ExternalPaths,
+    FocusHandle, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    NavigationDirection, ObjectFit, PathPromptOptions, Pixels, Point, Rgba, ScrollEvent,
+    ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, actions, canvas, div, point, prelude::*, px, relative, rgb, size,
 };
 use gpui_platform::application;
 
 use audio::AudioEngine;
 use color_picker::{ColorPickerState, ColorPickerTarget};
+use decoded_images::{DecodedImages, art};
 use icons::{Assets, Icon, icon, icon_tinted};
 use library::{
     CachedTags, LibraryStore, LibraryTrack, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
     SongSort, UserPlaylist, natural_cmp,
 };
-use decoded_images::{DecodedImages, art};
 use lyrics::Lyrics;
-use text_edit::EditOutcome;
 use lyrics_anim::LyricsAnim;
 use lyrics_bg::{LyricsBackdrop, LyricsBgState};
 use media_keys::{MediaKey, MediaKeys, NowPlaying, PlayState};
@@ -60,6 +59,7 @@ use metadata::TrackMeta;
 use playback::{Repeat, Rng, ShufflePick};
 use settings::{Settings, palette};
 use smooth_scroll::SmoothScroll;
+use text_edit::EditOutcome;
 use views::NavView;
 
 actions!(
@@ -89,7 +89,9 @@ actions!(
 );
 
 pub(crate) const APP_NAME: &str = "V.IV Player";
-const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "m4b", "mp4", "aac"];
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "wav", "ogg", "oga", "m4a", "m4b", "mp4", "aac",
+];
 const ART_SIZE: f32 = 64.;
 /// Song rows hold two lines: title and artist.
 pub(crate) const ROW_HEIGHT: f32 = 68.;
@@ -261,7 +263,12 @@ const SCROLLBAR_MIN_THUMB: f32 = 36.;
 
 /// Lay out a scrollbar for a list `view_h` tall starting at window y `top`,
 /// scrolled `scroll` of `max`. None when there's nothing to scroll.
-pub(crate) fn scrollbar_layout(top: f32, view_h: f32, max: f32, scroll: f32) -> Option<ScrollbarGeom> {
+pub(crate) fn scrollbar_layout(
+    top: f32,
+    view_h: f32,
+    max: f32,
+    scroll: f32,
+) -> Option<ScrollbarGeom> {
     let track_h = view_h - 2. * SCROLLBAR_INSET;
     if max <= 1. || track_h <= SCROLLBAR_MIN_THUMB {
         return None;
@@ -624,7 +631,11 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
 
 fn shift(d: Duration, ms: i32) -> Duration {
     let delta = Duration::from_millis(ms.unsigned_abs() as u64);
-    if ms >= 0 { d + delta } else { d.saturating_sub(delta) }
+    if ms >= 0 {
+        d + delta
+    } else {
+        d.saturating_sub(delta)
+    }
 }
 
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1066,7 +1077,8 @@ impl MusicPlayer {
                 self.active_input = None;
             }
         }
-        if let ActiveInput::PlaylistName(ix) = &self.active_input.clone().unwrap_or(ActiveInput::Search)
+        if let ActiveInput::PlaylistName(ix) =
+            &self.active_input.clone().unwrap_or(ActiveInput::Search)
             && self.active_input == Some(ActiveInput::PlaylistName(*ix))
             && target != NavView::Playlist(*ix)
         {
@@ -1202,7 +1214,10 @@ impl MusicPlayer {
         let was_focused = self.active_input == Some(ActiveInput::Search);
         self.active_input = Some(ActiveInput::Search);
         window.focus(&self.focus_handle, cx);
-        let at = self.search_layout.borrow().index_at(f32::from(ev.position.x));
+        let at = self
+            .search_layout
+            .borrow()
+            .index_at(f32::from(ev.position.x));
         if let Some(i) = at {
             match ev.click_count {
                 0 | 1 => {
@@ -1213,7 +1228,8 @@ impl MusicPlayer {
                 _ => self.search_edit.select_all(),
             }
         } else if !was_focused {
-            self.search_edit.set_cursor(self.search_edit.text().len(), false);
+            self.search_edit
+                .set_cursor(self.search_edit.text().len(), false);
         }
         cx.notify();
     }
@@ -1253,7 +1269,10 @@ impl MusicPlayer {
     /// selection) and start drag-selecting; double-click selects a word,
     /// triple-click everything.
     pub(crate) fn rename_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        let at = self.rename_layout.borrow().index_at(f32::from(ev.position.x));
+        let at = self
+            .rename_layout
+            .borrow()
+            .index_at(f32::from(ev.position.x));
         let (Some(i), Some(edit)) = (at, self.rename_edit.as_mut()) else {
             return;
         };
@@ -1320,7 +1339,8 @@ impl MusicPlayer {
                     self.active_input = None;
                     self.ensure_songs_cache();
                     let visible = self.cached_visible_song_indices().to_vec();
-                    if !visible.is_empty() && matches!(self.nav, NavView::Songs | NavView::Favorites)
+                    if !visible.is_empty()
+                        && matches!(self.nav, NavView::Songs | NavView::Favorites)
                     {
                         if self.nav == NavView::Favorites {
                             self.play_favorites_list(&visible, 0, false, cx);
@@ -1412,9 +1432,10 @@ impl MusicPlayer {
                         }
                     }
                 } else if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
-                    let typed = ks.key_char.as_deref().or_else(|| {
-                        (key.chars().count() == 1).then_some(key)
-                    });
+                    let typed = ks
+                        .key_char
+                        .as_deref()
+                        .or_else(|| (key.chars().count() == 1).then_some(key));
                     if let Some(s) = typed {
                         for ch in s.chars() {
                             if (ch == '#' && cp.hex_buf.is_empty())
@@ -2014,7 +2035,11 @@ impl MusicPlayer {
         let favorites: Vec<usize> = songs
             .iter()
             .copied()
-            .filter(|&ix| self.library_store.favorites.contains(&self.library_tracks[ix].path))
+            .filter(|&ix| {
+                self.library_store
+                    .favorites
+                    .contains(&self.library_tracks[ix].path)
+            })
             .collect();
 
         self.view_cache.songs = songs;
@@ -2366,7 +2391,11 @@ impl MusicPlayer {
         initial_rgb: u32,
         cx: &mut Context<Self>,
     ) {
-        if self.color_picker.as_ref().is_some_and(|p| p.target == target) {
+        if self
+            .color_picker
+            .as_ref()
+            .is_some_and(|p| p.target == target)
+        {
             self.close_color_picker(cx);
             return;
         }
@@ -2537,7 +2566,9 @@ impl MusicPlayer {
         self.invalidate_playlist_cache();
         match self.queue_source {
             QueueSource::Playlist(cur) if cur == ix => self.queue_source = QueueSource::None,
-            QueueSource::Playlist(cur) if cur > ix => self.queue_source = QueueSource::Playlist(cur - 1),
+            QueueSource::Playlist(cur) if cur > ix => {
+                self.queue_source = QueueSource::Playlist(cur - 1)
+            }
             _ => {}
         }
         match self.picking_playlist_icon {
@@ -2700,9 +2731,11 @@ impl MusicPlayer {
     /// currently playing playlist (if it is currently playing, mark it
     /// transient so it finishes smoothly and drops when playback advances).
     fn remove_live_queue_path(&mut self, path: &Path) {
-        let non_current_ix = self.tracks.iter().enumerate().position(|(i, t)| {
-            !t.transient && t.path == path && self.current != Some(i)
-        });
+        let non_current_ix = self
+            .tracks
+            .iter()
+            .enumerate()
+            .position(|(i, t)| !t.transient && t.path == path && self.current != Some(i));
         if let Some(ix) = non_current_ix {
             let removed_id = self.tracks[ix].id;
             self.up_next_queue.retain(|&id| id != removed_id);
@@ -2886,7 +2919,11 @@ impl MusicPlayer {
         self.scroll_queue_to_current();
     }
 
-    pub(crate) fn enqueue_library_indices(&mut self, lib_indices: &[usize], cx: &mut Context<Self>) {
+    pub(crate) fn enqueue_library_indices(
+        &mut self,
+        lib_indices: &[usize],
+        cx: &mut Context<Self>,
+    ) {
         let paths: Vec<PathBuf> = lib_indices
             .iter()
             .filter_map(|&ix| self.library_tracks.get(ix).map(|t| t.path.clone()))
@@ -2945,9 +2982,7 @@ impl MusicPlayer {
     /// play very next. Returns the inserted index in `self.tracks`.
     pub(crate) fn queue_path_next(&mut self, path: PathBuf, cx: &mut Context<Self>) -> usize {
         let had_current = self.current.is_some();
-        let insert_at = self
-            .current
-            .map_or(0, |c| (c + 1).min(self.tracks.len()));
+        let insert_at = self.current.map_or(0, |c| (c + 1).min(self.tracks.len()));
         let mut track = self.make_queue_track(path);
         track.transient = had_current;
         let id = track.id;
@@ -3005,7 +3040,10 @@ impl MusicPlayer {
     }
 
     fn lyrics_position(&self) -> Duration {
-        shift(self.live_position(), self.lyrics_sync().offset(&self.settings))
+        shift(
+            self.live_position(),
+            self.lyrics_sync().offset(&self.settings),
+        )
     }
 
     fn current_sweep(&self) -> Option<f32> {
@@ -3194,7 +3232,14 @@ impl MusicPlayer {
             files: !directories,
             directories,
             multiple: true,
-            prompt: Some(if directories { "Add folder" } else { "Add files" }.into()),
+            prompt: Some(
+                if directories {
+                    "Add folder"
+                } else {
+                    "Add files"
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
@@ -3559,9 +3604,9 @@ impl MusicPlayer {
                 self.active = true;
                 self.status = None;
                 if let Some(pos) = resume_pos
-                    && self
-                        .duration
-                        .is_none_or(|d| d > Duration::from_secs(2) && pos + Duration::from_secs(1) < d)
+                    && self.duration.is_none_or(|d| {
+                        d > Duration::from_secs(2) && pos + Duration::from_secs(1) < d
+                    })
                     && let Some(engine) = &self.engine
                     && engine.seek(pos).is_ok()
                 {
@@ -3813,9 +3858,7 @@ impl MusicPlayer {
         let base = self.live_position();
         let target = shift(base, delta_secs * 1000);
         let clamped = match self.duration {
-            Some(d) if d > Duration::from_millis(100) => {
-                target.min(d - Duration::from_millis(50))
-            }
+            Some(d) if d > Duration::from_millis(100) => target.min(d - Duration::from_millis(50)),
             _ => target,
         };
         self.seek_to(clamped, cx);
@@ -4084,7 +4127,10 @@ impl MusicPlayer {
         };
 
         if self.current.is_none() || (!self.active && self.meta.is_none()) {
-            return wrap(message("Nothing playing", "Play a track to see its lyrics."));
+            return wrap(message(
+                "Nothing playing",
+                "Play a track to see its lyrics.",
+            ));
         }
         let Some(meta) = &self.meta else {
             return wrap(message("Loading lyrics…", ""));
@@ -4199,8 +4245,8 @@ impl MusicPlayer {
             }
             Lyrics::Plain(lines) => {
                 let plain_size = (self.settings.lyrics_size.plain_px() * ui_scale()).round();
-                list.py(px(fade)).children(
-                    lines.iter().enumerate().map(move |(i, line)| {
+                list.py(px(fade))
+                    .children(lines.iter().enumerate().map(move |(i, line)| {
                         div()
                             .id(("lyric", i))
                             .w_full()
@@ -4209,9 +4255,12 @@ impl MusicPlayer {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(with_alpha(TEXT, 0.85))
                             .opacity(anim.line_opacity(i, fade))
-                            .child(if line.is_empty() { " ".to_string() } else { line.clone() })
-                    }),
-                )
+                            .child(if line.is_empty() {
+                                " ".to_string()
+                            } else {
+                                line.clone()
+                            })
+                    }))
             }
         };
 
@@ -4263,9 +4312,7 @@ impl MusicPlayer {
             .overflow_hidden()
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()
-                    .tooltip(|_, cx| {
-                        cx.new(|_| views::TextTooltip("Go to album".into())).into()
-                    })
+                    .tooltip(|_, cx| cx.new(|_| views::TextTooltip("Go to album".into())).into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.navigate(NavView::AlbumDetail(ak.clone()), cx);
                     }))
@@ -4323,9 +4370,7 @@ impl MusicPlayer {
             _ => self.position,
         };
         let left_time = match (self.seek_hover, self.duration, self.dragging) {
-            (Some(hover_f), Some(d), None) if self.can_seek() => {
-                format_time(d.mul_f32(hover_f))
-            }
+            (Some(hover_f), Some(d), None) if self.can_seek() => format_time(d.mul_f32(hover_f)),
             _ => format_time(shown_position),
         };
         let hovering_seek = self.seek_hover.is_some() && self.dragging.is_none() && self.can_seek();
@@ -4439,7 +4484,11 @@ impl MusicPlayer {
                                                 .into()
                                         })
                                         .child(icon(
-                                            if is_fav { Icon::HeartFilled } else { Icon::Heart },
+                                            if is_fav {
+                                                Icon::HeartFilled
+                                            } else {
+                                                Icon::Heart
+                                            },
                                             16.,
                                             if is_fav { p.accent } else { MUTED },
                                         ))
@@ -4511,9 +4560,7 @@ impl MusicPlayer {
                             },
                             self.repeat != Repeat::Off,
                         )
-                        .tooltip(|_, cx| {
-                            cx.new(|_| views::TextTooltip("Repeat (R)".into())).into()
-                        })
+                        .tooltip(|_, cx| cx.new(|_| views::TextTooltip("Repeat (R)".into())).into())
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_repeat(cx))),
                     ),
             )
@@ -4821,8 +4868,7 @@ impl Render for MusicPlayer {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
-                if !this.show_settings && this.tag_editor.is_none() && this.active_input.is_none()
-                {
+                if !this.show_settings && this.tag_editor.is_none() && this.active_input.is_none() {
                     this.toggle_track_info_current(cx);
                 }
             }))
@@ -4922,12 +4968,14 @@ impl Render for MusicPlayer {
                 }),
             )
             // Dragging external files/folders from Windows Explorer
-            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                if !this.external_drag_over {
-                    this.external_drag_over = true;
-                    cx.notify();
-                }
-            }))
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if !this.external_drag_over {
+                        this.external_drag_over = true;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
                 this.external_drag_over = false;
                 if this.tag_editor.is_some() {
@@ -5191,7 +5239,10 @@ fn worker_count() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 12))
 }
 
-fn this_queue_matches<'a>(tracks: &'a mut [Track], path: &'a Path) -> impl Iterator<Item = &'a mut Track> {
+fn this_queue_matches<'a>(
+    tracks: &'a mut [Track],
+    path: &'a Path,
+) -> impl Iterator<Item = &'a mut Track> {
     tracks.iter_mut().filter(move |t| t.path == path)
 }
 
@@ -5216,8 +5267,14 @@ fn collect_audio_paths(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     };
     let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     children.sort_by(|a, b| {
-        let a_name = a.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
-        let b_name = b.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let a_name = a
+            .file_name()
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
+        let b_name = b
+            .file_name()
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
         natural_cmp(&a_name, &b_name)
     });
     for child in children {
@@ -5335,7 +5392,10 @@ mod tests {
 
     #[test]
     fn scrollbar_hidden_or_floored_for_edge_cases() {
-        assert!(scrollbar_layout(0., 500., 0., 0.).is_none(), "nothing to scroll");
+        assert!(
+            scrollbar_layout(0., 500., 0., 0.).is_none(),
+            "nothing to scroll"
+        );
         // A huge list still gets a grabbable thumb.
         let g = scrollbar_layout(0., 500., 1_000_000., 0.).unwrap();
         assert_eq!(g.thumb_h, 36.);
@@ -5367,7 +5427,13 @@ mod tests {
         names.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(
             names,
-            ["1 - One.mp3", "2 - Two.mp3", "10 - Ten.mp3", "Alpha.mp3", "zebra.mp3"]
+            [
+                "1 - One.mp3",
+                "2 - Two.mp3",
+                "10 - Ten.mp3",
+                "Alpha.mp3",
+                "zebra.mp3"
+            ]
         );
     }
 

@@ -76,11 +76,7 @@ impl LyricsBackdrop {
         let mut sat_sum = 0.0_f32;
         let pixel_count = (WASH_PX * WASH_PX) as f32;
         for p in small.pixels() {
-            let (r, g, b) = (
-                p[0] as f32 / 255.,
-                p[1] as f32 / 255.,
-                p[2] as f32 / 255.,
-            );
+            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
             let (_, s, l) = rgb_to_hsl(r, g, b);
             luma_sum += l;
             sat_sum += s;
@@ -140,12 +136,7 @@ impl LyricsBackdrop {
         let h = accent.h;
         let s = accent.s.clamp(0.28, 0.78);
         let shift = |dh: f32, ds: f32, l: f32| {
-            hsla(
-                (h + dh).rem_euclid(1.0),
-                (s * ds).clamp(0.18, 0.85),
-                l,
-                1.0,
-            )
+            hsla((h + dh).rem_euclid(1.0), (s * ds).clamp(0.18, 0.85), l, 1.0)
         };
         Self {
             base_top: shift(-0.04, 0.55, 0.10),
@@ -293,16 +284,14 @@ impl LyricsBgState {
         if let Some(prev_bd) = prev {
             // Paint outgoing backdrop at full opacity underneath, then fade in
             // the incoming backdrop cleanly on top.
-            container = container
-                .child(backdrop_canvas(prev_bd, phase))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .opacity(mix)
-                        .child(backdrop_canvas(curr, phase)),
-                );
+            container = container.child(backdrop_canvas(prev_bd, phase)).child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .opacity(mix)
+                    .child(backdrop_canvas(curr, phase)),
+            );
         } else {
             container = container.child(backdrop_canvas(curr, phase));
         }
@@ -326,12 +315,7 @@ fn backdrop_canvas(backdrop: LyricsBackdrop, phase: f32) -> impl IntoElement {
 }
 
 /// Paint all GPU primitives for a single backdrop inside a clipped `ContentMask`.
-fn paint_backdrop(
-    backdrop: &LyricsBackdrop,
-    t: f32,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
+fn paint_backdrop(backdrop: &LyricsBackdrop, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     if w <= 1.0 || h <= 1.0 {
@@ -418,40 +402,94 @@ fn paint_backdrop(
         }
         const TRACKS: [OrbTrack; 6] = [
             OrbTrack {
-                cx: 0.26, cy: 0.28, ax: 0.30, ay: 0.24,
-                fx: 0.23, fy: 0.17, px_phase: 0.0, py_phase: 0.9,
-                size_frac: 0.44, blur_frac: 0.32,
-                alpha_base: 0.56, alpha_amp: 0.10, alpha_freq: 0.29,
+                cx: 0.26,
+                cy: 0.28,
+                ax: 0.30,
+                ay: 0.24,
+                fx: 0.23,
+                fy: 0.17,
+                px_phase: 0.0,
+                py_phase: 0.9,
+                size_frac: 0.44,
+                blur_frac: 0.32,
+                alpha_base: 0.56,
+                alpha_amp: 0.10,
+                alpha_freq: 0.29,
             },
             OrbTrack {
-                cx: 0.74, cy: 0.30, ax: 0.28, ay: 0.28,
-                fx: 0.19, fy: 0.25, px_phase: 1.7, py_phase: 0.3,
-                size_frac: 0.48, blur_frac: 0.36,
-                alpha_base: 0.52, alpha_amp: 0.10, alpha_freq: 0.21,
+                cx: 0.74,
+                cy: 0.30,
+                ax: 0.28,
+                ay: 0.28,
+                fx: 0.19,
+                fy: 0.25,
+                px_phase: 1.7,
+                py_phase: 0.3,
+                size_frac: 0.48,
+                blur_frac: 0.36,
+                alpha_base: 0.52,
+                alpha_amp: 0.10,
+                alpha_freq: 0.21,
             },
             OrbTrack {
-                cx: 0.50, cy: 0.52, ax: 0.34, ay: 0.26,
-                fx: 0.15, fy: 0.21, px_phase: 3.1, py_phase: 1.8,
-                size_frac: 0.50, blur_frac: 0.38,
-                alpha_base: 0.48, alpha_amp: 0.09, alpha_freq: 0.24,
+                cx: 0.50,
+                cy: 0.52,
+                ax: 0.34,
+                ay: 0.26,
+                fx: 0.15,
+                fy: 0.21,
+                px_phase: 3.1,
+                py_phase: 1.8,
+                size_frac: 0.50,
+                blur_frac: 0.38,
+                alpha_base: 0.48,
+                alpha_amp: 0.09,
+                alpha_freq: 0.24,
             },
             OrbTrack {
-                cx: 0.24, cy: 0.74, ax: 0.30, ay: 0.24,
-                fx: 0.27, fy: 0.16, px_phase: 4.4, py_phase: 2.7,
-                size_frac: 0.42, blur_frac: 0.31,
-                alpha_base: 0.54, alpha_amp: 0.10, alpha_freq: 0.31,
+                cx: 0.24,
+                cy: 0.74,
+                ax: 0.30,
+                ay: 0.24,
+                fx: 0.27,
+                fy: 0.16,
+                px_phase: 4.4,
+                py_phase: 2.7,
+                size_frac: 0.42,
+                blur_frac: 0.31,
+                alpha_base: 0.54,
+                alpha_amp: 0.10,
+                alpha_freq: 0.31,
             },
             OrbTrack {
-                cx: 0.76, cy: 0.72, ax: 0.29, ay: 0.26,
-                fx: 0.17, fy: 0.29, px_phase: 2.3, py_phase: 4.1,
-                size_frac: 0.46, blur_frac: 0.35,
-                alpha_base: 0.50, alpha_amp: 0.09, alpha_freq: 0.18,
+                cx: 0.76,
+                cy: 0.72,
+                ax: 0.29,
+                ay: 0.26,
+                fx: 0.17,
+                fy: 0.29,
+                px_phase: 2.3,
+                py_phase: 4.1,
+                size_frac: 0.46,
+                blur_frac: 0.35,
+                alpha_base: 0.50,
+                alpha_amp: 0.09,
+                alpha_freq: 0.18,
             },
             OrbTrack {
-                cx: 0.52, cy: 0.22, ax: 0.36, ay: 0.34,
-                fx: 0.13, fy: 0.18, px_phase: 5.2, py_phase: 3.5,
-                size_frac: 0.38, blur_frac: 0.30,
-                alpha_base: 0.44, alpha_amp: 0.11, alpha_freq: 0.26,
+                cx: 0.52,
+                cy: 0.22,
+                ax: 0.36,
+                ay: 0.34,
+                fx: 0.13,
+                fy: 0.18,
+                px_phase: 5.2,
+                py_phase: 3.5,
+                size_frac: 0.38,
+                blur_frac: 0.30,
+                alpha_base: 0.44,
+                alpha_amp: 0.11,
+                alpha_freq: 0.26,
             },
         ];
 
@@ -504,11 +542,7 @@ fn sample_zone(img: &RgbaImage, x0: f32, y0: f32, x1: f32, y1: f32) -> (f32, f32
     for y in py0..py1 {
         for x in px0..px1 {
             let p = img.get_pixel(x, y);
-            let (r, g, b) = (
-                p[0] as f32 / 255.,
-                p[1] as f32 / 255.,
-                p[2] as f32 / 255.,
-            );
+            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
             let (_, s, l) = rgb_to_hsl(r, g, b);
             // Favour chromatic mid-tones over near-black / near-white borders.
             let mid_weight = 1.0 - (2.0 * l - 1.0).abs() * 0.65;
@@ -566,11 +600,7 @@ fn build_wash_texture(
         for x in 0..w {
             let sx = if rotate_180 { w - 1 - x } else { x };
             let p = blurred.get_pixel(sx, sy);
-            let (r, g, b) = (
-                p[0] as f32 / 255.,
-                p[1] as f32 / 255.,
-                p[2] as f32 / 255.,
-            );
+            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
             let (hue, sat, lit) = rgb_to_hsl(r, g, b);
             let gs = if is_monochrome {
                 (sat * 1.05).clamp(0.0, 0.10)
@@ -667,7 +697,11 @@ mod tests {
         assert!(bd.base_bottom.l <= 0.16);
         assert!(bd.scrim_alpha >= 0.35);
         for orb in &bd.orbs {
-            assert!(orb.s <= 0.12, "white cover should stay monochrome, got s={}", orb.s);
+            assert!(
+                orb.s <= 0.12,
+                "white cover should stay monochrome, got s={}",
+                orb.s
+            );
             assert!(orb.l <= 0.50, "orb too bright for white text: l={}", orb.l);
         }
         assert!(bd.wash_a.is_some() && bd.wash_b.is_some());
@@ -690,7 +724,10 @@ mod tests {
         // Top-left orb (0) vs top-right orb (1) should have very different hues.
         let dh = (bd.orbs[0].h - bd.orbs[1].h).abs();
         let hue_dist = dh.min(1.0 - dh);
-        assert!(hue_dist > 0.25, "expected distinct regional hues, got dist={hue_dist}");
+        assert!(
+            hue_dist > 0.25,
+            "expected distinct regional hues, got dist={hue_dist}"
+        );
         assert!(bd.orbs[0].s > 0.45 && bd.orbs[1].s > 0.45);
     }
 

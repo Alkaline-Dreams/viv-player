@@ -134,7 +134,9 @@ impl Settings {
         static SAVE_LOCK: Mutex<()> = Mutex::new(());
         static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        let Some(path) = Self::path() else { return Ok(()) };
+        let Some(path) = Self::path() else {
+            return Ok(());
+        };
         let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -163,13 +165,19 @@ impl Settings {
 
     /// Clamp values a hand-edited file might have pushed out of range.
     fn sanitized(mut self) -> Self {
-        self.volume = if self.volume.is_finite() { self.volume.clamp(0., 1.) } else { 0.7 };
+        self.volume = if self.volume.is_finite() {
+            self.volume.clamp(0., 1.)
+        } else {
+            0.7
+        };
         self.karaoke_pace = if self.karaoke_pace.is_finite() {
             self.karaoke_pace.clamp(PACE_MIN, PACE_MAX)
         } else {
             PACE_DEFAULT
         };
-        self.lyrics_offset_ms = self.lyrics_offset_ms.clamp(-OFFSET_LIMIT_MS, OFFSET_LIMIT_MS);
+        self.lyrics_offset_ms = self
+            .lyrics_offset_ms
+            .clamp(-OFFSET_LIMIT_MS, OFFSET_LIMIT_MS);
         self.custom_accent &= 0x00ff_ffff;
         if let Accent::Custom(c) = &mut self.accent {
             *c &= 0x00ff_ffff;
@@ -256,7 +264,13 @@ pub struct Palette {
 }
 
 impl Accent {
-    pub const ALL: [Accent; 5] = [Accent::Blue, Accent::Rust, Accent::Green, Accent::Purple, Accent::Pink];
+    pub const ALL: [Accent; 5] = [
+        Accent::Blue,
+        Accent::Rust,
+        Accent::Green,
+        Accent::Purple,
+        Accent::Pink,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -286,7 +300,12 @@ impl Accent {
                 )
             }
         };
-        Palette { accent, hover, row_active, soft_hover }
+        Palette {
+            accent,
+            hover,
+            row_active,
+            soft_hover,
+        }
     }
 }
 
@@ -324,7 +343,8 @@ mod tests {
 
     #[test]
     fn missing_and_unknown_fields_are_fine() {
-        let s: Settings = serde_json::from_str(r#"{ "shuffle": true, "from_the_future": 1 }"#).unwrap();
+        let s: Settings =
+            serde_json::from_str(r#"{ "shuffle": true, "from_the_future": 1 }"#).unwrap();
         assert!(s.shuffle);
         assert_eq!(s.karaoke_pace, PACE_DEFAULT);
         assert_eq!(s.accent, Accent::Blue);
@@ -332,9 +352,10 @@ mod tests {
 
     #[test]
     fn out_of_range_values_are_clamped() {
-        let s: Settings =
-            serde_json::from_str(r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999 }"#)
-                .unwrap();
+        let s: Settings = serde_json::from_str(
+            r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999 }"#,
+        )
+        .unwrap();
         let s = s.sanitized();
         assert_eq!(s.volume, 1.);
         assert_eq!(s.karaoke_pace, PACE_MAX);

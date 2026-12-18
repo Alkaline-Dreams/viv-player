@@ -30,9 +30,7 @@ impl Lyrics {
     /// Index of the line that should be highlighted at `position`.
     pub fn line_at(&self, position: Duration) -> Option<usize> {
         match self {
-            Lyrics::Synced(lines) => lines
-                .partition_point(|l| l.time <= position)
-                .checked_sub(1),
+            Lyrics::Synced(lines) => lines.partition_point(|l| l.time <= position).checked_sub(1),
             Lyrics::Plain(_) => None,
         }
     }
@@ -105,7 +103,13 @@ fn decode_text(bytes: &[u8]) -> String {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) })
+            .map(|&c| {
+                if le {
+                    u16::from_le_bytes(c)
+                } else {
+                    u16::from_be_bytes(c)
+                }
+            })
             .collect();
         String::from_utf16_lossy(&units)
     }
@@ -147,7 +151,9 @@ fn read_sylt(path: &Path) -> Option<Lyrics> {
     let tag = mpeg.id3v2()?;
 
     for frame in tag {
-        let Frame::Binary(binary) = frame else { continue };
+        let Frame::Binary(binary) = frame else {
+            continue;
+        };
         if binary.id().as_str() != "SYLT" {
             continue;
         }
@@ -158,7 +164,10 @@ fn read_sylt(path: &Path) -> Option<Lyrics> {
         };
         // Only millisecond timestamps can be mapped to playback time.
         if sylt.timestamp_format != TimestampFormat::MS
-            || !matches!(sylt.content_type, SyncTextContentType::Lyrics | SyncTextContentType::Other)
+            || !matches!(
+                sylt.content_type,
+                SyncTextContentType::Lyrics | SyncTextContentType::Other
+            )
         {
             continue;
         }
@@ -188,7 +197,9 @@ fn sylt_to_lyrics(entries: &[(u32, String)]) -> Option<Lyrics> {
             last.text.push_str(text.trim_end_matches(['\n', '\r']));
         }
     }
-    lines.iter_mut().for_each(|l| l.text = l.text.trim().to_string());
+    lines
+        .iter_mut()
+        .for_each(|l| l.text = l.text.trim().to_string());
     lines.sort_by_key(|l| l.time);
     (!lines.is_empty()).then_some(Lyrics::Synced(lines))
 }
@@ -325,16 +336,26 @@ mod tests {
     #[test]
     fn parses_basic_lrc() {
         let lrc = "[ti:Song]\n[ar:Artist]\n[00:01.50]First\n[00:03.00]Second\n";
-        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!("expected synced") };
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else {
+            panic!("expected synced")
+        };
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], LyricLine { time: ms(1500), text: "First".into() });
+        assert_eq!(
+            lines[0],
+            LyricLine {
+                time: ms(1500),
+                text: "First".into()
+            }
+        );
         assert_eq!(lines[1].time, ms(3000));
     }
 
     #[test]
     fn handles_repeated_timestamps_and_sorting() {
         let lrc = "[00:10.00][00:30.00]Chorus\n[00:20.00]Verse";
-        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else {
+            panic!()
+        };
         let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Chorus", "Verse", "Chorus"]);
     }
@@ -352,12 +373,22 @@ mod tests {
     #[test]
     fn offset_and_word_timings() {
         let lrc = "[offset:500]\n[00:02.00]<00:02.00>Hello <00:02.50>world";
-        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
-        assert_eq!(lines[0], LyricLine { time: ms(1500), text: "Hello world".into() });
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else {
+            panic!()
+        };
+        assert_eq!(
+            lines[0],
+            LyricLine {
+                time: ms(1500),
+                text: "Hello world".into()
+            }
+        );
 
         // Offset tag at the bottom or uppercase still applies to every line.
         let lrc = "[00:02.00]Line\n[OFFSET:+250]";
-        let Some(Lyrics::Synced(lines)) = parse(lrc) else { panic!() };
+        let Some(Lyrics::Synced(lines)) = parse(lrc) else {
+            panic!()
+        };
         assert_eq!(lines[0].time, ms(1750));
     }
 
@@ -372,7 +403,11 @@ mod tests {
         let text = "\n\nLine one\n\nLine two\n\n";
         assert_eq!(
             parse(text),
-            Some(Lyrics::Plain(vec!["Line one".into(), "".into(), "Line two".into()]))
+            Some(Lyrics::Plain(vec![
+                "Line one".into(),
+                "".into(),
+                "Line two".into()
+            ]))
         );
         // Section labels in brackets are not timestamps.
         assert!(matches!(parse("[Chorus]\nLa la"), Some(Lyrics::Plain(_))));
@@ -380,7 +415,9 @@ mod tests {
 
     #[test]
     fn line_at_position() {
-        let Some(lyrics) = parse("[00:01.00]A\n[00:05.00]B") else { panic!() };
+        let Some(lyrics) = parse("[00:01.00]A\n[00:05.00]B") else {
+            panic!()
+        };
         assert_eq!(lyrics.line_at(ms(500)), None);
         assert_eq!(lyrics.line_at(ms(1000)), Some(0));
         assert_eq!(lyrics.line_at(ms(4999)), Some(0));
@@ -390,7 +427,9 @@ mod tests {
     #[test]
     fn sylt_lines_and_karaoke() {
         let lines = [(1000, "Hello".to_string()), (2000, "World".to_string())];
-        let Some(Lyrics::Synced(l)) = sylt_to_lyrics(&lines) else { panic!() };
+        let Some(Lyrics::Synced(l)) = sylt_to_lyrics(&lines) else {
+            panic!()
+        };
         assert_eq!(l.len(), 2);
 
         let karaoke = [
@@ -399,7 +438,9 @@ mod tests {
             (2000, "\nWor".to_string()),
             (2200, "ld".to_string()),
         ];
-        let Some(Lyrics::Synced(k)) = sylt_to_lyrics(&karaoke) else { panic!() };
+        let Some(Lyrics::Synced(k)) = sylt_to_lyrics(&karaoke) else {
+            panic!()
+        };
         let texts: Vec<_> = k.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Hello", "World"]);
         assert_eq!(k[1].time, ms(2000));

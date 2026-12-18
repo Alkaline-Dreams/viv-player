@@ -179,7 +179,10 @@ pub enum PlaylistGradient {
     Gold,
     Forest,
     /// User-picked 2-stop diagonal gradient (`0xRRGGBB` each).
-    Custom { start: u32, end: u32 },
+    Custom {
+        start: u32,
+        end: u32,
+    },
 }
 
 impl PlaylistGradient {
@@ -290,7 +293,9 @@ impl LibraryStore {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = Self::path() else { return Ok(()) };
+        let Some(path) = Self::path() else {
+            return Ok(());
+        };
         self.save_to(&path)
     }
 
@@ -516,12 +521,18 @@ pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
     let year_buf = track.year.map(|y| y.to_string());
     query.split_whitespace().all(|token| {
         contains_ignore_case(&track.title, token)
-            || track.artist.as_deref().is_some_and(|s| contains_ignore_case(s, token))
+            || track
+                .artist
+                .as_deref()
+                .is_some_and(|s| contains_ignore_case(s, token))
             || track
                 .album_artist
                 .as_deref()
                 .is_some_and(|s| contains_ignore_case(s, token))
-            || track.album.as_deref().is_some_and(|s| contains_ignore_case(s, token))
+            || track
+                .album
+                .as_deref()
+                .is_some_and(|s| contains_ignore_case(s, token))
             || year_buf.as_deref().is_some_and(|s| s.contains(token))
     })
 }
@@ -611,7 +622,10 @@ pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
     let mut albums: Vec<AlbumSummary> = map.into_values().collect();
     for album in &mut albums {
         if album.thumb.is_none() {
-            album.thumb = album.track_indices.iter().find_map(|&ix| tracks[ix].thumb.clone());
+            album.thumb = album
+                .track_indices
+                .iter()
+                .find_map(|&ix| tracks[ix].thumb.clone());
         }
         album
             .track_indices
@@ -755,9 +769,33 @@ mod tests {
     #[test]
     fn groups_albums_and_orders_tracks_by_disc_and_track_number() {
         let tracks = vec![
-            sample_track("c.flac", "Zeta", "Vesper", "Rubicon", Some(1), Some(3), Some(2023)),
-            sample_track("a.flac", "Alpha", "Vesper", "Rubicon", Some(2), Some(1), Some(2023)),
-            sample_track("b.flac", "Beta", "Vesper", "Rubicon", Some(1), Some(1), Some(2023)),
+            sample_track(
+                "c.flac",
+                "Zeta",
+                "Vesper",
+                "Rubicon",
+                Some(1),
+                Some(3),
+                Some(2023),
+            ),
+            sample_track(
+                "a.flac",
+                "Alpha",
+                "Vesper",
+                "Rubicon",
+                Some(2),
+                Some(1),
+                Some(2023),
+            ),
+            sample_track(
+                "b.flac",
+                "Beta",
+                "Vesper",
+                "Rubicon",
+                Some(1),
+                Some(1),
+                Some(2023),
+            ),
         ];
         let albums = group_albums(&tracks, "");
         assert_eq!(albums.len(), 1);
@@ -769,7 +807,15 @@ mod tests {
 
     #[test]
     fn multi_word_search_matches_across_fields() {
-        let t = sample_track("a.flac", "Coral Riff", "Rusty", "Fires of Rubicon", Some(1), Some(2), Some(2023));
+        let t = sample_track(
+            "a.flac",
+            "Coral Riff",
+            "Rusty",
+            "Fires of Rubicon",
+            Some(1),
+            Some(2),
+            Some(2023),
+        );
         assert!(matches_query(&t, "rusty coral"));
         assert!(matches_query(&t, "RUBICON 2023"));
         assert!(!matches_query(&t, "rusty missing"));

@@ -46,7 +46,13 @@ impl TagBox {
             tag_write::MAX_VALUE_CHARS.max(value.chars().count()),
         );
         edit.set_cursor(0, false);
-        Self { key, label, original: value, edit, layout: Rc::default() }
+        Self {
+            key,
+            label,
+            original: value,
+            edit,
+            layout: Rc::default(),
+        }
     }
 
     fn changed(&self) -> bool {
@@ -57,7 +63,10 @@ impl TagBox {
 enum Stage {
     Loading,
     Ready,
-    Saving { done: usize, total: usize },
+    Saving {
+        done: usize,
+        total: usize,
+    },
     /// The file couldn't be read.
     Failed(SharedString),
 }
@@ -150,7 +159,10 @@ impl MusicPlayer {
     // ---------- opening and closing ----------
 
     pub(crate) fn open_tag_editor(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let lib = self.library_by_path.get(&path).map(|&ix| &self.library_tracks[ix]);
+        let lib = self
+            .library_by_path
+            .get(&path)
+            .map(|&ix| &self.library_tracks[ix]);
         let heading = lib.map_or_else(|| file_title(&path).into(), |t| t.title.clone());
         let album = lib
             .filter(|t| t.album.is_some())
@@ -162,7 +174,9 @@ impl MusicPlayer {
     /// Edit the cover of a whole album.
     pub(crate) fn open_album_cover_editor(&mut self, key: &AlbumKey, cx: &mut Context<Self>) {
         let album = self.album_paths(key);
-        let Some(first) = album.first().cloned() else { return };
+        let Some(first) = album.first().cloned() else {
+            return;
+        };
         let heading = self
             .library_by_path
             .get(&first)
@@ -240,7 +254,9 @@ impl MusicPlayer {
 
     /// Close, asking first if something would be lost.
     pub(crate) fn request_close_tag_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.tag_editor.as_mut() else { return };
+        let Some(ed) = self.tag_editor.as_mut() else {
+            return;
+        };
         if ed.saving() {
             return;
         }
@@ -267,7 +283,11 @@ impl MusicPlayer {
         };
         if ks.key == "tab" {
             let len = ed.boxes.len();
-            let to = if ks.modifiers.shift { ix + len - 1 } else { ix + 1 } % len.max(1);
+            let to = if ks.modifiers.shift {
+                ix + len - 1
+            } else {
+                ix + 1
+            } % len.max(1);
             self.focus_tag(to);
             cx.notify();
             return;
@@ -276,7 +296,9 @@ impl MusicPlayer {
             self.save_tag_editor(cx);
             return;
         }
-        let Some(field) = ed.boxes.get_mut(ix) else { return };
+        let Some(field) = ed.boxes.get_mut(ix) else {
+            return;
+        };
         match field.edit.handle_key(ks) {
             EditOutcome::Commit => self.save_tag_editor(cx),
             EditOutcome::Cancel => self.active_input = None,
@@ -295,7 +317,9 @@ impl MusicPlayer {
 
     /// Give the file a box for a tag it doesn't have yet.
     fn add_tag(&mut self, ix: usize) {
-        let Some(ed) = self.tag_editor.as_mut().filter(|ed| !ed.saving()) else { return };
+        let Some(ed) = self.tag_editor.as_mut().filter(|ed| !ed.saving()) else {
+            return;
+        };
         if ix < ed.addable.len() {
             let (key, label) = ed.addable.remove(ix);
             ed.boxes.push(TagBox::new(key, label.into(), String::new()));
@@ -334,7 +358,9 @@ impl MusicPlayer {
         let Some(ed) = self.tag_editor.as_mut().filter(|ed| !ed.saving()) else {
             return;
         };
-        let Some(field) = ed.boxes.get_mut(ix) else { return };
+        let Some(field) = ed.boxes.get_mut(ix) else {
+            return;
+        };
         self.active_input = Some(ActiveInput::Tag(ix));
         let at = field.layout.borrow().index_at(f32::from(ev.position.x));
         if let Some(i) = at {
@@ -374,7 +400,8 @@ impl MusicPlayer {
             if let Ok(Ok(Some(paths))) = receiver.await
                 && let Some(path) = paths.into_iter().next()
             {
-                this.update(cx, |this, cx| this.use_cover_file(path, cx)).ok();
+                this.update(cx, |this, cx| this.use_cover_file(path, cx))
+                    .ok();
             }
         })
         .detach();
@@ -382,7 +409,12 @@ impl MusicPlayer {
 
     /// Load an image as the new cover (from the file picker, or dropped in).
     pub(crate) fn use_cover_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(id) = self.tag_editor.as_ref().filter(|ed| !ed.saving()).map(|ed| ed.id) else {
+        let Some(id) = self
+            .tag_editor
+            .as_ref()
+            .filter(|ed| !ed.saving())
+            .map(|ed| ed.id)
+        else {
             return;
         };
         let task = cx.background_executor().spawn(async move {
@@ -393,7 +425,10 @@ impl MusicPlayer {
         cx.spawn(async move |this, cx| {
             let loaded = task.await;
             this.update(cx, |this, cx| {
-                let Some(ed) = this.tag_editor.as_mut().filter(|ed| ed.id == id && !ed.saving())
+                let Some(ed) = this
+                    .tag_editor
+                    .as_mut()
+                    .filter(|ed| ed.id == id && !ed.saving())
                 else {
                     return;
                 };
@@ -415,7 +450,9 @@ impl MusicPlayer {
     // ---------- saving ----------
 
     fn save_tag_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.tag_editor.as_mut() else { return };
+        let Some(ed) = self.tag_editor.as_mut() else {
+            return;
+        };
         if !matches!(ed.stage, Stage::Ready) {
             return;
         }
@@ -508,7 +545,10 @@ impl MusicPlayer {
     fn follow_album(&mut self, old: Option<AlbumKey>, edited: &Path) {
         if let (NavView::AlbumDetail(open), Some(old)) = (&self.nav, old)
             && *open == old
-            && !self.library_tracks.iter().any(|t| library::album_key_for(t) == old)
+            && !self
+                .library_tracks
+                .iter()
+                .any(|t| library::album_key_for(t) == old)
             && let Some(&ix) = self.library_by_path.get(edited)
         {
             self.nav = NavView::AlbumDetail(library::album_key_for(&self.library_tracks[ix]));
@@ -564,7 +604,13 @@ impl MusicPlayer {
     }
 
     /// Show a saved file's new tags and cover everywhere, without a rescan.
-    fn apply_saved(&mut self, path: &Path, saved: Saved, own_art: Option<bool>, cx: &mut Context<Self>) {
+    fn apply_saved(
+        &mut self,
+        path: &Path,
+        saved: Saved,
+        own_art: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(own) = own_art {
             if own {
                 self.library_store.own_art.insert(path.to_path_buf());
@@ -588,7 +634,9 @@ impl MusicPlayer {
                 let mut cached = CachedTags::from_basic(&tags, stamp);
                 cached.thumb_key = track.thumb_key;
                 cached.no_art = track.no_art;
-                self.library_store.tag_cache.insert(path.to_path_buf(), cached);
+                self.library_store
+                    .tag_cache
+                    .insert(path.to_path_buf(), cached);
             }
         }
         for track in self.tracks.iter_mut().filter(|t| t.path == path) {
@@ -633,7 +681,12 @@ async fn save_one(
     job: Job,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
-    let Job { path, edits, art, own_art } = job;
+    let Job {
+        path,
+        edits,
+        art,
+        own_art,
+    } = job;
     let prepared = {
         let path = path.clone();
         cx.background_executor()
@@ -641,7 +694,10 @@ async fn save_one(
             .await?
     };
     let held = this.update(cx, |this, _| this.release_playing(&path))?;
-    let swapped = cx.background_executor().spawn(async move { prepared.commit() }).await;
+    let swapped = cx
+        .background_executor()
+        .spawn(async move { prepared.commit() })
+        .await;
     if let Some(held) = held {
         this.update(cx, |this, _| this.resume_playing(held, &path))?;
     }
@@ -684,9 +740,14 @@ impl MusicPlayer {
                     .flex()
                     .flex_col()
                     .child(
-                        div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                            if ed.album_only { "Album cover" } else { "Edit song" },
-                        ),
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(if ed.album_only {
+                                "Album cover"
+                            } else {
+                                "Edit song"
+                            }),
                     )
                     .child(
                         div()
@@ -805,9 +866,20 @@ impl MusicPlayer {
             .py_4()
             .border_t_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
-            .child(div().flex_1().min_w_0().text_xs().text_color(rgb(note.1)).child(note.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(rgb(note.1))
+                    .child(note.0),
+            )
             .when(!ed.saving(), |d| {
-                let label = if ed.confirm_discard { "Discard" } else { "Cancel" };
+                let label = if ed.confirm_discard {
+                    "Discard"
+                } else {
+                    "Cancel"
+                };
                 d.child(
                     pill("tag-cancel", label, false)
                         .flex_none()
@@ -831,11 +903,15 @@ impl MusicPlayer {
             .gap_3()
             .when(ed.saving(), |d| d.opacity(0.55));
         if ed.album_only {
-            return form.child(self.render_cover_row(ed, None, cx)).into_any_element();
+            return form
+                .child(self.render_cover_row(ed, None, cx))
+                .into_any_element();
         }
         let field = |f: Field, cx: &mut Context<Self>| -> Div {
             let ix = ed.boxes.iter().position(|b| b.key == TagKey::Field(f));
-            div().min_w_0().children(ix.map(|ix| self.render_tag_box(ed, ix, cx)))
+            div()
+                .min_w_0()
+                .children(ix.map(|ix| self.render_tag_box(ed, ix, cx)))
         };
         let names = div()
             .flex()
@@ -874,45 +950,52 @@ impl MusicPlayer {
             )
             .child(field(Field::Comment, cx))
             .when(!extras.is_empty(), |d| {
-                d.child(section("Other tags")).child(
-                    div().flex().flex_wrap().gap_3().children(extras.into_iter().map(|ix| {
+                d.child(section("Other tags"))
+                    .child(
                         div()
-                            .w(relative(0.48))
-                            .min_w_0()
-                            .child(self.render_tag_box(ed, ix, cx))
-                    })),
-                )
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .children(extras.into_iter().map(|ix| {
+                                div()
+                                    .w(relative(0.48))
+                                    .min_w_0()
+                                    .child(self.render_tag_box(ed, ix, cx))
+                            })),
+                    )
             })
             .when(!ed.addable.is_empty(), |d| {
-                d.child(section("Add a tag")).child(
-                    div().flex().flex_wrap().gap_2().children(ed.addable.iter().enumerate().map(
-                        |(i, (_, label))| {
+                d.child(section("Add a tag"))
+                    .child(div().flex().flex_wrap().gap_2().children(
+                        ed.addable.iter().enumerate().map(|(i, (_, label))| {
                             pill(("tag-add", i), label, false).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.add_tag(i);
                                     cx.notify();
                                 },
                             ))
-                        },
-                    )),
-                )
+                        }),
+                    ))
             })
             .when(ed.hidden > 0, |d| {
-                d.child(div().text_xs().text_color(rgb(MUTED)).child(match ed.hidden {
-                    1 => "1 long tag (such as lyrics) isn't shown and won't change.".to_string(),
-                    n => format!("{n} long tags (such as lyrics) aren't shown and won't change."),
-                }))
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(match ed.hidden {
+                            1 => "1 long tag (such as lyrics) isn't shown and won't change."
+                                .to_string(),
+                            n => format!(
+                                "{n} long tags (such as lyrics) aren't shown and won't change."
+                            ),
+                        }),
+                )
             })
             .into_any_element()
     }
 
     /// The cover with its buttons, and optionally fields beside it.
-    fn render_cover_row(
-        &self,
-        ed: &TagEditor,
-        beside: Option<Div>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_cover_row(&self, ed: &TagEditor, beside: Option<Div>, cx: &mut Context<Self>) -> Div {
         let shown = match ed.new_art {
             ArtEdit::Keep => ed.cover.clone(),
             ArtEdit::Set(_) => ed.new_cover.clone(),
@@ -928,7 +1011,10 @@ impl MusicPlayer {
             .cursor_pointer()
             .map(|d| match shown {
                 Some(cover) => d.child(
-                    art(cover).size_full().rounded_lg().object_fit(ObjectFit::Cover),
+                    art(cover)
+                        .size_full()
+                        .rounded_lg()
+                        .object_fit(ObjectFit::Cover),
                 ),
                 None => d
                     .bg(rgb(TRACK_BG))
@@ -961,38 +1047,55 @@ impl MusicPlayer {
                 )))
             })
             .when(has_cover, |d| {
-                d.child(pill("tag-cover-remove", "Remove", false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
-                            ed.new_art = ArtEdit::Remove;
-                            ed.new_cover = None;
-                            ed.edited();
-                            cx.notify();
-                        }
-                    },
-                )))
+                d.child(
+                    pill("tag-cover-remove", "Remove", false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
+                                ed.new_art = ArtEdit::Remove;
+                                ed.new_cover = None;
+                                ed.edited();
+                                cx.notify();
+                            }
+                        },
+                    )),
+                )
             });
 
         let songs = ed.album.len();
         if ed.album_only {
-            let count = format!("For all {songs} {}", if songs == 1 { "song" } else { "songs" });
+            let count = format!(
+                "For all {songs} {}",
+                if songs == 1 { "song" } else { "songs" }
+            );
             controls = controls.child(div().text_xs().text_color(rgb(MUTED)).child(count));
         } else if songs > 1 {
-            let scope = |id: &'static str, label: &'static str, album: bool, cx: &mut Context<Self>| {
-                pill(id, label, ed.whole_album == album).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
-                            ed.whole_album = album;
-                            cx.notify();
-                        }
-                    },
-                ))
-            };
+            let scope =
+                |id: &'static str, label: &'static str, album: bool, cx: &mut Context<Self>| {
+                    pill(id, label, ed.whole_album == album).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
+                                ed.whole_album = album;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                };
             controls = controls
-                .child(div().pl_3().text_xs().text_color(rgb(MUTED)).child("Cover goes on"))
+                .child(
+                    div()
+                        .pl_3()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child("Cover goes on"),
+                )
                 .child(scope("tag-cover-song", "This song", false, cx))
                 .child(scope("tag-cover-album", "Whole album", true, cx))
-                .child(div().text_xs().text_color(rgb(MUTED)).child(format!("{songs} songs")));
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("{songs} songs")),
+                );
         }
 
         div()

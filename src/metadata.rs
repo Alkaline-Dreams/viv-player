@@ -442,7 +442,10 @@ fn cached(
         return hit;
     }
     let thumb = make();
-    THUMBS.lock().unwrap().insert(key, thumb.clone(), MAX_THUMBS);
+    THUMBS
+        .lock()
+        .unwrap()
+        .insert(key, thumb.clone(), MAX_THUMBS);
     thumb
 }
 
@@ -679,12 +682,7 @@ fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<A
     let rgb = resized.to_rgb8();
     let mut jpg = Vec::with_capacity(4096);
     JpegEncoder::new_with_quality(&mut jpg, jpeg_quality)
-        .write_image(
-            rgb.as_raw(),
-            out_px,
-            out_px,
-            image::ExtendedColorType::Rgb8,
-        )
+        .write_image(rgb.as_raw(), out_px, out_px, image::ExtendedColorType::Rgb8)
         .ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg)))
 }
@@ -806,7 +804,10 @@ mod tests {
         // A wide 300x200 picture, as a cover file would hold it.
         let mut bytes = Vec::new();
         image::RgbImage::from_pixel(300, 200, image::Rgb([200, 40, 40]))
-            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
             .unwrap();
 
         let thumb = thumbnail(&bytes).expect("thumbnail");

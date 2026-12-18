@@ -41,7 +41,8 @@ pub fn edge_opacity(top: f32, bottom: f32, view_h: f32, fade: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-pub struct LyricsAnim {    pub scroll: ScrollHandle,
+pub struct LyricsAnim {
+    pub scroll: ScrollHandle,
     /// The highlighted line.
     current: Option<usize>,
     /// Per-line highlight amount, 0..=1.
@@ -145,7 +146,11 @@ impl LyricsAnim {
         let mut scrolled = false;
 
         // ---- highlight cross-fade ----
-        let k = if snap { 1. } else { 1. - (-FADE_RATE * dt).exp() };
+        let k = if snap {
+            1.
+        } else {
+            1. - (-FADE_RATE * dt).exp()
+        };
         for (i, e) in self.emphasis.iter_mut().enumerate() {
             let target = if self.current == Some(i) { 1. } else { 0. };
             *e += (target - *e) * k;
@@ -233,8 +238,7 @@ impl LyricsAnim {
             return None;
         }
         // Child bounds are unscrolled layout positions.
-        let item_center =
-            f32::from(item.top() - viewport.top()) + f32::from(item.size.height) / 2.;
+        let item_center = f32::from(item.top() - viewport.top()) + f32::from(item.size.height) / 2.;
         let max = f32::from(self.scroll.max_offset().y).max(0.);
         Some((item_center - view_h * ANCHOR).clamp(0., max))
     }

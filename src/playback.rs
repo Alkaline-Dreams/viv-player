@@ -145,7 +145,10 @@ mod tests {
             order.sort();
             assert_eq!(order, (0..9).collect::<Vec<_>>(), "seed {seed}");
             // Without repeat, the round ends there.
-            assert_eq!(shuffle_pick(&played, current, false, &mut rng), ShufflePick::Done);
+            assert_eq!(
+                shuffle_pick(&played, current, false, &mut rng),
+                ShufflePick::Done
+            );
         }
     }
 
@@ -161,7 +164,10 @@ mod tests {
         }
         // ...unless it's the only song.
         let mut rng = Rng::new(7);
-        assert_eq!(shuffle_pick(&[true], Some(0), true, &mut rng), ShufflePick::NewRound(0));
+        assert_eq!(
+            shuffle_pick(&[true], Some(0), true, &mut rng),
+            ShufflePick::NewRound(0)
+        );
     }
 
     #[test]

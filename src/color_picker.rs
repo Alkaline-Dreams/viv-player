@@ -214,16 +214,11 @@ impl MusicPlayer {
                 linear_color_stop(rgb(pure_hue), 1.),
             ))
             // Top layer: transparent -> opaque black vertically (scales by V).
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(with_alpha(0x000000, 0.), 0.),
-                        linear_color_stop(with_alpha(0x000000, 1.), 1.),
-                    )),
-            )
+            .child(div().absolute().size_full().bg(linear_gradient(
+                180.,
+                linear_color_stop(with_alpha(0x000000, 0.), 0.),
+                linear_color_stop(with_alpha(0x000000, 1.), 1.),
+            )))
             // Reticle
             .child(
                 div()
@@ -311,12 +306,8 @@ impl MusicPlayer {
                 }),
             );
 
-        let quick_row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1p5()
-            .children(QUICK_SWATCHES.into_iter().enumerate().map(|(i, swatch)| {
+        let quick_row = div().flex().flex_wrap().items_center().gap_1p5().children(
+            QUICK_SWATCHES.into_iter().enumerate().map(|(i, swatch)| {
                 let active = swatch == current_rgb;
                 div()
                     .id(("cp-swatch", i))
@@ -337,7 +328,8 @@ impl MusicPlayer {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.apply_color_picker_rgb(swatch, cx);
                     }))
-            }));
+            }),
+        );
 
         Some(
             div()

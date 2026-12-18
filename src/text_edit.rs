@@ -162,11 +162,17 @@ impl TextEdit {
     }
 
     fn prev_char(&self, i: usize) -> usize {
-        self.text[..i].char_indices().next_back().map_or(0, |(j, _)| j)
+        self.text[..i]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(j, _)| j)
     }
 
     fn next_char(&self, i: usize) -> usize {
-        self.text[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+        self.text[i..]
+            .chars()
+            .next()
+            .map_or(i, |c| i + c.len_utf8())
     }
 
     /// Start of the word before `i` (skipping spaces first).
@@ -421,8 +427,14 @@ mod tests {
         type_str(&mut e, "Z");
         assert_eq!(e.text(), "Zcdef");
         e.handle_key(&key("ctrl-a"));
-        assert_eq!(e.handle_key(&key("ctrl-c")), EditOutcome::Copy("Zcdef".into()));
-        assert_eq!(e.handle_key(&key("ctrl-x")), EditOutcome::Copy("Zcdef".into()));
+        assert_eq!(
+            e.handle_key(&key("ctrl-c")),
+            EditOutcome::Copy("Zcdef".into())
+        );
+        assert_eq!(
+            e.handle_key(&key("ctrl-x")),
+            EditOutcome::Copy("Zcdef".into())
+        );
         assert_eq!(e.text(), "");
     }
 

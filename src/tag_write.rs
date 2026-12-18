@@ -89,7 +89,10 @@ impl Field {
 
     /// Fields that only hold a whole number.
     pub fn is_count(self) -> bool {
-        matches!(self, Field::Track | Field::TrackTotal | Field::Disc | Field::DiscTotal)
+        matches!(
+            self,
+            Field::Track | Field::TrackTotal | Field::Disc | Field::DiscTotal
+        )
     }
 
     /// Vorbis comment names for this field. A new one is written under the first.
@@ -169,7 +172,11 @@ const ADDABLE: [(&str, &str, ItemKey); 12] = [
     ("Subtitle", "SUBTITLE", ItemKey::TrackSubtitle),
     ("Grouping", "GROUPING", ItemKey::ContentGroup),
     ("Mood", "MOOD", ItemKey::Mood),
-    ("Original date", "ORIGINALDATE", ItemKey::OriginalReleaseDate),
+    (
+        "Original date",
+        "ORIGINALDATE",
+        ItemKey::OriginalReleaseDate,
+    ),
     ("Copyright", "COPYRIGHT", ItemKey::CopyrightMessage),
     ("Catalog number", "CATALOGNUMBER", ItemKey::CatalogNumber),
     ("Barcode", "BARCODE", ItemKey::Barcode),
@@ -225,7 +232,10 @@ fn cover_from_bytes(data: Vec<u8>) -> Result<Cover> {
         && data.len() <= MAX_COVER_BYTES
         && side <= MAX_COVER_SIDE
     {
-        return Ok(Cover { data: Arc::new(data), mime });
+        return Ok(Cover {
+            data: Arc::new(data),
+            mime,
+        });
     }
     let sized = if side > SHRUNK_COVER_SIDE {
         decoded.resize(
@@ -239,7 +249,10 @@ fn cover_from_bytes(data: Vec<u8>) -> Result<Cover> {
     let mut jpg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut Cursor::new(&mut jpg), 92)
         .encode_image(&sized.to_rgb8())?;
-    Ok(Cover { data: Arc::new(jpg), mime: MimeType::Jpeg })
+    Ok(Cover {
+        data: Arc::new(jpg),
+        mime: MimeType::Jpeg,
+    })
 }
 
 // ---------- reading ----------
@@ -251,7 +264,9 @@ fn file_type(path: &Path) -> Result<FileType> {
 fn read_flac(path: &Path, covers: bool) -> Result<FlacFile> {
     let mut file = BufReader::new(File::open(path)?);
     // Without conversions "3/12" and unusual keys come through untouched.
-    let options = ParseOptions::new().implicit_conversions(false).read_cover_art(covers);
+    let options = ParseOptions::new()
+        .implicit_conversions(false)
+        .read_cover_art(covers);
     Ok(FlacFile::read_from(&mut file, options)?)
 }
 
@@ -343,7 +358,11 @@ fn vorbis_sheet(tag: Option<&VorbisComments>) -> TagSheet {
         let value = match field {
             Field::Track | Field::Disc => own.split('/').next().unwrap_or_default().to_string(),
             Field::TrackTotal | Field::DiscTotal if own.is_empty() => {
-                let number = if field == Field::TrackTotal { Field::Track } else { Field::Disc };
+                let number = if field == Field::TrackTotal {
+                    Field::Track
+                } else {
+                    Field::Disc
+                };
                 first(number.vorbis_keys())
                     .split_once('/')
                     .map(|(_, total)| total.to_string())
@@ -357,14 +376,21 @@ fn vorbis_sheet(tag: Option<&VorbisComments>) -> TagSheet {
     let mut seen: Vec<String> = Vec::new();
     for (key, _) in &items {
         let upper = key.to_ascii_uppercase();
-        let is_field = Field::ALL.iter().any(|f| f.vorbis_keys().contains(&upper.as_str()));
+        let is_field = Field::ALL
+            .iter()
+            .any(|f| f.vorbis_keys().contains(&upper.as_str()));
         if is_field || seen.contains(&upper) {
             continue;
         }
         if matches!(upper.as_str(), "LYRICS" | "UNSYNCEDLYRICS") {
             sheet.hidden += 1;
         } else {
-            add_extra(&mut sheet, TagKey::Vorbis(key.to_string()), key.to_string(), &values_of(key));
+            add_extra(
+                &mut sheet,
+                TagKey::Vorbis(key.to_string()),
+                key.to_string(),
+                &values_of(key),
+            );
         }
         seen.push(upper);
     }
@@ -411,10 +437,18 @@ fn tag_sheet(tag: Option<&Tag>) -> TagSheet {
         if values.is_empty() {
             continue;
         }
-        if matches!(key, ItemKey::Lyrics | ItemKey::UnsyncLyrics | ItemKey::Popularimeter) {
+        if matches!(
+            key,
+            ItemKey::Lyrics | ItemKey::UnsyncLyrics | ItemKey::Popularimeter
+        ) {
             sheet.hidden += 1;
         } else {
-            add_extra(&mut sheet, TagKey::Item(key), spaced(&format!("{key:?}")), &values);
+            add_extra(
+                &mut sheet,
+                TagKey::Item(key),
+                spaced(&format!("{key:?}")),
+                &values,
+            );
         }
     }
     sheet
@@ -457,7 +491,11 @@ fn vorbis_replace(items: &mut Vec<(String, String)>, key: &str, value: &str) -> 
     if was == 0 {
         return false;
     }
-    let mut values = if value.is_empty() { Vec::new() } else { split_values(value, was) };
+    let mut values = if value.is_empty() {
+        Vec::new()
+    } else {
+        split_values(value, was)
+    };
     let mut out = Vec::with_capacity(items.len());
     for (k, v) in items.drain(..) {
         if is_key(&k) {
@@ -499,7 +537,11 @@ fn vorbis_apply(items: &mut Vec<(String, String)>, edit: &Edit) {
             }
         }
         Field::TrackTotal | Field::DiscTotal => {
-            let number = if field == Field::TrackTotal { Field::Track } else { Field::Disc };
+            let number = if field == Field::TrackTotal {
+                Field::Track
+            } else {
+                Field::Disc
+            };
             if let Some((n, _)) = combined(items, number) {
                 vorbis_replace(items, number.vorbis_keys()[0], &n);
             }
@@ -537,8 +579,11 @@ fn tag_apply(tag: &mut Tag, edit: &Edit) {
         TagKey::Item(key) => std::slice::from_ref(key),
         TagKey::Vorbis(_) => return,
     };
-    let present: Vec<ItemKey> =
-        keys.iter().copied().filter(|&k| !texts(tag, k).is_empty()).collect();
+    let present: Vec<ItemKey> = keys
+        .iter()
+        .copied()
+        .filter(|&k| !texts(tag, k).is_empty())
+        .collect();
     if present.is_empty() {
         if !value.is_empty() {
             let _ = keys.iter().any(|&k| tag_replace(tag, k, value));
@@ -675,7 +720,9 @@ fn write_other(path: &Path, kind: FileType, edits: &[Edit], art: &ArtEdit) -> Re
     // Older tags in the same file (ID3v1) get the edits too, where they fit.
     let kinds: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
     for kind in kinds {
-        let Some(tag) = file.tag_mut(kind) else { continue };
+        let Some(tag) = file.tag_mut(kind) else {
+            continue;
+        };
         for edit in edits {
             tag_apply(tag, edit);
         }
@@ -728,14 +775,20 @@ fn check(
             .find(|v| v.key == tag.key)
             .map_or("", |v| v.value.as_str());
         if !same_value(&tag.key, &wanted(tag), got) {
-            bail!("This kind of file can't store that value for “{}”.", tag.label);
+            bail!(
+                "This kind of file can't store that value for “{}”.",
+                tag.label
+            );
         }
     }
     for (key, value) in edits {
         let is_new = !before.values.iter().any(|v| v.key == *key);
         if is_new
             && !value.trim().is_empty()
-            && !after.values.iter().any(|v| v.key == *key && v.value == one_line(value))
+            && !after
+                .values
+                .iter()
+                .any(|v| v.key == *key && v.value == one_line(value))
         {
             bail!("This kind of file can't store one of the added tags.");
         }
@@ -748,7 +801,10 @@ fn check(
         (audio_len(original)?, audio_len(copy)?)
     } else {
         let len = |p: &Path| -> Result<u64> {
-            Ok(read_other(p, kind, false)?.properties().duration().as_millis() as u64)
+            Ok(read_other(p, kind, false)?
+                .properties()
+                .duration()
+                .as_millis() as u64)
         };
         (len(original)?, len(copy)?)
     };
@@ -761,9 +817,9 @@ fn check(
     let covers = |data: Vec<(PictureType, &[u8])>| -> bool {
         match art {
             ArtEdit::Keep => true,
-            ArtEdit::Set(cover) => {
-                data.iter().any(|(k, d)| is_cover(*k) && *d == cover.data.as_slice())
-            }
+            ArtEdit::Set(cover) => data
+                .iter()
+                .any(|(k, d)| is_cover(*k) && *d == cover.data.as_slice()),
             ArtEdit::Remove => !data.iter().any(|(k, _)| is_cover(*k)),
         }
     };
@@ -771,7 +827,12 @@ fn check(
         ArtEdit::Keep => true,
         _ if kind == FileType::Flac => {
             let flac = read_flac(copy, true)?;
-            covers(flac.pictures().iter().map(|(p, _)| (p.pic_type(), p.data())).collect())
+            covers(
+                flac.pictures()
+                    .iter()
+                    .map(|(p, _)| (p.pic_type(), p.data()))
+                    .collect(),
+            )
         }
         _ => {
             let file = read_other(copy, kind, true)?;
@@ -803,7 +864,9 @@ fn audio_start(file: &mut (impl Read + Seek)) -> Result<u64> {
     file.read_exact(&mut head)?;
     let mut at = 0u64;
     if head.starts_with(b"ID3") {
-        let size = head[6..10].iter().fold(0u64, |n, &b| (n << 7) | u64::from(b & 0x7f));
+        let size = head[6..10]
+            .iter()
+            .fold(0u64, |n, &b| (n << 7) | u64::from(b & 0x7f));
         at = 10 + size;
         file.seek(SeekFrom::Start(at))?;
         file.read_exact(&mut head[..4])?;
@@ -828,7 +891,9 @@ mod tests {
     use super::*;
 
     fn items(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        list.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     fn edit(field: Field, value: &str) -> Edit {
@@ -865,7 +930,12 @@ mod tests {
     }
 
     fn value(sheet: &TagSheet, key: &TagKey) -> String {
-        sheet.values.iter().find(|v| v.key == *key).map(|v| v.value.clone()).unwrap_or_default()
+        sheet
+            .values
+            .iter()
+            .find(|v| v.key == *key)
+            .map(|v| v.value.clone())
+            .unwrap_or_default()
     }
 
     #[test]
@@ -903,7 +973,12 @@ mod tests {
         vorbis_apply(&mut t, &edit(Field::Artist, "A; B"));
         assert_eq!(
             t,
-            items(&[("GENRE", "Rock"), ("GENRE", "Funk"), ("GENRE", "Soul"), ("ARTIST", "A; B")])
+            items(&[
+                ("GENRE", "Rock"),
+                ("GENRE", "Funk"),
+                ("GENRE", "Soul"),
+                ("ARTIST", "A; B")
+            ])
         );
     }
 
@@ -924,11 +999,19 @@ mod tests {
 
         let cover = cover_from_bytes(png(8)).unwrap();
         let edits = [edit(Field::Title, "Héllo"), edit(Field::Track, "7")];
-        prepare(&path, &edits, &ArtEdit::Set(cover.clone())).unwrap().commit().unwrap();
+        prepare(&path, &edits, &ArtEdit::Set(cover.clone()))
+            .unwrap()
+            .commit()
+            .unwrap();
         let sheet = load(&path).unwrap();
         assert_eq!(value(&sheet, &TagKey::Field(Field::Title)), "Héllo");
         assert_eq!(value(&sheet, &TagKey::Field(Field::Track)), "7");
-        let (isrc, _) = sheet.addable.iter().find(|(_, label)| *label == "ISRC").unwrap().clone();
+        let (isrc, _) = sheet
+            .addable
+            .iter()
+            .find(|(_, label)| *label == "ISRC")
+            .unwrap()
+            .clone();
         prepare(&path, &[(isrc.clone(), "QZ123".into())], &ArtEdit::Keep)
             .unwrap()
             .commit()
@@ -936,15 +1019,24 @@ mod tests {
         let sheet = load(&path).unwrap();
         assert_eq!(value(&sheet, &isrc), "QZ123");
         assert!(!sheet.addable.iter().any(|(key, _)| *key == isrc));
-        assert_eq!(read_flac(&path, true).unwrap().pictures()[0].0.data(), cover.data.as_slice());
+        assert_eq!(
+            read_flac(&path, true).unwrap().pictures()[0].0.data(),
+            cover.data.as_slice()
+        );
 
         // A second cover replaces the first, and can be taken out again.
         let other = cover_from_bytes(png(9)).unwrap();
-        prepare(&path, &[], &ArtEdit::Set(other.clone())).unwrap().commit().unwrap();
+        prepare(&path, &[], &ArtEdit::Set(other.clone()))
+            .unwrap()
+            .commit()
+            .unwrap();
         let flac = read_flac(&path, true).unwrap();
         assert_eq!(flac.pictures().len(), 1);
         assert_eq!(flac.pictures()[0].0.data(), other.data.as_slice());
-        prepare(&path, &[], &ArtEdit::Remove).unwrap().commit().unwrap();
+        prepare(&path, &[], &ArtEdit::Remove)
+            .unwrap()
+            .commit()
+            .unwrap();
         assert!(read_flac(&path, true).unwrap().pictures().is_empty());
 
         // The audio bytes are exactly the originals.
@@ -977,7 +1069,10 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bmp), image::ImageFormat::Bmp)
             .unwrap();
         let converted = cover_from_bytes(bmp).unwrap();
-        assert_eq!(image::guess_format(&converted.data).unwrap(), image::ImageFormat::Jpeg);
+        assert_eq!(
+            image::guess_format(&converted.data).unwrap(),
+            image::ImageFormat::Jpeg
+        );
         assert!(cover_from_bytes(b"definitely not an image".to_vec()).is_err());
     }
 
@@ -1030,20 +1125,35 @@ mod tests {
                     })
                     .collect();
                 prepare(&path, &titles, &ArtEdit::Keep)?.commit()?;
-                let back: Vec<Edit> =
-                    before.values.iter().map(|v| (v.key.clone(), v.value.clone())).collect();
+                let back: Vec<Edit> = before
+                    .values
+                    .iter()
+                    .map(|v| (v.key.clone(), v.value.clone()))
+                    .collect();
                 prepare(&path, &back, &ArtEdit::Remove)?.commit()?;
                 // Every tag offered for adding really can be, and removed again.
                 let mut adds: Vec<Edit> = load(&path)?
                     .addable
                     .into_iter()
                     .map(|(key, label)| {
-                        (key, if label == "Original date" { "1998" } else { "Added" }.into())
+                        (
+                            key,
+                            if label == "Original date" {
+                                "1998"
+                            } else {
+                                "Added"
+                            }
+                            .into(),
+                        )
                     })
                     .collect();
-                prepare(&path, &adds, &ArtEdit::Keep).context("adding tags")?.commit()?;
+                prepare(&path, &adds, &ArtEdit::Keep)
+                    .context("adding tags")?
+                    .commit()?;
                 adds.iter_mut().for_each(|(_, value)| value.clear());
-                prepare(&path, &adds, &ArtEdit::Keep).context("removing added tags")?.commit()?;
+                prepare(&path, &adds, &ArtEdit::Keep)
+                    .context("removing added tags")?
+                    .commit()?;
                 anyhow::ensure!(audio(&path) == sound, "the decoded audio changed");
                 Ok(())
             };
@@ -1063,7 +1173,10 @@ mod tests {
             .collect();
         assert!(!songs.is_empty());
         let ok = std::thread::scope(|s| {
-            let runs: Vec<_> = songs.iter().map(|p| s.spawn(|| try_song(p.clone()))).collect();
+            let runs: Vec<_> = songs
+                .iter()
+                .map(|p| s.spawn(|| try_song(p.clone())))
+                .collect();
             runs.into_iter().all(|r| r.join().unwrap_or(false))
         });
         assert!(ok, "some songs failed");

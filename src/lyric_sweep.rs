@@ -14,8 +14,8 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, point,
-    px, size,
+    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, point, px,
+    size,
 };
 
 /// Width of the soft leading edge, in pixels, and how many bands draw it.
@@ -122,13 +122,21 @@ pub fn paint_lit(
         };
         window
             .text_system()
-            .shape_text(text.clone(), font_size, &[run], Some(bounds.size.width), None)
+            .shape_text(
+                text.clone(),
+                font_size,
+                &[run],
+                Some(bounds.size.width),
+                None,
+            )
             .ok()
             .and_then(|lines| lines.into_iter().next())
     };
 
     // Measure the wrapped rows once.
-    let Some(layout) = shape(lit, window) else { return };
+    let Some(layout) = shape(lit, window) else {
+        return;
+    };
     let row_widths = row_widths(&layout);
     let total: f32 = row_widths.iter().sum();
 
@@ -150,7 +158,9 @@ pub fn paint_lit(
         let line = if (alpha - lit.a).abs() < 1e-3 {
             &layout
         } else {
-            let Some(l) = shape(Hsla { a: alpha, ..lit }, window) else { continue };
+            let Some(l) = shape(Hsla { a: alpha, ..lit }, window) else {
+                continue;
+            };
             shaped = l;
             &shaped
         };
@@ -163,8 +173,15 @@ pub fn paint_lit(
                 size(px(span.x1 - span.x0), line_height),
             );
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                line.paint(bounds.origin, line_height, TextAlign::Left, Some(bounds), window, cx)
-                    .ok();
+                line.paint(
+                    bounds.origin,
+                    line_height,
+                    TextAlign::Left,
+                    Some(bounds),
+                    window,
+                    cx,
+                )
+                .ok();
             });
         }
     }
@@ -201,10 +218,16 @@ mod tests {
     #[test]
     fn progress_runs_at_singing_pace_from_line_start() {
         // 10 letters: cap is 0.4 + 0.75 = 1.15s, shorter than the gap.
-        assert_eq!(progress(secs(10.), secs(10.), Some(secs(14.)), 10, PACE), 0.);
+        assert_eq!(
+            progress(secs(10.), secs(10.), Some(secs(14.)), 10, PACE),
+            0.
+        );
         let p = progress(secs(10. + 0.575), secs(10.), Some(secs(14.)), 10, PACE);
         assert!((p - 0.5).abs() < 1e-3, "{p}");
-        assert_eq!(progress(secs(11.2), secs(10.), Some(secs(14.)), 10, PACE), 1.);
+        assert_eq!(
+            progress(secs(11.2), secs(10.), Some(secs(14.)), 10, PACE),
+            1.
+        );
         // Before the line starts (e.g. just seeked): nothing lit.
         assert_eq!(progress(secs(9.), secs(10.), Some(secs(14.)), 10, PACE), 0.);
         // The last line (nothing after it) uses the cap too.
@@ -226,11 +249,29 @@ mod tests {
     #[test]
     fn spans_follow_wrapped_rows() {
         let rows = [100., 80., 50.];
-        assert_eq!(spans(&rows, 0., 60.), vec![Span { row: 0, x0: 0., x1: 60. }]);
+        assert_eq!(
+            spans(&rows, 0., 60.),
+            vec![Span {
+                row: 0,
+                x0: 0.,
+                x1: 60.
+            }]
+        );
         // Crossing from the first row onto the second.
         assert_eq!(
             spans(&rows, 90., 120.),
-            vec![Span { row: 0, x0: 90., x1: 100. }, Span { row: 1, x0: 0., x1: 20. }]
+            vec![
+                Span {
+                    row: 0,
+                    x0: 90.,
+                    x1: 100.
+                },
+                Span {
+                    row: 1,
+                    x0: 0.,
+                    x1: 20.
+                }
+            ]
         );
         // Everything.
         assert_eq!(spans(&rows, 0., 1000.).len(), 3);

@@ -74,7 +74,9 @@ impl MusicPlayer {
         change: impl FnOnce(&mut LyricsSync, &Settings),
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.lyrics_song() else { return };
+        let Some(path) = self.lyrics_song() else {
+            return;
+        };
         let mut sync = self.lyrics_sync();
         change(&mut sync, &self.settings);
         if sync == LyricsSync::default() {
@@ -101,7 +103,10 @@ impl MusicPlayer {
                 .py_0p5()
                 .rounded_full()
                 .cursor_pointer()
-                .bg(with_alpha(0x000000, if self.lyrics_sync_open { 0.45 } else { 0.25 }))
+                .bg(with_alpha(
+                    0x000000,
+                    if self.lyrics_sync_open { 0.45 } else { 0.25 },
+                ))
                 .hover(|s| s.bg(with_alpha(0x000000, 0.5)))
                 .text_color(if lit {
                     Hsla::from(rgb(palette().hover))
@@ -156,11 +161,12 @@ impl MusicPlayer {
             ms => format!("On top of {} in Settings.", offset_label(ms)),
         };
 
-        let choice = |id: &'static str, label: &'static str, value: Option<bool>, cx: &mut Context<Self>| {
-            pill(id, label, sync.karaoke == value).on_click(cx.listener(move |this, _, _, cx| {
-                this.change_lyrics_sync(|l, _| l.karaoke = value, cx)
-            }))
-        };
+        let choice =
+            |id: &'static str, label: &'static str, value: Option<bool>, cx: &mut Context<Self>| {
+                pill(id, label, sync.karaoke == value).on_click(cx.listener(
+                    move |this, _, _, cx| this.change_lyrics_sync(|l, _| l.karaoke = value, cx),
+                ))
+            };
         let wipe = div()
             .flex()
             .gap_1()
@@ -168,13 +174,14 @@ impl MusicPlayer {
             .child(choice("sync-wipe-on", "On", Some(true), cx))
             .child(choice("sync-wipe-off", "Off", Some(false), cx));
 
-        let speed_step = |id: &'static str, label: &'static str, factor: f32, cx: &mut Context<Self>| {
-            pill(id, label, false).when(karaoke_on, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx)
-                }))
-            })
-        };
+        let speed_step =
+            |id: &'static str, label: &'static str, factor: f32, cx: &mut Context<Self>| {
+                pill(id, label, false).when(karaoke_on, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx)
+                    }))
+                })
+            };
         let speed = div()
             .flex()
             .items_center()
@@ -196,11 +203,16 @@ impl MusicPlayer {
             .items_center()
             .justify_between()
             .pt_1()
-            .child(div().text_xs().text_color(rgb(MUTED)).child("Saved for this song only"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("Saved for this song only"),
+            )
             .when(sync != LyricsSync::default(), |d| {
-                d.child(pill("sync-reset", "Reset", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.change_lyrics_sync(|l, _| *l = LyricsSync::default(), cx)
-                })))
+                d.child(pill("sync-reset", "Reset", false).on_click(cx.listener(
+                    |this, _, _, cx| this.change_lyrics_sync(|l, _| *l = LyricsSync::default(), cx),
+                )))
             });
 
         let group = |label: &'static str| -> Div {
@@ -247,15 +259,21 @@ impl MusicPlayer {
                                         .child("Lyrics sync"),
                                 )
                                 .child(
-                                    div().truncate().text_xs().text_color(rgb(MUTED)).child(title),
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(MUTED))
+                                        .child(title),
                                 ),
                         )
-                        .child(pill("sync-done", "Done", false).flex_none().on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.lyrics_sync_open = false;
-                                cx.notify();
-                            },
-                        ))),
+                        .child(
+                            pill("sync-done", "Done", false)
+                                .flex_none()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.lyrics_sync_open = false;
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .child(
                     group("Timing, in seconds")

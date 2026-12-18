@@ -2,8 +2,8 @@
 //! the player saves them to disk on its next tick.
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, MouseButton, SharedString, Stateful, deferred, div,
-    prelude::*, px, relative, rgb,
+    AnyElement, Context, Div, Hsla, MouseButton, SharedString, Stateful, deferred, div, prelude::*,
+    px, relative, rgb,
 };
 
 use super::{
@@ -84,15 +84,20 @@ impl MusicPlayer {
             .items_center()
             .justify_between()
             .pb_2()
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Settings"))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Settings"),
+            )
             .child(
                 pill("settings-done", "Done", false)
                     .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             );
 
         // ---- library ----
-        let default_music = library::default_music_folder()
-            .filter(|dir| !self.library_store.folders.contains(dir));
+        let default_music =
+            library::default_music_folder().filter(|dir| !self.library_store.folders.contains(dir));
         let library_actions = div()
             .flex()
             .items_center()
@@ -103,11 +108,11 @@ impl MusicPlayer {
             )
             .when_some(default_music, |d, music_dir| {
                 d.child(
-                    pill("lib-add-default-music", "Use Music folder", false).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    pill("lib-add-default-music", "Use Music folder", false).on_click(cx.listener(
+                        move |this, _, _, cx| {
                             this.add_library_folder(music_dir.clone(), cx);
-                        }),
-                    ),
+                        },
+                    )),
                 )
             })
             .child(
@@ -116,11 +121,9 @@ impl MusicPlayer {
             );
 
         let folder_list = if self.library_store.folders.is_empty() {
-            div()
-                .py_2()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child("No watched music folders yet. Add a folder so new music shows up automatically.")
+            div().py_2().text_xs().text_color(rgb(MUTED)).child(
+                "No watched music folders yet. Add a folder so new music shows up automatically.",
+            )
         } else {
             div().flex().flex_col().children(
                 self.library_store
@@ -167,17 +170,17 @@ impl MusicPlayer {
         };
 
         // ---- playback ----
-        let restore = toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
-            this.change(|s| s.restore_playlist = !s.restore_playlist, cx)
-        }));
+        let restore =
+            toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
+                this.change(|s| s.restore_playlist = !s.restore_playlist, cx)
+            }));
         let replay_gain = toggle("replay-gain", s.replay_gain).on_click(
             cx.listener(|this, _, _, cx| this.change(|s| s.replay_gain = !s.replay_gain, cx)),
         );
 
         // ---- lyrics ----
-        let karaoke = toggle("karaoke", s.karaoke).on_click(
-            cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)),
-        );
+        let karaoke = toggle("karaoke", s.karaoke)
+            .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)));
         let pace = stepper(
             ("pace-slower", "Slower", |s: &mut Settings| {
                 s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX)
@@ -200,13 +203,14 @@ impl MusicPlayer {
             true,
             cx,
         );
-        let sizes = div().flex().gap_1().children(LyricsSize::ALL.into_iter().enumerate().map(
-            |(i, size)| {
+        let sizes = div()
+            .flex()
+            .gap_1()
+            .children(LyricsSize::ALL.into_iter().enumerate().map(|(i, size)| {
                 pill(("lyrics-size", i), size.label(), size == s.lyrics_size).on_click(
                     cx.listener(move |this, _, _, cx| this.change(|s| s.lyrics_size = size, cx)),
                 )
-            },
-        ));
+            }));
 
         // ---- appearance ----
         let custom_selected = matches!(s.accent, Accent::Custom(_));
@@ -241,7 +245,9 @@ impl MusicPlayer {
                     } else {
                         with_alpha(0xffffff, 0.)
                     })
-                    .when(!selected, |d| d.hover(|st| st.border_color(with_alpha(0xffffff, 0.4))))
+                    .when(!selected, |d| {
+                        d.hover(|st| st.border_color(with_alpha(0xffffff, 0.4)))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this
                             .color_picker
@@ -295,19 +301,20 @@ impl MusicPlayer {
                     })),
             );
 
-        let accent_picker = self.render_color_picker(
-            ColorPickerTarget::Accent,
-            "Custom accent colour",
-            cx,
-        );
+        let accent_picker =
+            self.render_color_picker(ColorPickerTarget::Accent, "Custom accent colour", cx);
 
-        let footer = div().pt_3().text_xs().text_color(rgb(MUTED)).child(match Settings::path() {
-            Some(path) => format!(
-                "Volume, shuffle and repeat are always remembered. Saved automatically to {}",
-                path.display()
-            ),
-            None => "Settings can't be saved on this system.".to_string(),
-        });
+        let footer = div()
+            .pt_3()
+            .text_xs()
+            .text_color(rgb(MUTED))
+            .child(match Settings::path() {
+                Some(path) => format!(
+                    "Volume, shuffle and repeat are always remembered. Saved automatically to {}",
+                    path.display()
+                ),
+                None => "Settings can't be saved on this system.".to_string(),
+            });
 
         let card = div()
             .id("settings-card")
@@ -360,9 +367,21 @@ impl MusicPlayer {
                 replay_gain,
             ))
             .child(section("Lyrics"))
-            .child(row("Karaoke wipe", "Light up the current line as it's sung.", karaoke))
-            .child(row("Wipe speed", "If it runs ahead of or behind the singer.", pace))
-            .child(row("Timing offset", "For lyric files that are early or late.", offset))
+            .child(row(
+                "Karaoke wipe",
+                "Light up the current line as it's sung.",
+                karaoke,
+            ))
+            .child(row(
+                "Wipe speed",
+                "If it runs ahead of or behind the singer.",
+                pace,
+            ))
+            .child(row(
+                "Timing offset",
+                "For lyric files that are early or late.",
+                offset,
+            ))
             .child(row("Text size", "", sizes))
             .child(section("Appearance"))
             .child(row("Accent colour", accent_hint, swatches))
@@ -459,7 +478,11 @@ fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
 }
 
 /// A small text button; `selected` marks the active choice in a group.
-pub(crate) fn pill(id: impl Into<gpui::ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
+pub(crate) fn pill(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    selected: bool,
+) -> Stateful<Div> {
     let p = palette();
     div()
         .id(id)

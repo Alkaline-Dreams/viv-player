@@ -48,7 +48,8 @@ impl AudioEngine {
     /// Replace whatever is playing with `path` and start playback.
     /// Returns the track length when the decoder can tell.
     pub fn load(&self, path: &Path) -> Result<Option<Duration>> {
-        let file = File::open(path).with_context(|| format!("could not open {}", path.display()))?;
+        let file =
+            File::open(path).with_context(|| format!("could not open {}", path.display()))?;
         let decoder = Decoder::try_from(file)
             .with_context(|| format!("unsupported or corrupt file: {}", path.display()))?;
         let duration = decoder.total_duration();

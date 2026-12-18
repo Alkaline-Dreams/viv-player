@@ -140,7 +140,11 @@ mod tests {
         let mut furthest = from;
         for frame in 1..1000 {
             spring_step(&mut pos, &mut vel, target, omega, 1. / 60.);
-            furthest = if target > from { furthest.max(pos) } else { furthest.min(pos) };
+            furthest = if target > from {
+                furthest.max(pos)
+            } else {
+                furthest.min(pos)
+            };
             if settled(pos, vel, target) {
                 return (frame, furthest);
             }

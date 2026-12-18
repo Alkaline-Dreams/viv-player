@@ -4,28 +4,29 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    Bounds, ContentMask, TextAlign, canvas, fill, point, size, AnyElement, ClipboardItem, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent,
-    ObjectFit, Point, ScrollEvent, SharedString, Stateful, Window, anchored, deferred, div, 
-    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, uniform_list,
+    AnyElement, Bounds, ClipboardItem, ContentMask, Context, Div, DragMoveEvent, Hsla, MouseButton,
+    MouseDownEvent, ObjectFit, Point, ScrollEvent, SharedString, Stateful, TextAlign, Window,
+    anchored, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
+    px, relative, rgb, size, uniform_list,
 };
 
 use crate::{
     ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
     MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HOVER, SCROLLBAR_INSET, SIDEBAR_BG, ScrollTarget,
-    SliderKind, TEXT, row_height, thumb_size, ui_scale,
-    TRACK_BG,
+    SliderKind, TEXT, TRACK_BG,
     color_picker::{self, ColorPickerTarget},
     decoded_images::art,
     file_title, format_duration_long, format_time,
     icons::{Icon, icon},
+    lerp,
     library::{
         self, AlbumKey, AlbumSummary, ArtistSummary, PlaylistCoverMode, PlaylistGradient,
         PlaylistIcon, SongSort, UNKNOWN_ALBUM, UNKNOWN_ARTIST, UserPlaylist,
     },
-    lerp,
+    row_height,
     settings::{self, palette},
     text_edit::{FieldLayout, TextEdit, scroll_to_caret},
-    thumbnail, with_alpha,
+    thumb_size, thumbnail, ui_scale, with_alpha,
 };
 
 impl MusicPlayer {
@@ -98,7 +99,13 @@ pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
             .flex()
             .gap(px(3.))
             .h(px(BAR_MAX_H))
-            .map(|d| if grow_up { d.items_end() } else { d.items_start() })
+            .map(|d| {
+                if grow_up {
+                    d.items_end()
+                } else {
+                    d.items_start()
+                }
+            })
             .children((0..3).map(|i| {
                 let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
                 div().w(px(3.)).h(px(h)).rounded_full().bg(bar_color)
@@ -209,9 +216,10 @@ impl MusicPlayer {
                         .map(|(ix, pl)| {
                             let selected = self.nav == NavView::Playlist(ix);
                             let editing = self.active_input == Some(ActiveInput::PlaylistName(ix));
-                            let menu_here = self.context_menu.as_ref().is_some_and(|m| {
-                                m.target == ContextTarget::SidebarPlaylist(ix)
-                            });
+                            let menu_here = self
+                                .context_menu
+                                .as_ref()
+                                .is_some_and(|m| m.target == ContextTarget::SidebarPlaylist(ix));
                             let fg = if selected { p.accent } else { TEXT };
                             let edit = self.rename_edit.as_ref().filter(|_| editing);
                             // The playlist page has its own name field; the sidebar
@@ -235,8 +243,13 @@ impl MusicPlayer {
                                 _ => None,
                             };
                             let cover_px = scaled(58.);
-                            let badge =
-                                render_playlist_cover_box(pl, grid_thumbs, custom_img, cover_px, 10.);
+                            let badge = render_playlist_cover_box(
+                                pl,
+                                grid_thumbs,
+                                custom_img,
+                                cover_px,
+                                10.,
+                            );
                             let count = pl.tracks.len();
                             let subtitle =
                                 format!("{count} {}", if count == 1 { "song" } else { "songs" });
@@ -303,8 +316,8 @@ impl MusicPlayer {
                                                     cx.stop_propagation();
                                                 }),
                                             )
-                                                .on_click(|_, _, cx| cx.stop_propagation())
-                                                .into_any_element(),
+                                            .on_click(|_, _, cx| cx.stop_propagation())
+                                            .into_any_element(),
                                             None => div()
                                                 .truncate()
                                                 .child(display_name)
@@ -467,11 +480,13 @@ impl MusicPlayer {
                                         .border_1()
                                         .border_color(Hsla::from(rgb(p.accent)))
                                 })
-                                .on_drop(cx.listener(|this, dragged: &DraggedTrack, _, cx| {
-                                    if !this.library_store.favorites.contains(&dragged.path) {
-                                        this.toggle_favorite_path(&dragged.path, cx);
-                                    }
-                                })),
+                                .on_drop(cx.listener(
+                                    |this, dragged: &DraggedTrack, _, cx| {
+                                        if !this.library_store.favorites.contains(&dragged.path) {
+                                            this.toggle_favorite_path(&dragged.path, cx);
+                                        }
+                                    },
+                                )),
                             )
                             .child(
                                 div()
@@ -499,19 +514,30 @@ impl MusicPlayer {
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(BUTTON)))
                                             .tooltip(|_, cx| {
-                                                cx.new(|_| TextTooltip("New playlist (or drop a song)".into()))
-                                                    .into()
+                                                cx.new(|_| {
+                                                    TextTooltip(
+                                                        "New playlist (or drop a song)".into(),
+                                                    )
+                                                })
+                                                .into()
                                             })
                                             .drag_over::<DraggedTrack>(move |s, _, _, _| {
                                                 s.bg(rgb(p.row_active))
                                                     .border_1()
                                                     .border_color(Hsla::from(rgb(p.accent)))
                                             })
-                                            .on_drop(cx.listener(|this, dragged: &DraggedTrack, _, cx| {
-                                                this.create_playlist(Some(vec![dragged.path.clone()]), cx);
-                                            }))
+                                            .on_drop(cx.listener(
+                                                |this, dragged: &DraggedTrack, _, cx| {
+                                                    this.create_playlist(
+                                                        Some(vec![dragged.path.clone()]),
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
                                             .child(icon(Icon::Plus, 17., MUTED))
-                                            .on_click(cx.listener(|this, _, _, cx| this.create_playlist(None, cx))),
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.create_playlist(None, cx)
+                                            })),
                                     ),
                             )
                             .child(playlists_list),
@@ -529,9 +555,9 @@ impl MusicPlayer {
                     .child(
                         icon_only_btn("sb-add-folder", Icon::FolderPlus, "Add folder to library")
                             .flex_1()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.prompt_add_library_folder(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
+                            ),
                     )
                     .child(
                         icon_only_btn("sb-add-files", Icon::FilePlus, "Add files")
@@ -590,10 +616,15 @@ impl MusicPlayer {
                     }),
             )
             .child(
-                hist_btn("nav-forward", Icon::ChevronRight, can_fwd, "Forward (Alt+→)")
-                    .when(can_fwd, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-                    }),
+                hist_btn(
+                    "nav-forward",
+                    Icon::ChevronRight,
+                    can_fwd,
+                    "Forward (Alt+→)",
+                )
+                .when(can_fwd, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
+                }),
             );
 
         // Views that already render their own big Hero banner below don't repeat
@@ -671,10 +702,16 @@ impl MusicPlayer {
         };
 
         let search_inner: AnyElement = if search_focused {
-            name_field(&self.search_edit, self.search_layout.clone(), p.accent, 36., true)
-                .text_sm()
-                .text_color(rgb(TEXT))
-                .into_any_element()
+            name_field(
+                &self.search_edit,
+                self.search_layout.clone(),
+                p.accent,
+                36.,
+                true,
+            )
+            .text_sm()
+            .text_color(rgb(TEXT))
+            .into_any_element()
         } else if self.search_query.is_empty() {
             div()
                 .flex_1()
@@ -724,7 +761,14 @@ impl MusicPlayer {
                 17.,
                 if search_focused { p.accent } else { MUTED },
             ))
-            .child(div().flex_1().min_w_0().flex().items_center().child(search_inner))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .child(search_inner),
+            )
             .when(!self.search_query.is_empty(), |d| {
                 d.child(
                     div()
@@ -749,33 +793,35 @@ impl MusicPlayer {
             });
 
         let right_actions = match &self.nav {
-            NavView::Queue => div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .when(!self.tracks.is_empty(), |d| {
-                    d.when(self.current.is_some(), |d| {
-                        d.child(
-                            action_btn("queue-jump-cur", Icon::Play, "Now playing", false)
+            NavView::Queue => {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(!self.tracks.is_empty(), |d| {
+                        d.when(self.current.is_some(), |d| {
+                            d.child(
+                                action_btn("queue-jump-cur", Icon::Play, "Now playing", false)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scroll_queue_to_current();
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            action_btn("queue-save-pl", Icon::Plus, "Save as playlist", false)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.scroll_queue_to_current();
-                                    cx.notify();
+                                    let paths: Vec<PathBuf> =
+                                        this.tracks.iter().map(|t| t.path.clone()).collect();
+                                    this.create_playlist(Some(paths), cx);
                                 })),
                         )
+                        .child(
+                            action_btn("queue-clear", Icon::Trash, "Clear", false)
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_playlist(cx))),
+                        )
                     })
-                    .child(
-                        action_btn("queue-save-pl", Icon::Plus, "Save as playlist", false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let paths: Vec<PathBuf> =
-                                    this.tracks.iter().map(|t| t.path.clone()).collect();
-                                this.create_playlist(Some(paths), cx);
-                            })),
-                    )
-                    .child(
-                        action_btn("queue-clear", Icon::Trash, "Clear", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_playlist(cx))),
-                    )
-                }),
+            }
             _ => div().flex().items_center().gap_2(),
         };
 
@@ -845,16 +891,10 @@ impl MusicPlayer {
                     .text_color(rgb(TEXT))
                     .child("Your music library is empty"),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_center()
-                    .max_w(px(420.))
-                    .child(
-                        "Add your Music folder to browse by Songs, Albums and Artists, \
+            .child(div().text_sm().text_center().max_w(px(420.)).child(
+                "Add your Music folder to browse by Songs, Albums and Artists, \
                          or drag audio files and folders straight into this window.",
-                    ),
-            )
+            ))
             .child(
                 div()
                     .pt_2()
@@ -889,9 +929,9 @@ impl MusicPlayer {
                     })
                     .child(
                         action_btn("empty-choose-folder", Icon::Folder, "Choose folder…", false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.prompt_add_library_folder(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
+                            ),
                     )
                     .child(
                         action_btn("empty-add-files", Icon::FilePlus, "Add files…", false)
@@ -942,23 +982,24 @@ impl MusicPlayer {
         let digits = count.max(1).ilog10() + 1;
         let num_width = (digits as f32 * 10.).max(24.);
 
-        let col_btn = |id: &'static str, label: &'static str, sort: SongSort, cx: &mut Context<Self>| {
-            let active = current_sort == sort;
-            let arrow = if asc { Icon::ArrowUp } else { Icon::ArrowDown };
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap_0p5()
-                .cursor_pointer()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(if active { p.accent } else { MUTED }))
-                .hover(|s| s.text_color(rgb(TEXT)))
-                .child(label)
-                .when(active, |d| d.child(icon(arrow, 12., p.accent)))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_song_sort(sort, cx)))
-        };
+        let col_btn =
+            |id: &'static str, label: &'static str, sort: SongSort, cx: &mut Context<Self>| {
+                let active = current_sort == sort;
+                let arrow = if asc { Icon::ArrowUp } else { Icon::ArrowDown };
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(if active { p.accent } else { MUTED }))
+                    .hover(|s| s.text_color(rgb(TEXT)))
+                    .child(label)
+                    .when(active, |d| d.child(icon(arrow, 12., p.accent)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_song_sort(sort, cx)))
+            };
 
         div()
             .flex()
@@ -993,12 +1034,12 @@ impl MusicPlayer {
                     .child(div().text_xs().text_color(rgb(DIM)).child("·"))
                     .child(col_btn("sort-added", "ADDED", SongSort::Added, cx)),
             )
-            .child(
-                div()
-                    .w(px(210.))
-                    .flex_none()
-                    .child(col_btn("sort-album", "ALBUM", SongSort::Album, cx)),
-            )
+            .child(div().w(px(210.)).flex_none().child(col_btn(
+                "sort-album",
+                "ALBUM",
+                SongSort::Album,
+                cx,
+            )))
             .child(div().w(px(64.)).flex_none())
             .child(
                 div()
@@ -1048,12 +1089,19 @@ impl MusicPlayer {
                         let path = track.path.clone();
                         let is_current = playing_path.as_deref() == Some(path.as_path());
                         let is_fav = this.library_store.favorites.contains(&path);
-                        let menu_here = this.context_menu.as_ref().is_some_and(|m| match &m.target {
-                            ContextTarget::Library { path: p, playlist_row } => {
-                                p == &path && *playlist_row == playlist_context.map(|pl| (pl, row_ix))
-                            }
-                            ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => false,
-                        });
+                        let menu_here =
+                            this.context_menu.as_ref().is_some_and(|m| match &m.target {
+                                ContextTarget::Library {
+                                    path: p,
+                                    playlist_row,
+                                } => {
+                                    p == &path
+                                        && *playlist_row == playlist_context.map(|pl| (pl, row_ix))
+                                }
+                                ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => {
+                                    false
+                                }
+                            });
 
                         let is_playing_now = is_current && this.is_playing();
                         let marker = if is_playing_now {
@@ -1076,10 +1124,8 @@ impl MusicPlayer {
                             format!("{}", row_ix + 1).into()
                         };
 
-                        let album_label: SharedString = track
-                            .album
-                            .clone()
-                            .unwrap_or_else(|| UNKNOWN_ALBUM.into());
+                        let album_label: SharedString =
+                            track.album.clone().unwrap_or_else(|| UNKNOWN_ALBUM.into());
                         let has_real_album = track.album.is_some();
                         let album_key = library::album_key_for(track);
                         let has_real_artist = track.artist.is_some();
@@ -1154,7 +1200,12 @@ impl MusicPlayer {
                                         if is_current && this.active {
                                             this.toggle_play(cx);
                                         } else if favorites_source {
-                                            this.play_favorites_list(&play_btn_list, row_ix, false, cx);
+                                            this.play_favorites_list(
+                                                &play_btn_list,
+                                                row_ix,
+                                                false,
+                                                cx,
+                                            );
                                         } else {
                                             this.play_library_list(&play_btn_list, row_ix, cx);
                                         }
@@ -1166,9 +1217,10 @@ impl MusicPlayer {
                                             .justify_center()
                                             .group_hover(row_group.clone(), |s| s.opacity(0.))
                                             .map(|d| match marker {
-                                                Some(Icon::Play) => {
-                                                    d.child(playing_marker(anim_t, palette().accent))
-                                                }
+                                                Some(Icon::Play) => d.child(playing_marker(
+                                                    anim_t,
+                                                    palette().accent,
+                                                )),
                                                 Some(m) => d.child(icon(m, 14., palette().accent)),
                                                 None => d.child(num_label),
                                             }),
@@ -1183,7 +1235,11 @@ impl MusicPlayer {
                                             .opacity(0.)
                                             .group_hover(row_group.clone(), |s| s.opacity(1.))
                                             .child(icon(
-                                                if is_playing_now { Icon::Pause } else { Icon::Play },
+                                                if is_playing_now {
+                                                    Icon::Pause
+                                                } else {
+                                                    Icon::Play
+                                                },
                                                 15.,
                                                 if is_current { palette().accent } else { TEXT },
                                             )),
@@ -1216,17 +1272,25 @@ impl MusicPlayer {
                                             .max_w_full()
                                             .truncate()
                                             .text_sm()
-                                            .text_color(rgb(if has_real_artist { MUTED } else { DIM }))
+                                            .text_color(rgb(if has_real_artist {
+                                                MUTED
+                                            } else {
+                                                DIM
+                                            }))
                                             .when(has_real_artist, |el| {
                                                 el.hover(|s| s.text_color(rgb(TEXT)))
                                                     .on_mouse_down(
                                                         MouseButton::Left,
-                                                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                                        cx.listener(|_, _, _, cx| {
+                                                            cx.stop_propagation()
+                                                        }),
                                                     )
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         cx.stop_propagation();
                                                         this.navigate(
-                                                            NavView::ArtistDetail(artist_key.clone()),
+                                                            NavView::ArtistDetail(
+                                                                artist_key.clone(),
+                                                            ),
                                                             cx,
                                                         );
                                                     }))
@@ -1247,7 +1311,9 @@ impl MusicPlayer {
                                             el.hover(|s| s.text_color(rgb(TEXT)))
                                                 .on_mouse_down(
                                                     MouseButton::Left,
-                                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                                    cx.listener(|_, _, _, cx| {
+                                                        cx.stop_propagation()
+                                                    }),
                                                 )
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.stop_propagation();
@@ -1278,12 +1344,17 @@ impl MusicPlayer {
                                             .justify_center()
                                             .rounded_full()
                                             .when(!is_fav, |d| {
-                                                d.opacity(0.)
-                                                    .group_hover(row_group.clone(), |s| s.opacity(1.))
+                                                d.opacity(0.).group_hover(row_group.clone(), |s| {
+                                                    s.opacity(1.)
+                                                })
                                             })
                                             .hover(|s| s.bg(rgb(BUTTON)))
                                             .child(icon(
-                                                if is_fav { Icon::HeartFilled } else { Icon::Heart },
+                                                if is_fav {
+                                                    Icon::HeartFilled
+                                                } else {
+                                                    Icon::Heart
+                                                },
                                                 16.,
                                                 if is_fav { palette().accent } else { MUTED },
                                             ))
@@ -1311,18 +1382,20 @@ impl MusicPlayer {
                                             .child(icon(Icon::More, 16., MUTED))
                                             .on_mouse_down(
                                                 MouseButton::Left,
-                                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_context_menu(
-                                                        ContextTarget::Library {
-                                                            path: more_path.clone(),
-                                                            playlist_row: playlist_context
-                                                                .map(|pl| (pl, row_ix)),
-                                                        },
-                                                        ev.position,
-                                                        cx,
-                                                    );
-                                                }),
+                                                cx.listener(
+                                                    move |this, ev: &MouseDownEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.open_context_menu(
+                                                            ContextTarget::Library {
+                                                                path: more_path.clone(),
+                                                                playlist_row: playlist_context
+                                                                    .map(|pl| (pl, row_ix)),
+                                                            },
+                                                            ev.position,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ),
                                             )
                                             .on_click(|_, _, cx| cx.stop_propagation()),
                                     ),
@@ -1451,7 +1524,10 @@ impl MusicPlayer {
                 parts.push(format!("{y}"));
             }
             let count = album.track_indices.len();
-            parts.push(format!("{count} {}", if count == 1 { "song" } else { "songs" }));
+            parts.push(format!(
+                "{count} {}",
+                if count == 1 { "song" } else { "songs" }
+            ));
             if !album.total_duration.is_zero() {
                 parts.push(format_duration_long(album.total_duration));
             }
@@ -1481,12 +1557,9 @@ impl MusicPlayer {
                     .overflow_hidden()
                     .shadow_md()
                     .map(|d| match album.thumb {
-                        Some(t) => d.child(
-                            art(t)
-                                .size_full()
-                                .rounded_xl()
-                                .object_fit(ObjectFit::Cover),
-                        ),
+                        Some(t) => {
+                            d.child(art(t).size_full().rounded_xl().object_fit(ObjectFit::Cover))
+                        }
                         None => d
                             .bg(rgb(TRACK_BG))
                             .flex()
@@ -1651,7 +1724,9 @@ impl MusicPlayer {
                             .flex()
                             .items_start()
                             .gap(px(gap))
-                            .children((start..end).map(|ix| render_artist_card(ix, &artists[ix], cx)))
+                            .children(
+                                (start..end).map(|ix| render_artist_card(ix, &artists[ix], cx)),
+                            )
                     })
                     .collect()
             }),
@@ -1685,26 +1760,28 @@ impl MusicPlayer {
 
         // Collect this artist's albums (sorted newest/chronological) so the
         // Artist page shows clickable Album chips right under the header.
-        let mut artist_albums: Vec<library::AlbumSummary> = library::group_albums(
-            &self.library_tracks,
-            "",
-        )
-        .into_iter()
-        .filter(|alb| {
-            alb.artist.to_lowercase() == key
-                || alb
-                    .track_indices
-                    .iter()
-                    .any(|&ix| library::artist_key_for(&self.library_tracks[ix]) == key)
-        })
-        .collect();
+        let mut artist_albums: Vec<library::AlbumSummary> =
+            library::group_albums(&self.library_tracks, "")
+                .into_iter()
+                .filter(|alb| {
+                    alb.artist.to_lowercase() == key
+                        || alb
+                            .track_indices
+                            .iter()
+                            .any(|&ix| library::artist_key_for(&self.library_tracks[ix]) == key)
+                })
+                .collect();
         artist_albums.sort_by(|a, b| a.year.cmp(&b.year).then_with(|| a.title.cmp(&b.title)));
 
         let count = artist.track_indices.len();
         let meta_line = format!(
             "{} {} · {} {} · {}",
             artist.album_count,
-            if artist.album_count == 1 { "album" } else { "albums" },
+            if artist.album_count == 1 {
+                "album"
+            } else {
+                "albums"
+            },
             count,
             if count == 1 { "song" } else { "songs" },
             format_duration_long(artist.total_duration)
@@ -1738,10 +1815,7 @@ impl MusicPlayer {
                             .shadow_md()
                             .map(|d| match artist.thumb {
                                 Some(t) => d.child(
-                                    art(t)
-                                        .size_full()
-                                        .rounded_xl()
-                                        .object_fit(ObjectFit::Cover),
+                                    art(t).size_full().rounded_xl().object_fit(ObjectFit::Cover),
                                 ),
                                 None => d
                                     .bg(rgb(TRACK_BG))
@@ -1827,46 +1901,54 @@ impl MusicPlayer {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .children(artist_albums.into_iter().take(12).enumerate().map(|(i, alb)| {
-                            let ak = alb.key.clone();
-                            let sub = match alb.year {
-                                Some(y) => format!("{y} · {} songs", alb.track_indices.len()),
-                                None => format!("{} songs", alb.track_indices.len()),
-                            };
-                            div()
-                                .id(("artist-alb-chip", i))
-                                .flex()
-                                .items_center()
-                                .gap_2p5()
-                                .p_1p5()
-                                .pr_3()
-                                .max_w(px(230.))
-                                .rounded_lg()
-                                .bg(rgb(BG))
-                                .border_1()
-                                .border_color(with_alpha(TRACK_BG, 0.7))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(ROW_HOVER)))
-                                .child(thumbnail(alb.thumb.clone(), scaled(38.)))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child(alb.title),
-                                        )
-                                        .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(sub)),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                                }))
-                        })),
+                        .children(artist_albums.into_iter().take(12).enumerate().map(
+                            |(i, alb)| {
+                                let ak = alb.key.clone();
+                                let sub = match alb.year {
+                                    Some(y) => format!("{y} · {} songs", alb.track_indices.len()),
+                                    None => format!("{} songs", alb.track_indices.len()),
+                                };
+                                div()
+                                    .id(("artist-alb-chip", i))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .p_1p5()
+                                    .pr_3()
+                                    .max_w(px(230.))
+                                    .rounded_lg()
+                                    .bg(rgb(BG))
+                                    .border_1()
+                                    .border_color(with_alpha(TRACK_BG, 0.7))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(ROW_HOVER)))
+                                    .child(thumbnail(alb.thumb.clone(), scaled(38.)))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child(alb.title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(rgb(MUTED))
+                                                    .child(sub),
+                                            ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.navigate(NavView::AlbumDetail(ak.clone()), cx);
+                                    }))
+                            },
+                        )),
                 )
             });
 
@@ -1945,7 +2027,9 @@ impl MusicPlayer {
                     .border_1()
                     .border_color(Hsla::from(rgb(p.accent)))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_playlist_icon_picker(pl_ix, cx)))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.toggle_playlist_icon_picker(pl_ix, cx)),
+            )
             .child(
                 div()
                     .relative()
@@ -1977,7 +2061,11 @@ impl MusicPlayer {
                             .opacity(if picking_cover { 1. } else { 0. })
                             .group_hover("pl-cover", |s| s.opacity(1.))
                             .child(icon(
-                                if picking_cover { Icon::Close } else { Icon::Edit },
+                                if picking_cover {
+                                    Icon::Close
+                                } else {
+                                    Icon::Edit
+                                },
                                 18.,
                                 if picking_cover { p.accent } else { 0xffffff },
                             )),
@@ -2317,112 +2405,108 @@ impl MusicPlayer {
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_7()
-                    .child(cover_tile)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(match rename_edit {
-                                // Editing: an input box in place of the title.
-                                Some(edit) => div()
-                                    .id("pl-title-edit")
-                                    .ml(px(-10.))
-                                    .px(px(8.))
-                                    .py_0p5()
-                                    .rounded_lg()
-                                    .bg(rgb(BUTTON))
-                                    .border_2()
-                                    .border_color(Hsla::from(rgb(p.accent)))
-                                    .text_3xl()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .cursor_text()
-                                    // Clicks inside keep editing (the window's
-                                    // mouse-down handler would commit).
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                            this.rename_mouse_down(ev, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .child(name_field(
-                                        edit,
-                                        self.rename_layout.clone(),
-                                        p.accent,
-                                        scaled(46.),
-                                        true,
-                                    ))
-                                    .into_any_element(),
-                                // Hover shows it's editable; click to rename.
-                                None => div()
-                                    .id("pl-title")
-                                    .group("pl-title")
-                                    .self_start()
-                                    .max_w_full()
-                                    .ml(px(-10.))
-                                    .px(px(8.))
-                                    .py_0p5()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .rounded_lg()
-                                    .border_2()
-                                    .border_color(gpui::transparent_black())
-                                    .cursor_text()
-                                    .hover(|s| s.bg(rgb(ROW_HOVER)))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_3xl()
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .child(title_str),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .opacity(0.)
-                                            .group_hover("pl-title", |s| s.opacity(1.))
-                                            .child(icon(Icon::Edit, 20., MUTED)),
-                                    )
-                                    .tooltip(|_, cx| {
-                                        cx.new(|_| TextTooltip("Click to rename".into())).into()
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_renaming_playlist(pl_ix, window, cx);
-                                    }))
-                                    .into_any_element(),
-                            })
-                            .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
-                            .when(row_count > 0, |d| {
-                                d.child(
-                                    div()
-                                        .pt_3()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_2()
-                                        .child(
-                                            action_btn("pl-play", Icon::Play, "Play", true)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.play_open_playlist(pl_ix, false, cx);
-                                                })),
-                                        )
-                                        .child(
-                                            action_btn("pl-shuffle", Icon::Shuffle, "Shuffle", false)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.play_open_playlist(pl_ix, true, cx);
-                                                })),
-                                        ),
+                div().flex().items_end().gap_7().child(cover_tile).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(match rename_edit {
+                            // Editing: an input box in place of the title.
+                            Some(edit) => div()
+                                .id("pl-title-edit")
+                                .ml(px(-10.))
+                                .px(px(8.))
+                                .py_0p5()
+                                .rounded_lg()
+                                .bg(rgb(BUTTON))
+                                .border_2()
+                                .border_color(Hsla::from(rgb(p.accent)))
+                                .text_3xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .cursor_text()
+                                // Clicks inside keep editing (the window's
+                                // mouse-down handler would commit).
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                        this.rename_mouse_down(ev, cx);
+                                        cx.stop_propagation();
+                                    }),
                                 )
-                            }),
-                    ),
+                                .child(name_field(
+                                    edit,
+                                    self.rename_layout.clone(),
+                                    p.accent,
+                                    scaled(46.),
+                                    true,
+                                ))
+                                .into_any_element(),
+                            // Hover shows it's editable; click to rename.
+                            None => div()
+                                .id("pl-title")
+                                .group("pl-title")
+                                .self_start()
+                                .max_w_full()
+                                .ml(px(-10.))
+                                .px(px(8.))
+                                .py_0p5()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .rounded_lg()
+                                .border_2()
+                                .border_color(gpui::transparent_black())
+                                .cursor_text()
+                                .hover(|s| s.bg(rgb(ROW_HOVER)))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_3xl()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .child(title_str),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .opacity(0.)
+                                        .group_hover("pl-title", |s| s.opacity(1.))
+                                        .child(icon(Icon::Edit, 20., MUTED)),
+                                )
+                                .tooltip(|_, cx| {
+                                    cx.new(|_| TextTooltip("Click to rename".into())).into()
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.start_renaming_playlist(pl_ix, window, cx);
+                                }))
+                                .into_any_element(),
+                        })
+                        .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
+                        .when(row_count > 0, |d| {
+                            d.child(
+                                div()
+                                    .pt_3()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        action_btn("pl-play", Icon::Play, "Play", true).on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.play_open_playlist(pl_ix, false, cx);
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        action_btn("pl-shuffle", Icon::Shuffle, "Shuffle", false)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.play_open_playlist(pl_ix, true, cx);
+                                            })),
+                                    ),
+                            )
+                        }),
+                ),
             )
             .children(cover_picker_panel);
 
@@ -2494,17 +2578,18 @@ impl MusicPlayer {
                         let is_current = playing_path.as_deref() == Some(path.as_path());
                         let is_playing_now = is_current && this.is_playing();
                         let is_fav = this.library_store.favorites.contains(&path);
-                        let menu_here = this.context_menu.as_ref().is_some_and(|m| match &m.target {
-                            ContextTarget::Library { path: p, playlist_row } => {
-                                p == &path && *playlist_row == Some((pl_ix, orig_ix))
-                            }
-                            ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => false,
-                        });
-                        let dragging_from = this
-                            .drag
-                            .as_ref()
-                            .filter(|_| can_reorder)
-                            .map(|d| d.from);
+                        let menu_here =
+                            this.context_menu.as_ref().is_some_and(|m| match &m.target {
+                                ContextTarget::Library {
+                                    path: p,
+                                    playlist_row,
+                                } => p == &path && *playlist_row == Some((pl_ix, orig_ix)),
+                                ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => {
+                                    false
+                                }
+                            });
+                        let dragging_from =
+                            this.drag.as_ref().filter(|_| can_reorder).map(|d| d.from);
                         let indicator = this.drag.as_ref().filter(|_| can_reorder).and_then(|d| {
                             let (from, gap) = (d.from, d.gap?);
                             if gap == from || gap == from + 1 {
@@ -2595,7 +2680,9 @@ impl MusicPlayer {
                                                 .filter(|c| c.pl_ix == pl_ix)
                                                 .map(|c| c.visible_paths.clone())
                                             {
-                                                this.play_playlist(pl_ix, &paths, vis_ix, false, cx);
+                                                this.play_playlist(
+                                                    pl_ix, &paths, vis_ix, false, cx,
+                                                );
                                             }
                                         }))
                                         .child(
@@ -2605,13 +2692,17 @@ impl MusicPlayer {
                                                 .justify_center()
                                                 .group_hover(row_group.clone(), |s| s.opacity(0.))
                                                 .map(|d| match marker {
-                                                    Some(Icon::Play) => {
-                                                        d.child(playing_marker(anim_t, palette().accent))
+                                                    Some(Icon::Play) => d.child(playing_marker(
+                                                        anim_t,
+                                                        palette().accent,
+                                                    )),
+                                                    Some(m) => {
+                                                        d.child(icon(m, 14., palette().accent))
                                                     }
-                                                    Some(m) => d.child(icon(m, 14., palette().accent)),
-                                                    None => {
-                                                        d.child(SharedString::from(format!("{}", orig_ix + 1)))
-                                                    }
+                                                    None => d.child(SharedString::from(format!(
+                                                        "{}",
+                                                        orig_ix + 1
+                                                    ))),
                                                 }),
                                         )
                                         .child(
@@ -2624,9 +2715,17 @@ impl MusicPlayer {
                                                 .opacity(0.)
                                                 .group_hover(row_group.clone(), |s| s.opacity(1.))
                                                 .child(icon(
-                                                    if is_playing_now { Icon::Pause } else { Icon::Play },
+                                                    if is_playing_now {
+                                                        Icon::Pause
+                                                    } else {
+                                                        Icon::Play
+                                                    },
                                                     15.,
-                                                    if is_current { palette().accent } else { TEXT },
+                                                    if is_current {
+                                                        palette().accent
+                                                    } else {
+                                                        TEXT
+                                                    },
                                                 )),
                                         ),
                                 )
@@ -2657,20 +2756,30 @@ impl MusicPlayer {
                                                 .max_w_full()
                                                 .truncate()
                                                 .text_sm()
-                                                .text_color(rgb(if has_real_artist { MUTED } else { DIM }))
+                                                .text_color(rgb(if has_real_artist {
+                                                    MUTED
+                                                } else {
+                                                    DIM
+                                                }))
                                                 .when(has_real_artist, |el| {
                                                     el.hover(|s| s.text_color(rgb(TEXT)))
                                                         .on_mouse_down(
                                                             MouseButton::Left,
-                                                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                                            cx.listener(|_, _, _, cx| {
+                                                                cx.stop_propagation()
+                                                            }),
                                                         )
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            this.navigate(
-                                                                NavView::ArtistDetail(artist_key.clone()),
-                                                                cx,
-                                                            );
-                                                        }))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.navigate(
+                                                                    NavView::ArtistDetail(
+                                                                        artist_key.clone(),
+                                                                    ),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        ))
                                                 })
                                                 .child(display_artist),
                                         ),
@@ -2683,17 +2792,25 @@ impl MusicPlayer {
                                         .truncate()
                                         .text_sm()
                                         .text_color(rgb(if has_real_album { MUTED } else { DIM }))
-                                        .when_some(album_key.filter(|_| has_real_album), |el, ak| {
-                                            el.hover(|s| s.text_color(rgb(TEXT)))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                                )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                                                }))
-                                        })
+                                        .when_some(
+                                            album_key.filter(|_| has_real_album),
+                                            |el, ak| {
+                                                el.hover(|s| s.text_color(rgb(TEXT)))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(|_, _, _, cx| {
+                                                            cx.stop_propagation()
+                                                        }),
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.navigate(
+                                                            NavView::AlbumDetail(ak.clone()),
+                                                            cx,
+                                                        );
+                                                    }))
+                                            },
+                                        )
                                         .child(album_label),
                                 )
                                 .child(
@@ -2715,7 +2832,9 @@ impl MusicPlayer {
                                                 .rounded_full()
                                                 .when(!is_fav, |d| {
                                                     d.opacity(0.)
-                                                        .group_hover(row_group.clone(), |s| s.opacity(1.))
+                                                        .group_hover(row_group.clone(), |s| {
+                                                            s.opacity(1.)
+                                                        })
                                                 })
                                                 .hover(|s| s.bg(rgb(BUTTON)))
                                                 .child(icon(
@@ -2729,7 +2848,9 @@ impl MusicPlayer {
                                                 ))
                                                 .on_mouse_down(
                                                     MouseButton::Left,
-                                                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                                    cx.listener(|_, _, _, cx| {
+                                                        cx.stop_propagation()
+                                                    }),
                                                 )
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.stop_propagation();
@@ -2751,17 +2872,21 @@ impl MusicPlayer {
                                                 .child(icon(Icon::More, 16., MUTED))
                                                 .on_mouse_down(
                                                     MouseButton::Left,
-                                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.open_context_menu(
-                                                            ContextTarget::Library {
-                                                                path: more_path.clone(),
-                                                                playlist_row: Some((pl_ix, orig_ix)),
-                                                            },
-                                                            ev.position,
-                                                            cx,
-                                                        );
-                                                    }),
+                                                    cx.listener(
+                                                        move |this, ev: &MouseDownEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.open_context_menu(
+                                                                ContextTarget::Library {
+                                                                    path: more_path.clone(),
+                                                                    playlist_row: Some((
+                                                                        pl_ix, orig_ix,
+                                                                    )),
+                                                                },
+                                                                ev.position,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ),
                                                 )
                                                 .on_click(|_, _, cx| cx.stop_propagation()),
                                         ),
@@ -2826,24 +2951,26 @@ impl MusicPlayer {
         )
         .track_scroll(&self.library_scroll)
         .flex_1()
-        .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
-            if !can_reorder || !ev.drag(cx).reorderable {
-                return;
-            }
-            let from = ev.drag(cx).ix;
-            let drag = this.drag.get_or_insert(PlaylistDrag {
-                from,
-                gap: None,
-                pointer: ev.event.position,
-                list: ev.bounds,
-                last_frame: None,
-            });
-            drag.pointer = ev.event.position;
-            drag.list = ev.bounds;
-            this.context_menu = None;
-            this.update_drop_gap_for(row_count, &this.library_scroll.clone());
-            cx.notify();
-        }))
+        .on_drag_move(
+            cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
+                if !can_reorder || !ev.drag(cx).reorderable {
+                    return;
+                }
+                let from = ev.drag(cx).ix;
+                let drag = this.drag.get_or_insert(PlaylistDrag {
+                    from,
+                    gap: None,
+                    pointer: ev.event.position,
+                    list: ev.bounds,
+                    last_frame: None,
+                });
+                drag.pointer = ev.event.position;
+                drag.list = ev.bounds;
+                this.context_menu = None;
+                this.update_drop_gap_for(row_count, &this.library_scroll.clone());
+                cx.notify();
+            }),
+        )
         .on_drop(cx.listener(move |this, dragged: &DraggedTrack, _, cx| {
             if dragged.reorderable
                 && let Some(gap) = this.drag.take().and_then(|d| d.gap)
@@ -2937,7 +3064,8 @@ impl MusicPlayer {
                         });
                         let menu_here = menu_row == Some(ix);
                         let up_next_pos = this.up_next_queue.iter().position(|&id| id == track.id);
-                        let dragging_from = this.drag.as_ref().filter(|_| can_reorder).map(|d| d.from);
+                        let dragging_from =
+                            this.drag.as_ref().filter(|_| can_reorder).map(|d| d.from);
                         let indicator = this.drag.as_ref().filter(|_| can_reorder).and_then(|d| {
                             let (from, gap) = (d.from, d.gap?);
                             if gap == from || gap == from + 1 {
@@ -2967,10 +3095,8 @@ impl MusicPlayer {
                         let album_key = lib_entry
                             .filter(|lt| lt.album.is_some())
                             .map(library::album_key_for);
-                        let album_label: SharedString = track
-                            .album
-                            .clone()
-                            .unwrap_or_else(|| UNKNOWN_ALBUM.into());
+                        let album_label: SharedString =
+                            track.album.clone().unwrap_or_else(|| UNKNOWN_ALBUM.into());
                         let has_real_album = track.album.is_some();
                         let artist: SharedString = match &track.artist {
                             Some(artist) => artist.clone(),
@@ -3040,11 +3166,15 @@ impl MusicPlayer {
                                             .justify_center()
                                             .group_hover(row_group.clone(), |s| s.opacity(0.))
                                             .map(|d| match marker {
-                                                Some(Icon::Play) => {
-                                                    d.child(playing_marker(anim_t, palette().accent))
-                                                }
+                                                Some(Icon::Play) => d.child(playing_marker(
+                                                    anim_t,
+                                                    palette().accent,
+                                                )),
                                                 Some(m) => d.child(icon(m, 14., palette().accent)),
-                                                None => d.child(SharedString::from(format!("{}", ix + 1))),
+                                                None => d.child(SharedString::from(format!(
+                                                    "{}",
+                                                    ix + 1
+                                                ))),
                                             }),
                                     )
                                     .child(
@@ -3057,7 +3187,11 @@ impl MusicPlayer {
                                             .opacity(0.)
                                             .group_hover(row_group.clone(), |s| s.opacity(1.))
                                             .child(icon(
-                                                if is_playing_now { Icon::Pause } else { Icon::Play },
+                                                if is_playing_now {
+                                                    Icon::Pause
+                                                } else {
+                                                    Icon::Play
+                                                },
                                                 15.,
                                                 if is_current { palette().accent } else { TEXT },
                                             )),
@@ -3099,11 +3233,16 @@ impl MusicPlayer {
                                                 el.hover(|s| s.text_color(rgb(TEXT)))
                                                     .on_mouse_down(
                                                         MouseButton::Left,
-                                                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                                                        cx.listener(|_, _, _, cx| {
+                                                            cx.stop_propagation()
+                                                        }),
                                                     )
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        this.navigate(NavView::ArtistDetail(ark.clone()), cx);
+                                                        this.navigate(
+                                                            NavView::ArtistDetail(ark.clone()),
+                                                            cx,
+                                                        );
                                                     }))
                                             })
                                             .child(artist),
@@ -3161,12 +3300,17 @@ impl MusicPlayer {
                                             .justify_center()
                                             .rounded_full()
                                             .when(!is_fav, |d| {
-                                                d.opacity(0.)
-                                                    .group_hover(row_group.clone(), |s| s.opacity(1.))
+                                                d.opacity(0.).group_hover(row_group.clone(), |s| {
+                                                    s.opacity(1.)
+                                                })
                                             })
                                             .hover(|s| s.bg(rgb(BUTTON)))
                                             .child(icon(
-                                                if is_fav { Icon::HeartFilled } else { Icon::Heart },
+                                                if is_fav {
+                                                    Icon::HeartFilled
+                                                } else {
+                                                    Icon::Heart
+                                                },
                                                 16.,
                                                 if is_fav { palette().accent } else { MUTED },
                                             ))
@@ -3194,14 +3338,16 @@ impl MusicPlayer {
                                             .child(icon(Icon::More, 16., MUTED))
                                             .on_mouse_down(
                                                 MouseButton::Left,
-                                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_context_menu(
-                                                        ContextTarget::Queue(ix),
-                                                        ev.position,
-                                                        cx,
-                                                    );
-                                                }),
+                                                cx.listener(
+                                                    move |this, ev: &MouseDownEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.open_context_menu(
+                                                            ContextTarget::Queue(ix),
+                                                            ev.position,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ),
                                             )
                                             .on_click(|_, _, cx| cx.stop_propagation()),
                                     ),
@@ -3258,24 +3404,26 @@ impl MusicPlayer {
         )
         .track_scroll(&self.playlist_scroll)
         .flex_1()
-        .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
-            if !can_reorder || !ev.drag(cx).reorderable {
-                return;
-            }
-            let from = ev.drag(cx).ix;
-            let drag = this.drag.get_or_insert(PlaylistDrag {
-                from,
-                gap: None,
-                pointer: ev.event.position,
-                list: ev.bounds,
-                last_frame: None,
-            });
-            drag.pointer = ev.event.position;
-            drag.list = ev.bounds;
-            this.context_menu = None;
-            this.update_drop_gap();
-            cx.notify();
-        }))
+        .on_drag_move(
+            cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
+                if !can_reorder || !ev.drag(cx).reorderable {
+                    return;
+                }
+                let from = ev.drag(cx).ix;
+                let drag = this.drag.get_or_insert(PlaylistDrag {
+                    from,
+                    gap: None,
+                    pointer: ev.event.position,
+                    list: ev.bounds,
+                    last_frame: None,
+                });
+                drag.pointer = ev.event.position;
+                drag.list = ev.bounds;
+                this.context_menu = None;
+                this.update_drop_gap();
+                cx.notify();
+            }),
+        )
         .on_drop(cx.listener(move |this, dragged: &DraggedTrack, _, cx| {
             if can_reorder
                 && dragged.reorderable
@@ -3392,14 +3540,13 @@ impl MusicPlayer {
                 })
                 .child(separator())
                 .child(
-                    menu_row_el("pl-menu-icon", pl_icon.icon(), "Customize cover…", false).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    menu_row_el("pl-menu-icon", pl_icon.icon(), "Customize cover…", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.context_menu = None;
                             this.navigate(NavView::Playlist(pl_ix), cx);
                             this.picking_playlist_icon = Some(pl_ix);
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 )
                 .child(
                     menu_row_el("pl-menu-rename", Icon::Edit, "Rename", false).on_click(
@@ -3443,19 +3590,27 @@ impl MusicPlayer {
         let (path, title, artist, album_key, artist_key, queue_ix, playlist_row) = match &target {
             ContextTarget::Queue(ix) => {
                 let t = self.tracks.get(*ix)?;
-                let lib = self.library_by_path.get(&t.path).map(|&i| &self.library_tracks[i]);
+                let lib = self
+                    .library_by_path
+                    .get(&t.path)
+                    .map(|&i| &self.library_tracks[i]);
                 (
                     t.path.clone(),
                     t.title.clone(),
                     t.artist.clone(),
-                    lib.filter(|l| l.album.is_some()).map(library::album_key_for),
-                    lib.filter(|l| l.artist.is_some()).map(library::artist_key_for),
+                    lib.filter(|l| l.album.is_some())
+                        .map(library::album_key_for),
+                    lib.filter(|l| l.artist.is_some())
+                        .map(library::artist_key_for),
                     Some(*ix),
                     None,
                 )
             }
             ContextTarget::Library { path, playlist_row } => {
-                let lib = self.library_by_path.get(path).map(|&i| &self.library_tracks[i]);
+                let lib = self
+                    .library_by_path
+                    .get(path)
+                    .map(|&i| &self.library_tracks[i]);
                 let title = lib
                     .map(|l| l.title.clone())
                     .unwrap_or_else(|| crate::file_title(path).into());
@@ -3464,8 +3619,10 @@ impl MusicPlayer {
                     path.clone(),
                     title,
                     artist,
-                    lib.filter(|l| l.album.is_some()).map(library::album_key_for),
-                    lib.filter(|l| l.artist.is_some()).map(library::artist_key_for),
+                    lib.filter(|l| l.album.is_some())
+                        .map(library::album_key_for),
+                    lib.filter(|l| l.artist.is_some())
+                        .map(library::artist_key_for),
                     None,
                     *playlist_row,
                 )
@@ -3566,8 +3723,16 @@ impl MusicPlayer {
             .child(
                 menu_row_el(
                     "menu-fav",
-                    if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                    if is_fav { "Remove from Favorites" } else { "Add to Favorites" },
+                    if is_fav {
+                        Icon::HeartFilled
+                    } else {
+                        Icon::Heart
+                    },
+                    if is_fav {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    },
                     false,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3577,28 +3742,26 @@ impl MusicPlayer {
             );
 
         if album_key.is_some() || artist_key.is_some() {
-            body = body
-                .child(separator())
-                .when_some(album_key, |d, ak| {
-                    d.child(
-                        menu_row_el("menu-go-album", Icon::Disc, "Go to album", false).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.context_menu = None;
-                                this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                            }),
-                        ),
-                    )
-                })
-                .when_some(artist_key, |d, ark| {
-                    d.child(
-                        menu_row_el("menu-go-artist", Icon::Users, "Go to artist", false).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.context_menu = None;
-                                this.navigate(NavView::ArtistDetail(ark.clone()), cx);
-                            }),
-                        ),
-                    )
-                });
+            body =
+                body.child(separator())
+                    .when_some(album_key, |d, ak| {
+                        d.child(
+                            menu_row_el("menu-go-album", Icon::Disc, "Go to album", false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.navigate(NavView::AlbumDetail(ak.clone()), cx);
+                                })),
+                        )
+                    })
+                    .when_some(artist_key, |d, ark| {
+                        d.child(
+                            menu_row_el("menu-go-artist", Icon::Users, "Go to artist", false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.navigate(NavView::ArtistDetail(ark.clone()), cx);
+                                })),
+                        )
+                    });
         }
 
         // Add / toggle in ALL playlists (scrollable when you have many, with a
@@ -3746,8 +3909,8 @@ impl MusicPlayer {
             );
         }
 
-        let body = body
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+        let body =
+            body.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
 
         Some(
             deferred(
@@ -3847,10 +4010,7 @@ impl MusicPlayer {
                         n => format!("{n} channels"),
                     })
                     .unwrap_or_else(|| "—".into());
-                let duration = info
-                    .duration
-                    .map(format_time)
-                    .unwrap_or_else(|| "—".into());
+                let duration = info.duration.map(format_time).unwrap_or_else(|| "—".into());
                 let file_size = info
                     .file_size_bytes
                     .map(format_bytes)
@@ -3906,7 +4066,13 @@ impl MusicPlayer {
                         .py_1p5()
                         .border_b_1()
                         .border_color(Hsla::from(rgb(TRACK_BG)))
-                        .child(div().text_xs().text_color(rgb(MUTED)).flex_none().child(label))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .flex_none()
+                                .child(label),
+                        )
                         .child(
                             div()
                                 .text_sm()
@@ -3917,63 +4083,60 @@ impl MusicPlayer {
                         )
                 };
 
-                let hero = div()
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .pb_3()
-                    .child(
-                        div()
-                            .size(px(88.))
-                            .flex_none()
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .map(|d| match info.art.clone() {
-                                Some(cover) => d.child(
-                                    art(cover)
-                                        .size_full()
-                                        .rounded_lg()
-                                        .object_fit(ObjectFit::Cover),
-                                ),
-                                None => d
-                                    .bg(rgb(TRACK_BG))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(Icon::Music, 34., DIM)),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(info.title.clone()),
-                            )
-                            .when(!subtitle.is_empty(), |d| {
-                                d.child(
+                let hero =
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .pb_3()
+                        .child(
+                            div()
+                                .size(px(88.))
+                                .flex_none()
+                                .rounded_lg()
+                                .overflow_hidden()
+                                .map(|d| match info.art.clone() {
+                                    Some(cover) => d.child(
+                                        art(cover)
+                                            .size_full()
+                                            .rounded_lg()
+                                            .object_fit(ObjectFit::Cover),
+                                    ),
+                                    None => d
+                                        .bg(rgb(TRACK_BG))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(Icon::Music, 34., DIM)),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
                                     div()
-                                        .text_sm()
-                                        .text_color(rgb(MUTED))
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .truncate()
-                                        .child(subtitle),
+                                        .child(info.title.clone()),
                                 )
-                            })
-                            .child(
-                                div()
-                                    .pt_0p5()
-                                    .text_xs()
-                                    .text_color(rgb(p.accent))
-                                    .child(format!("{} · {} · {}", info.codec, bitrate, sample_rate)),
-                            ),
-                    );
+                                .when(!subtitle.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(MUTED))
+                                            .truncate()
+                                            .child(subtitle),
+                                    )
+                                })
+                                .child(div().pt_0p5().text_xs().text_color(rgb(p.accent)).child(
+                                    format!("{} · {} · {}", info.codec, bitrate, sample_rate),
+                                )),
+                        );
 
                 let audio_grid = div()
                     .flex()
@@ -4005,9 +4168,7 @@ impl MusicPlayer {
                     .when_some(info.genre.clone(), |d, v| d.child(meta_row("Genre", v)))
                     .child(meta_row(
                         "Lyrics",
-                        info.lyrics_source
-                            .clone()
-                            .unwrap_or_else(|| "None".into()),
+                        info.lyrics_source.clone().unwrap_or_else(|| "None".into()),
                     ));
 
                 let file_block = div()
@@ -4031,13 +4192,11 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                action_btn("info-edit", Icon::Edit, "Edit", false).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.open_tag_editor(edit_path.clone(), cx);
-                                    }),
-                                ),
-                            )
+                            .child(action_btn("info-edit", Icon::Edit, "Edit", false).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.open_tag_editor(edit_path.clone(), cx);
+                                }),
+                            ))
                             .child(
                                 action_btn("info-reveal", Icon::Folder, "Show in folder", false)
                                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -4247,12 +4406,7 @@ fn render_album_card(
         .rounded_lg()
         .overflow_hidden()
         .map(|d| match album.thumb.clone() {
-            Some(t) => d.child(
-                art(t)
-                    .size_full()
-                    .rounded_lg()
-                    .object_fit(ObjectFit::Cover),
-            ),
+            Some(t) => d.child(art(t).size_full().rounded_lg().object_fit(ObjectFit::Cover)),
             None => d
                 .bg(rgb(TRACK_BG))
                 .flex()
@@ -4307,7 +4461,13 @@ fn render_album_card(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(album.title.clone()),
         )
-        .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle))
+        .child(
+            div()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(subtitle),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }))
@@ -4323,7 +4483,11 @@ fn render_artist_card(
     let subtitle = format!(
         "{} {} · {} {}",
         artist.album_count,
-        if artist.album_count == 1 { "album" } else { "albums" },
+        if artist.album_count == 1 {
+            "album"
+        } else {
+            "albums"
+        },
         tracks_count,
         if tracks_count == 1 { "song" } else { "songs" }
     );
@@ -4348,12 +4512,9 @@ fn render_artist_card(
                 .rounded_lg()
                 .overflow_hidden()
                 .map(|d| match artist.thumb.clone() {
-                    Some(t) => d.child(
-                        art(t)
-                            .size_full()
-                            .rounded_lg()
-                            .object_fit(ObjectFit::Cover),
-                    ),
+                    Some(t) => {
+                        d.child(art(t).size_full().rounded_lg().object_fit(ObjectFit::Cover))
+                    }
                     None => d
                         .bg(rgb(TRACK_BG))
                         .flex()
@@ -4376,7 +4537,13 @@ fn render_artist_card(
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(artist.name.clone()),
                 )
-                .child(div().truncate().text_xs().text_color(rgb(MUTED)).child(subtitle)),
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(subtitle),
+                ),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::ArtistDetail(key.clone()), cx);
@@ -4522,12 +4689,16 @@ pub(crate) fn name_field(
                 l.origin_x = f32::from(bounds.origin.x);
                 l.top = f32::from(bounds.top());
                 l.bottom = f32::from(bounds.bottom());
-                l.scroll = if !focused { 0. } else { scroll_to_caret(
-                    l.scroll,
-                    caret_x,
-                    f32::from(line.width),
-                    f32::from(bounds.size.width),
-                ) };
+                l.scroll = if !focused {
+                    0.
+                } else {
+                    scroll_to_caret(
+                        l.scroll,
+                        caret_x,
+                        f32::from(line.width),
+                        f32::from(bounds.size.width),
+                    )
+                };
                 let x0 = bounds.origin.x - px(l.scroll);
                 let glyph_h = font_size * 1.3;
                 let top = bounds.origin.y + (bounds.size.height - glyph_h) / 2.;
@@ -4679,7 +4850,13 @@ fn empty_placeholder(glyph: Icon, title: &str, hint: &str) -> AnyElement {
                 .child(title.to_string()),
         )
         .when(!hint.is_empty(), |d| {
-            d.child(div().text_sm().text_center().max_w(px(400.)).child(hint.to_string()))
+            d.child(
+                div()
+                    .text_sm()
+                    .text_center()
+                    .max_w(px(400.))
+                    .child(hint.to_string()),
+            )
         })
         .into_any_element()
 }
