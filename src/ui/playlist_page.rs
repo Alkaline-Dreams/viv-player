@@ -521,7 +521,8 @@ impl MusicPlayer {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .w(px(110.))
+                                    .w(px(scaled(126.)))
+                                    .whitespace_nowrap()
                                     .flex_none()
                                     .text_xs()
                                     .text_color(rgb(MUTED))
@@ -563,7 +564,8 @@ impl MusicPlayer {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .w(px(110.))
+                                    .w(px(scaled(126.)))
+                                    .whitespace_nowrap()
                                     .flex_none()
                                     .text_xs()
                                     .text_color(rgb(MUTED))
@@ -652,7 +654,8 @@ impl MusicPlayer {
                                     .gap_1p5()
                                     .child(
                                         div()
-                                            .w(px(110.))
+                                            .w(px(scaled(126.)))
+                                            .whitespace_nowrap()
                                             .flex_none()
                                             .text_xs()
                                             .text_color(rgb(MUTED))
