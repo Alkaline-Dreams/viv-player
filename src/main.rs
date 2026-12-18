@@ -35,7 +35,7 @@ use gpui::{
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
     PathPromptOptions, Pixels, Point, Rgba, ScrollEvent, ScrollHandle, SharedString, Stateful,
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, canvas, div, 
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
+    point, prelude::*, px, relative, rgb, size,
 };
 use gpui_platform::application;
 
@@ -4005,6 +4005,9 @@ impl MusicPlayer {
         };
 
         let anim = &self.lyrics_anim;
+        // Lines fade out themselves near the top and bottom. A tinted overlay
+        // would show as a band against the moving backdrop.
+        let fade = LYRIC_EDGE_FADE * ui_scale();
 
         let list = div()
             .id("lyrics")
@@ -4054,6 +4057,7 @@ impl MusicPlayer {
                             .line_height(relative(1.3))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(with_alpha(TEXT, base))
+                            .opacity(anim.line_opacity(i, fade))
                             .cursor_pointer()
                             .when(emphasis < 0.5, |d| {
                                 d.hover(|s| s.text_color(with_alpha(TEXT, LYRIC_ALPHA_HOVER)))
@@ -4097,7 +4101,7 @@ impl MusicPlayer {
             }
             Lyrics::Plain(lines) => {
                 let plain_size = (self.settings.lyrics_size.plain_px() * ui_scale()).round();
-                list.py(px(LYRIC_EDGE_FADE)).children(
+                list.py(px(fade)).children(
                     lines.iter().enumerate().map(move |(i, line)| {
                         div()
                             .id(("lyric", i))
@@ -4106,25 +4110,11 @@ impl MusicPlayer {
                             .line_height(relative(1.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(with_alpha(TEXT, 0.85))
+                            .opacity(anim.line_opacity(i, fade))
                             .child(if line.is_empty() { " ".to_string() } else { line.clone() })
                     }),
                 )
             }
-        };
-
-        let edge_tint = self.lyrics_bg.edge_tint();
-        let edge = |top: bool| {
-            let mut dark = edge_tint;
-            dark.a = 0.62;
-            let mut clear = edge_tint;
-            clear.a = 0.0;
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(px(LYRIC_EDGE_FADE))
-                .map(|d| if top { d.top_0() } else { d.bottom_0() })
-                .bg(linear_gradient(if top { 180. } else { 0. }, linear_color_stop(dark, 0.), linear_color_stop(clear, 1.)))
         };
 
         let content = div()
@@ -4143,15 +4133,7 @@ impl MusicPlayer {
                     .text_color(with_alpha(TEXT, 0.55))
                     .child(label),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(list)
-                    .child(edge(true))
-                    .child(edge(false)),
-            )
+            .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
 
         wrap(content)

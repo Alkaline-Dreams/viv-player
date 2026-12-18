@@ -27,8 +27,21 @@ pub struct LyricsStep {
     pub scrolled: bool,
 }
 
-pub struct LyricsAnim {
-    pub scroll: ScrollHandle,
+/// Opacity of a line spanning `top..bottom` in a view `view_h` tall (both
+/// measured from the view's top edge). It eases to 0 over `fade` pixels, so a
+/// line is invisible by the time the view's edge would cut through it.
+pub fn edge_opacity(top: f32, bottom: f32, view_h: f32, fade: f32) -> f32 {
+    // A line too tall to clear both edges would never be readable: give it
+    // only the room it has, down to no fade at all.
+    let fade = fade.min((view_h - (bottom - top)) / 2.);
+    if fade <= 0. {
+        return 1.;
+    }
+    let t = (top.min(view_h - bottom) / fade).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+pub struct LyricsAnim {    pub scroll: ScrollHandle,
     /// The highlighted line.
     current: Option<usize>,
     /// Per-line highlight amount, 0..=1.
@@ -48,6 +61,17 @@ pub struct LyricsAnim {
 }
 
 impl LyricsAnim {
+    /// How visible line `ix` is at the current scroll position, given the
+    /// fade at the top and bottom of the view.
+    pub fn line_opacity(&self, ix: usize, fade: f32) -> f32 {
+        let view = self.scroll.bounds();
+        let Some(line) = self.scroll.bounds_for_item(ix) else {
+            return 1.; // not laid out yet
+        };
+        let top = f32::from(line.top() - view.top() + self.scroll.offset().y);
+        let height = f32::from(line.size.height);
+        edge_opacity(top, top + height, f32::from(view.size.height), fade)
+    }
     pub fn new() -> Self {
         Self {
             scroll: ScrollHandle::new(),
@@ -213,5 +237,32 @@ impl LyricsAnim {
             f32::from(item.top() - viewport.top()) + f32::from(item.size.height) / 2.;
         let max = f32::from(self.scroll.max_offset().y).max(0.);
         Some((item_center - view_h * ANCHOR).clamp(0., max))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_fade_out_before_the_edge_cuts_them() {
+        let at = |top: f32| edge_opacity(top, top + 40., 600., 56.);
+        // Clear of both edges: untouched.
+        assert_eq!(at(56.), 1.);
+        assert_eq!(at(300.), 1.);
+        assert_eq!(at(600. - 40. - 56.), 1.);
+        // Touching or past an edge: gone.
+        assert_eq!(at(0.), 0.);
+        assert_eq!(at(-20.), 0.);
+        assert_eq!(at(560.), 0.);
+        assert_eq!(at(700.), 0.);
+        // In between it falls steadily, the same at both ends.
+        assert!(at(14.) < at(28.) && at(28.) < at(42.));
+        assert!((at(28.) - at(600. - 40. - 28.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_line_taller_than_the_view_stays_visible() {
+        assert_eq!(edge_opacity(-100., 900., 600., 56.), 1.);
     }
 }

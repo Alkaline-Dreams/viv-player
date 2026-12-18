@@ -281,22 +281,6 @@ impl LyricsBgState {
         self.speed > 0.0 || self.prev.is_some()
     }
 
-    /// Dark-adapted edge fade colour matching the active backdrop's bottom tone.
-    pub fn edge_tint(&self) -> Hsla {
-        let curr = self.current.base_bottom;
-        if let Some(prev) = &self.prev {
-            let m = smoothstep(self.mix);
-            hsla(
-                curr.h,
-                prev.base_bottom.s + (curr.s - prev.base_bottom.s) * m,
-                prev.base_bottom.l + (curr.l - prev.base_bottom.l) * m,
-                1.0,
-            )
-        } else {
-            curr
-        }
-    }
-
     /// Build the full-bleed GPU backdrop element to place behind the lyrics.
     pub fn render(&self) -> AnyElement {
         let phase = self.phase;
