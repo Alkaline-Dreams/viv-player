@@ -24,6 +24,8 @@ impl MusicPlayer {
     }
 
     pub(crate) fn invalidate_search_cache(&mut self) {
+        // Songs that drop out of sight shouldn't stay selected.
+        self.selection.clear();
         self.view_cache.songs_dirty = true;
         self.view_cache.albums_filter_dirty = true;
         self.view_cache.artists_filter_dirty = true;

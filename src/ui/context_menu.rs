@@ -1,7 +1,10 @@
 //! Right-click menus.
 
+use std::path::PathBuf;
+
 use gpui::{
-    AnyElement, ClipboardItem, Context, Hsla, anchored, deferred, div, prelude::*, px, rgb,
+    AnyElement, ClipboardItem, Context, Div, Hsla, Pixels, Point, SharedString, Stateful, anchored,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -9,6 +12,7 @@ use crate::{
         MusicPlayer,
         state::{ContextTarget, NavView},
     },
+    format::format_count,
     library,
     settings::palette,
     theme::{BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled},
@@ -24,7 +28,6 @@ impl MusicPlayer {
         let menu = self.context_menu.as_ref()?;
         let target = menu.target.clone();
         let position = menu.position;
-        let separator = || div().h(px(1.)).mx_2().my_1().bg(rgb(TRACK_BG));
 
         if let ContextTarget::SidebarPlaylist(pl_ix) = target {
             let pl = self.library_store.playlists.get(pl_ix)?;
@@ -32,18 +35,7 @@ impl MusicPlayer {
             let paths_shuffle = pl.tracks.clone();
             let paths_queue = pl.tracks.clone();
             let body =
-                div()
-                    .id("context-menu")
-                    .occlude()
-                    .min_w(px(scaled(215.)))
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(Hsla::from(rgb(TRACK_BG)))
-                    .rounded(px(CORNER))
-                    .shadow_lg()
+                menu_box()
                     .when(!paths_play.is_empty(), |d| {
                         d.child(
                             menu_row_el("pl-menu-play", "Play", false).on_click(cx.listener(
@@ -101,19 +93,13 @@ impl MusicPlayer {
                                 this.delete_playlist(pl_ix, cx);
                             },
                         )),
-                    )
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+                    );
+            return Some(Self::float_menu(body, position, cx));
+        }
 
-            return Some(
-                deferred(
-                    anchored()
-                        .position(position)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(body),
-                )
-                .with_priority(1)
-                .into_any_element(),
-            );
+        if target == ContextTarget::Selected {
+            let body = self.render_selection_menu(cx)?;
+            return Some(Self::float_menu(body, position, cx));
         }
 
         let (path, album_key, artist_key, queue_ix, playlist_row) = match &target {
@@ -148,7 +134,7 @@ impl MusicPlayer {
                     *playlist_row,
                 )
             }
-            ContextTarget::SidebarPlaylist(_) => unreachable!(),
+            ContextTarget::Selected | ContextTarget::SidebarPlaylist(_) => unreachable!(),
         };
 
         let is_playing_this = match queue_ix {
@@ -174,21 +160,9 @@ impl MusicPlayer {
         let edit_path = path.clone();
         let reveal_path = path.clone();
         let copy_path = path.clone();
-        let new_pl_path = path.clone();
 
         let mut body =
-            div()
-                .id("context-menu")
-                .occlude()
-                .min_w(px(scaled(230.)))
-                .p_1()
-                .flex()
-                .flex_col()
-                .bg(rgb(PANEL))
-                .border_1()
-                .border_color(Hsla::from(rgb(TRACK_BG)))
-                .rounded(px(CORNER))
-                .shadow_lg()
+            menu_box()
                 .child(
                     menu_row_el("menu-play", play_label, false).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -262,72 +236,11 @@ impl MusicPlayer {
                 });
         }
 
-        // Add / toggle in ALL playlists (scrollable when you have many, with a
-        // checkmark showing which playlists already contain this song).
-        body = body.child(separator());
-        if !self.library_store.playlists.is_empty() {
-            let p_acc = palette().accent;
-            let mut pl_scroll = div()
-                .id("menu-playlists-scroll")
-                .max_h(px(scaled(184.)))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
-            let mut any_row = false;
-            for (pl_ix, pl) in self.library_store.playlists.iter().enumerate() {
-                if playlist_row.is_some_and(|(cur_pl, _)| cur_pl == pl_ix) {
-                    continue;
-                }
-                any_row = true;
-                let in_pl = pl.tracks.contains(&path);
-                let pl_name = if pl.name.is_empty() {
-                    "Untitled".to_string()
-                } else {
-                    pl.name.clone()
-                };
-                let toggle_path = path.clone();
-                let row = div()
-                    .id(("menu-add-pl", pl_ix))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_3()
-                    .h(px(scaled(32.)))
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(rgb(TEXT))
-                    .hover(|s| s.bg(rgb(BUTTON)))
-                    .child(div().flex_1().min_w_0().truncate().child(pl_name))
-                    .when(in_pl, |d| d.child(icon(Icon::Check, 15., p_acc)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.context_menu = None;
-                        this.toggle_path_in_playlist(pl_ix, toggle_path.clone(), cx);
-                    }));
-                pl_scroll = pl_scroll.child(row);
-            }
-            if any_row {
-                body = body
-                    .child(
-                        div()
-                            .px_3()
-                            .pt_1()
-                            .pb_0p5()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child("Add to playlist"),
-                    )
-                    .child(pl_scroll);
-            }
-        }
-        body = body.child(
-            menu_row_el("menu-new-pl", "New playlist", false).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.context_menu = None;
-                    this.create_playlist(Some(vec![new_pl_path.clone()]), cx);
-                },
-            )),
+        body = self.add_playlist_rows(
+            body.child(separator()),
+            std::slice::from_ref(&path),
+            playlist_row.map(|(pl_ix, _)| pl_ix),
+            cx,
         );
 
         body = body
@@ -398,18 +311,207 @@ impl MusicPlayer {
             );
         }
 
-        let body =
-            body.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+        Some(Self::float_menu(body, position, cx))
+    }
 
+    /// The menu for several selected songs.
+    fn render_selection_menu(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return None;
+        }
+        let in_queue = self.nav == NavView::Queue;
+        let open_playlist = match self.nav {
+            NavView::Playlist(ix) => Some(ix),
+            _ => None,
+        };
+        let all_favorites = paths
+            .iter()
+            .all(|p| self.library_store.favorites.contains(p));
+
+        let body =
+            menu_box()
+                .child(menu_label(format!(
+                    "{} selected",
+                    format_count(paths.len(), "song")
+                )))
+                .when(!in_queue, |d| {
+                    d.child(
+                        menu_row_el("menu-play", "Play", false).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.context_menu = None;
+                                this.play_paths(this.selected_paths(), cx);
+                            },
+                        )),
+                    )
+                })
+                .child(
+                    menu_row_el("menu-play-next", "Play next", false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.context_menu = None;
+                            this.play_selection_next(cx);
+                        },
+                    )),
+                )
+                .when(!in_queue, |d| {
+                    d.child(menu_row_el("menu-enqueue", "Add to queue", false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.context_menu = None;
+                            this.enqueue_paths(this.selected_paths(), cx);
+                        }),
+                    ))
+                })
+                .child(
+                    menu_row_el(
+                        "menu-fav",
+                        if all_favorites {
+                            "Remove from favorites"
+                        } else {
+                            "Add to favorites"
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.set_favorites(&this.selected_paths(), !all_favorites, cx);
+                    })),
+                )
+                .child(separator());
+        let body = self.add_playlist_rows(body, &paths, open_playlist, cx);
+
+        let remove = if in_queue {
+            "Remove from queue"
+        } else if open_playlist.is_some() {
+            "Remove from playlist"
+        } else {
+            return Some(body);
+        };
         Some(
-            deferred(
-                anchored()
-                    .position(position)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(body),
-            )
-            .with_priority(1)
-            .into_any_element(),
+            body.child(separator())
+                .child(
+                    menu_row_el("menu-remove", remove, true).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.context_menu = None;
+                            this.remove_selection(cx);
+                        },
+                    )),
+                ),
         )
     }
+
+    /// Every playlist but the open one, checked if it has all of `paths`,
+    /// and "New playlist". The list scrolls when there are many.
+    fn add_playlist_rows(
+        &self,
+        body: Stateful<Div>,
+        paths: &[PathBuf],
+        open_playlist: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let others: Vec<_> = self
+            .library_store
+            .playlists
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| open_playlist != Some(*ix))
+            .map(|(pl_ix, pl)| {
+                let has_all = paths.iter().all(|p| pl.tracks.contains(p));
+                let name = if pl.name.is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    pl.name.clone()
+                };
+                let paths = paths.to_vec();
+                div()
+                    .id(("menu-add-pl", pl_ix))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .h(px(scaled(32.)))
+                    .rounded(px(CORNER))
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(rgb(TEXT))
+                    .hover(|s| s.bg(rgb(BUTTON)))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .when(has_all, |d| {
+                        d.child(icon(Icon::Check, 15., palette().accent))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.toggle_paths_in_playlist(pl_ix, paths.clone(), cx);
+                    }))
+            })
+            .collect();
+        let new_playlist = paths.to_vec();
+        body.when(!others.is_empty(), |d| {
+            d.child(menu_label("Add to playlist")).child(
+                div()
+                    .id("menu-playlists-scroll")
+                    .max_h(px(scaled(184.)))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(others),
+            )
+        })
+        .child(
+            menu_row_el("menu-new-pl", "New playlist", false).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.context_menu = None;
+                    this.create_playlist(Some(new_playlist.clone()), cx);
+                },
+            )),
+        )
+    }
+
+    /// Put a menu at the pointer, above everything else, until a click
+    /// lands outside it.
+    fn float_menu(
+        body: Stateful<Div>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body =
+            body.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+        deferred(
+            anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(body),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+}
+
+fn menu_box() -> Stateful<Div> {
+    div()
+        .id("context-menu")
+        .occlude()
+        .min_w(px(scaled(230.)))
+        .p_1()
+        .flex()
+        .flex_col()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(Hsla::from(rgb(TRACK_BG)))
+        .rounded(px(CORNER))
+        .shadow_lg()
+}
+
+fn menu_label(text: impl Into<SharedString>) -> Div {
+    div()
+        .px_3()
+        .pt_1()
+        .pb_0p5()
+        .text_xs()
+        .text_color(rgb(MUTED))
+        .child(text.into())
+}
+
+fn separator() -> Div {
+    div().h(px(1.)).mx_2().my_1().bg(rgb(TRACK_BG))
 }

@@ -173,6 +173,7 @@ impl MusicPlayer {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let target = self.menu_target(target);
         self.context_menu = Some(ContextMenu { target, position });
         cx.notify();
     }

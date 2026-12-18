@@ -10,8 +10,9 @@ use gpui::{
 use crate::{
     actions::{
         CloseMenu, CycleRepeat, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings,
-        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, ToggleFavorite, ToggleLyrics,
-        ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
+        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite,
+        ToggleLyrics, ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown,
+        VolumeUp,
     },
     app::{
         MusicPlayer,
@@ -60,6 +61,7 @@ impl Render for MusicPlayer {
             self.settings.window_bounds = Some(wb);
         }
         self.ensure_view_cache();
+        self.sync_selection();
         self.step_lyrics(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
@@ -149,6 +151,11 @@ impl Render for MusicPlayer {
                     this.focus_search(window, cx);
                 }
             }))
+            .on_action(cx.listener(move |this, _: &SelectAll, _, cx| {
+                if shortcuts_free {
+                    this.select_all(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseMenu, _, cx| {
                 if let Some(ActiveInput::PlaylistName(ix)) = this.active_input {
                     this.finish_playlist_rename(ix);
@@ -161,6 +168,13 @@ impl Render for MusicPlayer {
                 if this.color_picker.is_some() {
                     this.close_color_picker(cx);
                     return;
+                }
+                let nothing_open = this.context_menu.is_none()
+                    && this.info_modal.is_none()
+                    && this.picking_playlist_icon.is_none()
+                    && !this.show_settings;
+                if nothing_open {
+                    this.selection.clear();
                 }
                 this.picking_playlist_icon = None;
                 this.lyrics_sync_open = false;

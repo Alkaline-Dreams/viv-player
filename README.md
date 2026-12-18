@@ -31,12 +31,15 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | M | Mute / unmute |
 | F | Favorite / unfavorite current track |
 | I | Song info (codec, bitrate, sample rate, tags) |
+| Ctrl+click | Select a song, or deselect it |
+| Shift+click | Select every song from the last one clicked |
+| Ctrl+A | Select the whole list |
 | Ctrl+F or / | Search library |
 | Q | Playback queue |
 | L | Lyrics view |
 | S / R | Shuffle / repeat |
 | Ctrl+, | Settings |
-| Escape | Clear search / close menu |
+| Escape | Clear search / close menu / deselect songs |
 | Ctrl+Q | Quit |
 
 Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the same name next to the song.

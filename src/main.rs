@@ -21,8 +21,9 @@ use gpui_platform::application;
 use crate::{
     actions::{
         CloseMenu, CycleRepeat, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings,
-        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, ToggleFavorite, ToggleLyrics,
-        ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
+        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite,
+        ToggleLyrics, ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown,
+        VolumeUp,
     },
     app::MusicPlayer,
     settings::Settings,
@@ -48,6 +49,7 @@ fn main() {
             KeyBinding::new("q", ToggleQueue, Some("MusicPlayer")),
             KeyBinding::new("ctrl-f", FocusSearch, Some("MusicPlayer")),
             KeyBinding::new("/", FocusSearch, Some("MusicPlayer")),
+            KeyBinding::new("ctrl-a", SelectAll, Some("MusicPlayer")),
             KeyBinding::new("escape", CloseMenu, Some("MusicPlayer")),
             KeyBinding::new("s", ToggleShuffle, Some("MusicPlayer")),
             KeyBinding::new("r", CycleRepeat, Some("MusicPlayer")),

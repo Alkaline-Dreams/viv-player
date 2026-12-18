@@ -19,16 +19,24 @@ use crate::{
     tags::metadata,
 };
 
-pub(crate) fn shifted_index(ix: usize, from: usize, to: usize) -> usize {
-    if ix == from {
-        to
-    } else if from < ix && ix <= to {
-        ix - 1
-    } else if to <= ix && ix < from {
-        ix + 1
-    } else {
-        ix
-    }
+/// The order of `len` rows after the `picked` ones move together to `gap`:
+/// entry `n` is the old place of the row that ends up at `n`.
+pub(crate) fn moved_order(len: usize, picked: &[usize], gap: usize) -> Vec<usize> {
+    let gap = gap.min(len);
+    let mut moving: Vec<usize> = picked.iter().copied().filter(|&ix| ix < len).collect();
+    moving.sort_unstable();
+    moving.dedup();
+    let stays = |ix: &usize| moving.binary_search(ix).is_err();
+    let mut order: Vec<usize> = (0..gap).filter(stays).collect();
+    let after: Vec<usize> = (gap..len).filter(stays).collect();
+    order.extend(moving);
+    order.extend(after);
+    order
+}
+
+pub(crate) fn reorder<T>(items: &mut Vec<T>, order: &[usize]) {
+    let mut old: Vec<Option<T>> = items.drain(..).map(Some).collect();
+    items.extend(order.iter().filter_map(|&ix| old[ix].take()));
 }
 
 pub(crate) fn this_queue_matches<'a>(
@@ -189,6 +197,11 @@ impl MusicPlayer {
         {
             self.play_playlist(pl_ix, &paths, 0, shuffle, cx);
         }
+    }
+
+    /// Play just these songs, replacing the queue.
+    pub(crate) fn play_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.replace_queue_and_play(paths, 0, false, QueueSource::None, cx);
     }
 
     pub(crate) fn play_single_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -581,18 +594,49 @@ impl MusicPlayer {
         cx.notify();
     }
 
-    pub(crate) fn move_track(&mut self, from: usize, gap: usize, cx: &mut Context<Self>) {
-        let len = self.tracks.len();
-        if from >= len || gap > len || gap == from || gap == from + 1 {
+    fn move_track(&mut self, from: usize, gap: usize, cx: &mut Context<Self>) {
+        self.move_tracks(&[from], gap, cx);
+    }
+
+    /// Move queue entries, together, to the gap before entry `gap`.
+    pub(crate) fn move_tracks(&mut self, picked: &[usize], gap: usize, cx: &mut Context<Self>) {
+        let order = moved_order(self.tracks.len(), picked, gap);
+        if order.is_sorted() {
             return;
         }
-        let to = if gap > from { gap - 1 } else { gap };
-        let mut track = self.tracks.remove(from);
-        track.transient = false;
-        self.tracks.insert(to, track);
-        self.current = self.current.map(|c| shifted_index(c, from, to));
+        for &ix in picked {
+            if let Some(track) = self.tracks.get_mut(ix) {
+                track.transient = false;
+            }
+        }
+        reorder(&mut self.tracks, &order);
+        self.current = self
+            .current
+            .and_then(|c| order.iter().position(|&ix| ix == c));
         self.context_menu = None;
         cx.notify();
+    }
+
+    /// The queue entries the search box lets through.
+    pub(crate) fn visible_queue_indices(&self) -> Vec<usize> {
+        let query = self.search_query.trim().to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let has = |text: &Option<gpui::SharedString>, term: &str| {
+            text.as_ref()
+                .is_some_and(|t| t.to_lowercase().contains(term))
+        };
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                terms.iter().all(|term| {
+                    t.title.to_lowercase().contains(term)
+                        || has(&t.artist, term)
+                        || has(&t.album, term)
+                })
+            })
+            .map(|(ix, _)| ix)
+            .collect()
     }
 }
 
@@ -601,21 +645,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shifted_index_tracks_items() {
-        for len in 1..7 {
-            for from in 0..len {
-                for to in 0..len {
-                    let mut v: Vec<usize> = (0..len).collect();
-                    let item = v.remove(from);
-                    v.insert(to, item);
-                    for ix in 0..len {
-                        assert_eq!(
-                            v[shifted_index(ix, from, to)],
-                            ix,
-                            "len {len}, move {from}->{to}, index {ix}"
-                        );
-                    }
-                }
+    fn moving_one_row_puts_it_in_the_gap() {
+        assert_eq!(moved_order(5, &[1], 4), [0, 2, 3, 1, 4]);
+        assert_eq!(moved_order(5, &[3], 0), [3, 0, 1, 2, 4]);
+        // Either side of itself is where it already is.
+        assert!(moved_order(5, &[2], 2).is_sorted());
+        assert!(moved_order(5, &[2], 3).is_sorted());
+    }
+
+    #[test]
+    fn moving_several_rows_keeps_their_order() {
+        assert_eq!(moved_order(6, &[4, 0], 3), [1, 2, 0, 4, 3, 5]);
+        assert_eq!(moved_order(6, &[1, 2, 5], 6), [0, 3, 4, 1, 2, 5]);
+        assert_eq!(moved_order(6, &[4, 5], 0), [4, 5, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn moving_rows_never_loses_any() {
+        let len = 6;
+        for mask in 0..1usize << len {
+            let picked: Vec<usize> = (0..len).filter(|ix| mask >> ix & 1 == 1).collect();
+            for gap in 0..=len {
+                let mut items: Vec<usize> = (0..len).collect();
+                reorder(&mut items, &moved_order(len, &picked, gap));
+                items.sort_unstable();
+                assert_eq!(items, (0..len).collect::<Vec<_>>());
             }
         }
     }

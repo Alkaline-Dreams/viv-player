@@ -7,7 +7,7 @@ use gpui::{Context, Window};
 use crate::{
     app::{
         MusicPlayer,
-        queue::shifted_index,
+        queue::{moved_order, reorder},
         state::{ActiveInput, NavView, QueueSource},
     },
     library::{PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UserPlaylist},
@@ -163,26 +163,27 @@ impl MusicPlayer {
         }
     }
 
-    /// Toggle whether `path` is present in playlist `pl_ix` (adds if absent,
-    /// removes if already present). Used by the right-click playlist list.
-    pub(crate) fn toggle_path_in_playlist(
+    /// Add the songs the playlist doesn't have yet. If it has them all, take
+    /// them out instead. Used by the right-click playlist list.
+    pub(crate) fn toggle_paths_in_playlist(
         &mut self,
         pl_ix: usize,
-        path: PathBuf,
+        paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(existing_ix) = self
-            .library_store
-            .playlists
-            .get(pl_ix)
-            .and_then(|pl| pl.tracks.iter().rposition(|p| p == &path))
-        else {
-            self.add_path_to_playlist(pl_ix, path, cx);
-            return;
+        let place = |this: &Self, path: &PathBuf| {
+            let pl = this.library_store.playlists.get(pl_ix)?;
+            pl.tracks.iter().rposition(|p| p == path)
         };
-        self.remove_from_user_playlist(pl_ix, existing_ix, cx);
+        let has_all = paths.iter().all(|p| place(self, p).is_some());
+        for path in paths {
+            match place(self, &path) {
+                Some(row) if has_all => self.remove_from_user_playlist(pl_ix, row, cx),
+                None if !has_all => self.add_path_to_playlist(pl_ix, path, cx),
+                _ => {}
+            }
+        }
     }
-
     pub(crate) fn remove_from_user_playlist(
         &mut self,
         pl_ix: usize,
@@ -195,6 +196,10 @@ impl MusicPlayer {
             let removed = pl.tracks.remove(row_ix);
             self.library_dirty = true;
             self.invalidate_playlist_cache();
+            if self.nav == NavView::Playlist(pl_ix) {
+                self.selection
+                    .renumber(|ix| (ix != row_ix).then(|| if ix > row_ix { ix - 1 } else { ix }));
+            }
             if self.queue_source == QueueSource::Playlist(pl_ix) {
                 self.remove_live_queue_path(&removed);
             }
@@ -202,10 +207,11 @@ impl MusicPlayer {
         }
     }
 
-    pub(crate) fn move_user_playlist_track(
+    /// Move songs, together, to the gap before row `gap`.
+    pub(crate) fn move_user_playlist_tracks(
         &mut self,
         pl_ix: usize,
-        from: usize,
+        picked: &[usize],
         gap: usize,
         cx: &mut Context<Self>,
     ) {
@@ -213,21 +219,23 @@ impl MusicPlayer {
             return;
         };
         let len = pl.tracks.len();
-        if from >= len || gap > len || gap == from || gap == from + 1 {
+        let order = moved_order(len, picked, gap);
+        if order.is_sorted() {
             return;
         }
-        let to = if gap > from { gap - 1 } else { gap };
-        let item = pl.tracks.remove(from);
-        pl.tracks.insert(to, item);
+        reorder(&mut pl.tracks, &order);
         self.library_dirty = true;
         self.invalidate_playlist_cache();
+        let new_place = |old: usize| order.iter().position(|&ix| ix == old);
+        if self.nav == NavView::Playlist(pl_ix) {
+            self.selection.renumber(new_place);
+        }
         if self.queue_source == QueueSource::Playlist(pl_ix)
             && self.tracks.len() == len
             && !self.tracks.iter().any(|t| t.transient)
         {
-            let q_item = self.tracks.remove(from);
-            self.tracks.insert(to, q_item);
-            self.current = self.current.map(|c| shifted_index(c, from, to));
+            reorder(&mut self.tracks, &order);
+            self.current = self.current.and_then(new_place);
         }
         cx.notify();
     }

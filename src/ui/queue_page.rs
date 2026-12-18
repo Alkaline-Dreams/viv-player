@@ -1,13 +1,14 @@
 //! The Queue view.
 
 use gpui::{
-    AnyElement, Context, DragMoveEvent, MouseButton, MouseDownEvent, Point, ScrollEvent,
-    SharedString, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, ClickEvent, Context, DragMoveEvent, MouseButton, MouseDownEvent, Point,
+    ScrollEvent, SharedString, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
     app::{
         MusicPlayer,
+        selection::RowKey,
         state::{ContextTarget, NavView, PlaylistDrag, ScrollTarget},
     },
     format::format_time,
@@ -32,29 +33,8 @@ impl MusicPlayer {
             );
         }
 
-        let query = self.search_query.trim().to_lowercase();
-        let can_reorder = query.is_empty();
-        let visible_indices: Vec<usize> = if can_reorder {
-            (0..self.tracks.len()).collect()
-        } else {
-            let terms: Vec<&str> = query.split_whitespace().collect();
-            self.tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    terms.iter().all(|term| {
-                        t.title.to_lowercase().contains(term)
-                            || t.artist
-                                .as_ref()
-                                .is_some_and(|a| a.to_lowercase().contains(term))
-                            || t.album
-                                .as_ref()
-                                .is_some_and(|a| a.to_lowercase().contains(term))
-                    })
-                })
-                .map(|(i, _)| i)
-                .collect()
-        };
+        let can_reorder = self.search_query.trim().is_empty();
+        let visible_indices = self.visible_queue_indices();
 
         if visible_indices.is_empty() {
             return self.no_matches("songs in the queue");
@@ -64,6 +44,7 @@ impl MusicPlayer {
         let num_width = (digits as f32 * 10.).max(28.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let row_count = visible_indices.len();
+        let selected_count = self.selected_rows().len();
 
         let list = uniform_list(
             "playlist",
@@ -77,20 +58,27 @@ impl MusicPlayer {
                         let is_playing_now = is_current && this.is_playing();
                         let is_fav = this.library_store.favorites.contains(&track.path);
                         let fav_path = track.path.clone();
+                        let row_key = RowKey::Queued(track.id);
+                        let is_selected = this.selection.contains(&row_key);
+                        let (key_1, key_2, key_3) =
+                            (row_key.clone(), row_key.clone(), row_key.clone());
                         let drag_path = track.path.clone();
                         let menu_row = this.context_menu.as_ref().and_then(|m| match m.target {
                             ContextTarget::Queue(q) => Some(q),
-                            ContextTarget::Library { .. } | ContextTarget::SidebarPlaylist(_) => {
-                                None
-                            }
+                            ContextTarget::Library { .. }
+                            | ContextTarget::Selected
+                            | ContextTarget::SidebarPlaylist(_) => None,
                         });
                         let menu_here = menu_row == Some(ix);
                         let up_next_pos = this.up_next_queue.iter().position(|&id| id == track.id);
-                        let dragging_from =
-                            this.drag.as_ref().filter(|_| can_reorder).map(|d| d.from);
+                        let being_dragged = this
+                            .drag
+                            .as_ref()
+                            .filter(|_| can_reorder)
+                            .is_some_and(|d| if d.many { is_selected } else { d.from == ix });
                         let indicator = this.drag.as_ref().filter(|_| can_reorder).and_then(|d| {
                             let (from, gap) = (d.from, d.gap?);
-                            if gap == from || gap == from + 1 {
+                            if !d.many && (gap == from || gap == from + 1) {
                                 None
                             } else if gap == ix {
                                 Some(true)
@@ -140,7 +128,10 @@ impl MusicPlayer {
                             .cursor_pointer()
                             .when(is_current, |d| d.bg(rgb(SELECTED)))
                             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
-                            .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
+                            .when(!is_current && !is_selected, |d| {
+                                d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                            })
+                            .when(is_selected, |d| d.bg(rgb(palette().tint)))
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -173,8 +164,11 @@ impl MusicPlayer {
                                         MouseButton::Left,
                                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                                         cx.stop_propagation();
+                                        if this.click_selects(&key_1, ev, cx) {
+                                            return;
+                                        }
                                         if is_current && this.active {
                                             this.toggle_play(cx);
                                         } else {
@@ -256,13 +250,18 @@ impl MusicPlayer {
                                                             cx.stop_propagation();
                                                         }),
                                                     )
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.navigate(
-                                                            NavView::ArtistDetail(ark.clone()),
-                                                            cx,
-                                                        );
-                                                    }))
+                                                    .on_click(cx.listener(
+                                                        move |this, ev: &ClickEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            if this.click_selects(&key_2, ev, cx) {
+                                                                return;
+                                                            }
+                                                            this.navigate(
+                                                                NavView::ArtistDetail(ark.clone()),
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
                                             })
                                             .child(artist),
                                     ),
@@ -289,10 +288,18 @@ impl MusicPlayer {
                                                 MouseButton::Left,
                                                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
                                             )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                                            }))
+                                            .on_click(cx.listener(
+                                                move |this, ev: &ClickEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if this.click_selects(&key_3, ev, cx) {
+                                                        return;
+                                                    }
+                                                    this.navigate(
+                                                        NavView::AlbumDetail(ak.clone()),
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
                                     })
                                     .child(album_label),
                             )
@@ -376,10 +383,14 @@ impl MusicPlayer {
                                     .text_color(rgb(MUTED))
                                     .child(track.duration.map(format_time).unwrap_or_default()),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.play_index(ix, cx)))
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                if !this.click_selects(&row_key, ev, cx) {
+                                    this.play_index(ix, cx);
+                                }
+                            }))
                             // ---- drag to reorder or drop onto sidebar playlist ----
                             .relative()
-                            .when(dragging_from == Some(ix), |d| d.opacity(0.35))
+                            .when(being_dragged, |d| d.opacity(0.35))
                             .when_some(indicator, |d, at_top| {
                                 d.child(
                                     div()
@@ -402,6 +413,7 @@ impl MusicPlayer {
                                 DraggedTrack {
                                     ix,
                                     path: drag_path,
+                                    count: if is_selected { selected_count } else { 1 },
                                     reorderable: can_reorder,
                                     title: track.title.clone(),
                                     artist: track.artist.clone(),
@@ -424,9 +436,10 @@ impl MusicPlayer {
                 if !can_reorder || !ev.drag(cx).reorderable {
                     return;
                 }
-                let from = ev.drag(cx).ix;
+                let (from, many) = (ev.drag(cx).ix, ev.drag(cx).count > 1);
                 let drag = this.drag.get_or_insert(PlaylistDrag {
                     from,
+                    many,
                     gap: None,
                     pointer: ev.event.position,
                     list: ev.bounds,
@@ -444,7 +457,7 @@ impl MusicPlayer {
                 && dragged.reorderable
                 && let Some(gap) = this.drag.take().and_then(|d| d.gap)
             {
-                this.move_track(dragged.ix, gap, cx);
+                this.move_tracks(&this.dragged_rows(dragged), gap, cx);
             } else {
                 this.drag = None;
             }

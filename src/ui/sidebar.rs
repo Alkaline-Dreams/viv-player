@@ -91,7 +91,7 @@ impl MusicPlayer {
                                 .border_color(Hsla::from(rgb(p.accent)))
                         })
                         .on_drop(cx.listener(|this, dragged: &DraggedTrack, _, cx| {
-                            this.create_playlist(Some(vec![dragged.path.clone()]), cx);
+                            this.create_playlist(Some(this.dragged_paths(dragged)), cx);
                         }))
                         .child(icon(Icon::Plus, 14., MUTED))
                         .child("New playlist")
@@ -165,7 +165,9 @@ impl MusicPlayer {
                                         .border_color(Hsla::from(rgb(p.accent)))
                                 })
                                 .on_drop(cx.listener(move |this, dragged: &DraggedTrack, _, cx| {
-                                    this.add_path_to_playlist(ix, dragged.path.clone(), cx);
+                                    for path in this.dragged_paths(dragged) {
+                                        this.add_path_to_playlist(ix, path, cx);
+                                    }
                                 }))
                                 .on_mouse_down(
                                     MouseButton::Right,
@@ -362,9 +364,7 @@ impl MusicPlayer {
                                 })
                                 .on_drop(cx.listener(
                                     |this, dragged: &DraggedTrack, _, cx| {
-                                        if !this.library_store.favorites.contains(&dragged.path) {
-                                            this.toggle_favorite_path(&dragged.path, cx);
-                                        }
+                                        this.set_favorites(&this.dragged_paths(dragged), true, cx);
                                     },
                                 )),
                             )
@@ -401,7 +401,7 @@ impl MusicPlayer {
                                             .on_drop(cx.listener(
                                                 |this, dragged: &DraggedTrack, _, cx| {
                                                     this.create_playlist(
-                                                        Some(vec![dragged.path.clone()]),
+                                                        Some(this.dragged_paths(dragged)),
                                                         cx,
                                                     );
                                                 },

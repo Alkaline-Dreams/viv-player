@@ -97,6 +97,14 @@ impl MusicPlayer {
         cx.notify();
     }
 
+    pub(crate) fn set_favorites(&mut self, paths: &[PathBuf], on: bool, cx: &mut Context<Self>) {
+        for path in paths {
+            if self.library_store.favorites.contains(path) != on {
+                self.toggle_favorite_path(path, cx);
+            }
+        }
+    }
+
     pub(crate) fn toggle_favorite_current(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.playing_track_path() {
             self.toggle_favorite_path(&path, cx);

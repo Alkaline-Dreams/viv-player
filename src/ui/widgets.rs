@@ -19,6 +19,7 @@ use crate::{
         scrolling::SCROLLBAR_INSET,
         state::{ScrollTarget, SliderKind},
     },
+    format::format_count,
     settings::palette,
     theme::{
         BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, lerp,
@@ -35,6 +36,8 @@ use crate::{
 pub(crate) struct DraggedTrack {
     pub(crate) ix: usize,
     pub(crate) path: PathBuf,
+    /// How many songs go along: the whole selection, or one.
+    pub(crate) count: usize,
     pub(crate) reorderable: bool,
     pub(crate) title: SharedString,
     pub(crate) artist: Option<SharedString>,
@@ -43,6 +46,11 @@ pub(crate) struct DraggedTrack {
 
 impl Render for DraggedTrack {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, artist) = if self.count > 1 {
+            (format_count(self.count, "song").into(), None)
+        } else {
+            (self.title.clone(), self.artist.clone())
+        };
         div()
             .pl(self.grab.x + px(12.))
             .pt((self.grab.y - px(18.)).max(px(0.)))
@@ -65,8 +73,8 @@ impl Render for DraggedTrack {
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .child(div().truncate().text_sm().child(self.title.clone()))
-                            .when_some(self.artist.clone(), |d, a| {
+                            .child(div().truncate().text_sm().child(title))
+                            .when_some(artist, |d, a| {
                                 d.child(div().truncate().text_xs().text_color(rgb(MUTED)).child(a))
                             }),
                     ),

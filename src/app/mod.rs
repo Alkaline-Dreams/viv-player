@@ -13,6 +13,7 @@ mod playlists;
 mod queue;
 pub mod scan;
 pub mod scrolling;
+pub mod selection;
 pub mod state;
 mod transport;
 mod view_cache;
@@ -32,9 +33,12 @@ use gpui::{
 };
 
 use crate::{
-    app::state::{
-        ActiveInput, ContextMenu, InfoModalState, NavView, PlaylistDrag, QueueSource, SliderKind,
-        Track, ViewCache,
+    app::{
+        selection::Selection,
+        state::{
+            ActiveInput, ContextMenu, InfoModalState, NavView, PlaylistDrag, QueueSource,
+            SliderKind, Track, ViewCache,
+        },
     },
     audio::{
         engine::AudioEngine,
@@ -114,6 +118,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) anim_origin: Instant,
     pub(crate) context_menu: Option<ContextMenu>,
     pub(crate) drag: Option<PlaylistDrag>,
+    /// The songs picked in the open list with Ctrl- and Shift-click.
+    pub(crate) selection: Selection,
     pub(crate) playlist_scroll: UniformListScrollHandle,
     pub(crate) library_scroll: UniformListScrollHandle,
     pub(crate) grid_scroll: UniformListScrollHandle,
@@ -274,6 +280,7 @@ impl MusicPlayer {
             anim_origin: Instant::now(),
             context_menu: None,
             drag: None,
+            selection: Selection::default(),
             playlist_scroll: playlist_scroll.clone(),
             library_scroll: library_scroll.clone(),
             grid_scroll: grid_scroll.clone(),

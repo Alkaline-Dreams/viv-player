@@ -1,13 +1,14 @@
 //! The Songs and Favorites views, and the track list albums and artists share.
 
 use gpui::{
-    AnyElement, Context, Div, MouseButton, MouseDownEvent, Point, ScrollEvent, SharedString, div,
-    prelude::*, px, rgb, uniform_list,
+    AnyElement, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Point, ScrollEvent,
+    SharedString, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
     app::{
         MusicPlayer,
+        selection::RowKey,
         state::{ContextTarget, NavView, ScrollTarget},
     },
     format::format_time,
@@ -156,6 +157,7 @@ impl MusicPlayer {
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let indices_for_play = indices.clone();
+        let selected_count = self.selected_rows().len();
 
         let list = uniform_list(
             "library-tracks",
@@ -168,6 +170,10 @@ impl MusicPlayer {
                         let path = track.path.clone();
                         let is_current = playing_path.as_deref() == Some(path.as_path());
                         let is_fav = this.library_store.favorites.contains(&path);
+                        let row_key = RowKey::Song(path.clone());
+                        let is_selected = this.selection.contains(&row_key);
+                        let (key_1, key_2, key_3) =
+                            (row_key.clone(), row_key.clone(), row_key.clone());
                         let menu_here =
                             this.context_menu.as_ref().is_some_and(|m| match &m.target {
                                 ContextTarget::Library {
@@ -177,9 +183,9 @@ impl MusicPlayer {
                                     p == &path
                                         && *playlist_row == playlist_context.map(|pl| (pl, row_ix))
                                 }
-                                ContextTarget::Queue(_) | ContextTarget::SidebarPlaylist(_) => {
-                                    false
-                                }
+                                ContextTarget::Queue(_)
+                                | ContextTarget::Selected
+                                | ContextTarget::SidebarPlaylist(_) => false,
                             });
 
                         let is_playing_now = is_current && this.is_playing();
@@ -238,7 +244,10 @@ impl MusicPlayer {
                             .cursor_pointer()
                             .when(is_current, |d| d.bg(rgb(SELECTED)))
                             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
-                            .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
+                            .when(!is_current && !is_selected, |d| {
+                                d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                            })
+                            .when(is_selected, |d| d.bg(rgb(palette().tint)))
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -274,8 +283,11 @@ impl MusicPlayer {
                                         MouseButton::Left,
                                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                                         cx.stop_propagation();
+                                        if this.click_selects(&key_1, ev, cx) {
+                                            return;
+                                        }
                                         if is_current && this.active {
                                             this.toggle_play(cx);
                                         } else if favorites_source {
@@ -361,15 +373,20 @@ impl MusicPlayer {
                                                             cx.stop_propagation();
                                                         }),
                                                     )
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.navigate(
-                                                            NavView::ArtistDetail(
-                                                                artist_key.clone(),
-                                                            ),
-                                                            cx,
-                                                        );
-                                                    }))
+                                                    .on_click(cx.listener(
+                                                        move |this, ev: &ClickEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            if this.click_selects(&key_2, ev, cx) {
+                                                                return;
+                                                            }
+                                                            this.navigate(
+                                                                NavView::ArtistDetail(
+                                                                    artist_key.clone(),
+                                                                ),
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
                                             })
                                             .child(artist_label),
                                     ),
@@ -391,13 +408,18 @@ impl MusicPlayer {
                                                         cx.stop_propagation();
                                                     }),
                                                 )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.navigate(
-                                                        NavView::AlbumDetail(album_key.clone()),
-                                                        cx,
-                                                    );
-                                                }))
+                                                .on_click(cx.listener(
+                                                    move |this, ev: &ClickEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if this.click_selects(&key_3, ev, cx) {
+                                                            return;
+                                                        }
+                                                        this.navigate(
+                                                            NavView::AlbumDetail(album_key.clone()),
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
                                         })
                                         .child(album_label),
                                 )
@@ -486,7 +508,10 @@ impl MusicPlayer {
                                     .text_color(rgb(MUTED))
                                     .child(track.duration.map(format_time).unwrap_or_default()),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                if this.click_selects(&row_key, ev, cx) {
+                                    return;
+                                }
                                 if favorites_source {
                                     this.play_favorites_list(&play_list, row_ix, false, cx);
                                 } else {
@@ -497,6 +522,7 @@ impl MusicPlayer {
                                 DraggedTrack {
                                     ix: row_ix,
                                     path: drag_path,
+                                    count: if is_selected { selected_count } else { 1 },
                                     reorderable: false,
                                     title: drag_title,
                                     artist: drag_artist,

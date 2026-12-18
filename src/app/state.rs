@@ -123,6 +123,8 @@ pub(crate) enum ContextTarget {
         /// `(playlist_index, track_index_in_playlist)` when opened inside a user playlist.
         playlist_row: Option<(usize, usize)>,
     },
+    /// All of the selected songs.
+    Selected,
     SidebarPlaylist(usize),
 }
 
@@ -224,6 +226,8 @@ pub(crate) enum InfoModalState {
 
 pub(crate) struct PlaylistDrag {
     pub(crate) from: usize,
+    /// The whole selection is being dragged, not just the song at `from`.
+    pub(crate) many: bool,
     pub(crate) gap: Option<usize>,
     pub(crate) pointer: Point<Pixels>,
     pub(crate) list: Bounds<Pixels>,

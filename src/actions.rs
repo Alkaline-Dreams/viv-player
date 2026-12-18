@@ -20,6 +20,7 @@ actions!(
         ToggleShuffle,
         CycleRepeat,
         FocusSearch,
+        SelectAll,
         OpenSettings,
         CloseMenu,
         NavBack,
