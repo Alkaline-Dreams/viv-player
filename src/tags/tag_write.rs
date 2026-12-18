@@ -29,7 +29,7 @@ use lofty::{
     tag::{ItemKey, ItemValue, Tag, TagItem},
 };
 
-use crate::metadata::parse_year;
+use crate::tags::metadata::parse_year;
 
 /// The tags that always get a labelled box in the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -15,17 +15,20 @@ use gpui::{
 };
 
 use crate::{
-    ActiveInput, BG, DIM, ERROR, MUTED, MusicPlayer, PANEL, SliderKind, TEXT, TRACK_BG,
-    decoded_images::art,
-    file_title,
-    icons::{Icon, icon},
+    ActiveInput, BG, DIM, ERROR, MUTED, MusicPlayer, PANEL, SliderKind, TEXT, TRACK_BG, file_title,
     library::{self, AlbumKey, CachedTags},
-    metadata::{self, BasicTags},
     settings::palette,
-    settings_view::{pill, section},
-    tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
-    text_edit::{EditOutcome, FieldLayout, TextEdit},
-    views::{NavView, action_btn, name_field, scaled},
+    tags::{
+        metadata::{self, BasicTags},
+        tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
+    },
+    ui::{
+        decoded_images::art,
+        icons::{Icon, icon},
+        settings_view::{pill, section},
+        text_edit::{EditOutcome, FieldLayout, TextEdit},
+        views::{NavView, action_btn, name_field, scaled},
+    },
     with_alpha,
 };
 

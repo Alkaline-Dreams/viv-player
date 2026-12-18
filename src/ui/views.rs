@@ -13,20 +13,21 @@ use gpui::{
 use crate::{
     ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
     MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HOVER, SCROLLBAR_INSET, SIDEBAR_BG, ScrollTarget,
-    SliderKind, TEXT, TRACK_BG,
-    color_picker::{self, ColorPickerTarget},
-    decoded_images::art,
-    file_title, format_duration_long, format_time,
-    icons::{Icon, icon},
-    lerp,
+    SliderKind, TEXT, TRACK_BG, file_title, format_duration_long, format_time, lerp,
     library::{
         self, AlbumKey, AlbumSummary, ArtistSummary, PlaylistCoverMode, PlaylistGradient,
         PlaylistIcon, SongSort, UNKNOWN_ALBUM, UNKNOWN_ARTIST, UserPlaylist,
     },
     row_height,
     settings::{self, palette},
-    text_edit::{FieldLayout, TextEdit, scroll_to_caret},
-    thumb_size, thumbnail, ui_scale, with_alpha,
+    thumb_size, thumbnail,
+    ui::{
+        color_picker::{self, ColorPickerTarget},
+        decoded_images::art,
+        icons::{Icon, icon},
+        text_edit::{FieldLayout, TextEdit, scroll_to_caret},
+    },
+    ui_scale, with_alpha,
 };
 
 impl MusicPlayer {

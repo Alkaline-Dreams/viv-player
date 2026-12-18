@@ -2,25 +2,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod audio;
-mod color_picker;
-mod decoded_images;
-mod icons;
 mod library;
-mod lyric_sweep;
 mod lyrics;
-mod lyrics_anim;
-mod lyrics_bg;
-mod lyrics_sync;
-mod media_keys;
-mod metadata;
-mod playback;
 mod settings;
-mod settings_view;
-mod smooth_scroll;
-mod tag_editor;
-mod tag_write;
-mod text_edit;
-mod views;
+mod tags;
+mod ui;
 
 use std::{
     cell::Cell,
@@ -43,24 +29,34 @@ use gpui::{
 };
 use gpui_platform::application;
 
-use audio::AudioEngine;
-use color_picker::{ColorPickerState, ColorPickerTarget};
-use decoded_images::{DecodedImages, art};
-use icons::{Assets, Icon, icon, icon_tinted};
-use library::{
-    CachedTags, LibraryStore, LibraryTrack, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
-    SongSort, UserPlaylist, natural_cmp,
+use crate::{
+    audio::{
+        engine::AudioEngine,
+        media_keys::{MediaKey, MediaKeys, NowPlaying, PlayState},
+        playback::{self, Repeat, Rng, ShufflePick},
+    },
+    library::{
+        CachedTags, LibraryStore, LibraryTrack, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
+        SongSort, UserPlaylist, natural_cmp,
+    },
+    lyrics::{
+        Lyrics,
+        anim::{self, LyricsAnim},
+        backdrop::{LyricsBackdrop, LyricsBgState},
+        sweep,
+    },
+    settings::{Settings, palette},
+    tags::metadata::{self, TrackMeta},
+    ui::{
+        color_picker::{self, ColorPickerState, ColorPickerTarget},
+        decoded_images::{self, DecodedImages, art},
+        icons::{Assets, Icon, icon, icon_tinted},
+        smooth_scroll::SmoothScroll,
+        tag_editor,
+        text_edit::{self, EditOutcome},
+        views::{self, NavView},
+    },
 };
-use lyrics::Lyrics;
-use lyrics_anim::LyricsAnim;
-use lyrics_bg::{LyricsBackdrop, LyricsBgState};
-use media_keys::{MediaKey, MediaKeys, NowPlaying, PlayState};
-use metadata::TrackMeta;
-use playback::{Repeat, Rng, ShufflePick};
-use settings::{Settings, palette};
-use smooth_scroll::SmoothScroll;
-use text_edit::EditOutcome;
-use views::NavView;
 
 actions!(
     viv_player,
@@ -3058,7 +3054,7 @@ impl MusicPlayer {
         let line = lines.get(ix)?;
         let next = lines.get(ix + 1).map(|l| l.time).or(self.duration);
         let chars = line.text.chars().count();
-        Some(lyric_sweep::progress(
+        Some(sweep::progress(
             self.lyrics_position(),
             line.time,
             next,
@@ -4174,8 +4170,8 @@ impl MusicPlayer {
                 let sweep = self.current_sweep();
                 let lyric_size = (self.settings.lyrics_size.px() * ui_scale()).round();
 
-                list.pt(view_h * lyrics_anim::ANCHOR)
-                    .pb(view_h * (1. - lyrics_anim::ANCHOR))
+                list.pt(view_h * anim::ANCHOR)
+                    .pb(view_h * (1. - anim::ANCHOR))
                     .children(lines.iter().enumerate().map(|(i, line)| {
                         let rest = if current.is_some_and(|c| i < c) {
                             LYRIC_ALPHA_SUNG
@@ -4222,7 +4218,7 @@ impl MusicPlayer {
                                             canvas(
                                                 |_, _, _| {},
                                                 move |bounds, _, window, cx| {
-                                                    lyric_sweep::paint_lit(
+                                                    sweep::paint_lit(
                                                         &text, progress, unlit, lit, bounds,
                                                         window, cx,
                                                     )

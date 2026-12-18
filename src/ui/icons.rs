@@ -21,7 +21,7 @@ macro_rules! icons {
 
             fn bytes(self) -> &'static [u8] {
                 match self {
-                    $(Icon::$variant => include_bytes!(concat!("../assets/icons/", $name, ".svg"))),*
+                    $(Icon::$variant => include_bytes!(concat!("../../assets/icons/", $name, ".svg"))),*
                 }
             }
         }

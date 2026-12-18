@@ -10,8 +10,8 @@ use gpui::{
 
 use crate::{
     ActiveInput, BG, BUTTON, MUTED, MusicPlayer, PANEL, SliderKind, TEXT, TRACK_BG,
-    icons::{Icon, icon},
     settings::palette,
+    ui::icons::{Icon, icon},
     with_alpha,
 };
 

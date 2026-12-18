@@ -21,7 +21,7 @@ use std::{
 use gpui::{Image, SharedString};
 use serde::{Deserialize, Serialize};
 
-use crate::{icons::Icon, lyrics_sync::LyricsSync, metadata::BasicTags};
+use crate::{lyrics::sync::LyricsSync, tags::metadata::BasicTags, ui::icons::Icon};
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
 pub const UNKNOWN_ALBUM: &str = "Unknown Album";

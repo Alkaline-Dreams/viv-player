@@ -25,10 +25,7 @@ use lofty::{
     tag::ItemKey,
 };
 
-use crate::{
-    lyrics::{self, LoadedLyrics},
-    lyrics_bg::LyricsBackdrop,
-};
+use crate::lyrics::{self, LoadedLyrics, backdrop::LyricsBackdrop};
 
 /// Playlist/library thumbnails are this many pixels square. Big enough for the
 /// 2x2 playlist cover quadrants and album cards to stay sharp at 125–150%

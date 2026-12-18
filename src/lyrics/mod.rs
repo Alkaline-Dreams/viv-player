@@ -8,6 +8,11 @@
 //!      are parsed as LRC because many taggers store timestamped text there
 //!   4. `<track>.txt` next to the audio file
 
+pub mod anim;
+pub mod backdrop;
+pub mod sweep;
+pub mod sync;
+
 use std::{path::Path, time::Duration};
 
 use lofty::{file::TaggedFile, prelude::*, tag::ItemKey};

@@ -17,7 +17,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{library::SongSort, playback::Repeat};
+use crate::{audio::playback::Repeat, library::SongSort};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -294,9 +294,9 @@ impl Accent {
                 let c = raw & 0x00ff_ffff;
                 (
                     c,
-                    crate::color_picker::blend_rgb(c, 0xffffff, 0.22),
-                    crate::color_picker::blend_rgb(0x1e2128, c, 0.22),
-                    crate::color_picker::blend_rgb(0x1e2128, c, 0.34),
+                    crate::ui::color_picker::blend_rgb(c, 0xffffff, 0.22),
+                    crate::ui::color_picker::blend_rgb(0x1e2128, c, 0.22),
+                    crate::ui::color_picker::blend_rgb(0x1e2128, c, 0.34),
                 )
             }
         };

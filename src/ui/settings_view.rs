@@ -6,16 +6,14 @@ use gpui::{
     px, relative, rgb,
 };
 
-use super::{
-    ActiveInput, BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette,
-    with_alpha,
-};
 use crate::{
-    color_picker::{self, ColorPickerTarget},
-    library,
+    ActiveInput, BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, library,
+    palette,
     settings::{
         self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
     },
+    ui::color_picker::{self, ColorPickerTarget},
+    with_alpha,
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
@@ -29,7 +27,7 @@ impl MusicPlayer {
         cx.notify();
     }
 
-    pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         if self.show_settings {
             self.close_settings(cx);
         } else {
@@ -37,7 +35,7 @@ impl MusicPlayer {
         }
     }
 
-    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self
             .color_picker
             .as_ref()
@@ -73,7 +71,7 @@ impl MusicPlayer {
         cx.notify();
     }
 
-    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.show_settings {
             return None;
         }
