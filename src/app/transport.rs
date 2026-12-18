@@ -99,7 +99,7 @@ impl MusicPlayer {
         let track = self.current.and_then(|ix| self.tracks.get(ix));
         let title = match track {
             Some(t) if self.active => match &t.artist {
-                Some(artist) => format!("{} — {artist}", t.title),
+                Some(artist) => format!("{} - {artist}", t.title),
                 None => t.title.to_string(),
             },
             _ => APP_NAME.to_string(),

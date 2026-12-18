@@ -39,47 +39,34 @@ impl MusicPlayer {
             div()
                 .relative()
                 .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .px_8()
-                .text_color(with_alpha(TEXT, 0.85))
-                .child(icon_tinted(Icon::Lyrics, 48., with_alpha(TEXT, 0.35)))
-                .child(div().h(px(8.)))
+                .px_10()
+                .py_8()
+                .text_color(with_alpha(TEXT, 0.9))
                 .child(title.to_string())
                 .child(
                     div()
                         .text_sm()
-                        .text_center()
-                        .text_color(with_alpha(TEXT, 0.62))
+                        .max_w(px(520. * ui_scale()))
+                        .text_color(with_alpha(TEXT, 0.65))
                         .child(hint.to_string()),
                 )
                 .into_any_element()
         };
-
         if self.current.is_none() || (!self.active && self.meta.is_none()) {
-            return wrap(message(
-                "Nothing playing",
-                "Play a track to see its lyrics.",
-            ));
+            return wrap(message("Nothing playing", ""));
         }
         let Some(meta) = &self.meta else {
             return wrap(message("Loading lyrics…", ""));
         };
         let Some(loaded) = &meta.lyrics else {
             return wrap(message(
-                "No lyrics found",
-                "Put a .lrc or .txt file with the same name next to the track, \
-                 or embed lyrics in the file's tags.",
+                "No lyrics for this song",
+                "Put a .lrc or .txt file with the same name next to the song, \
+                 or add lyrics to its tags.",
             ));
         };
 
-        let label = match loaded.lyrics {
-            Lyrics::Synced(_) => format!("Synced · {}", loaded.source),
-            Lyrics::Plain(_) => format!("Unsynced · {}", loaded.source),
-        };
+        let label = loaded.describe();
 
         let anim = &self.lyrics_anim;
         // Lines fade out themselves near the top and bottom. A tinted overlay

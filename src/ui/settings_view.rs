@@ -8,12 +8,15 @@ use gpui::{
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
+    format::format_count,
     library,
     settings::{
         self, Accent, CROSSFADE_MAX, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
         PACE_MIN, Settings, palette,
     },
-    theme::{BUTTON, BUTTON_HOVER, ERROR, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
+    theme::{
+        BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, with_alpha,
+    },
     ui::color_picker::{self, ColorPickerTarget},
 };
 
@@ -121,9 +124,11 @@ impl MusicPlayer {
             );
 
         let folder_list = if self.library_store.folders.is_empty() {
-            div().py_2().text_xs().text_color(rgb(MUTED)).child(
-                "No watched music folders yet. Add a folder so new music shows up automatically.",
-            )
+            div()
+                .py_2()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child("None yet. Add a folder and its songs show up here.")
         } else {
             div().flex().flex_col().children(
                 self.library_store
@@ -138,9 +143,7 @@ impl MusicPlayer {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(Hsla::from(rgb(TRACK_BG)))
+                            .py_0p5()
                             .child(
                                 div()
                                     .flex_1()
@@ -155,11 +158,11 @@ impl MusicPlayer {
                                     .id(("remove-lib-folder", i))
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_md()
+                                    .rounded(px(CORNER))
                                     .text_xs()
-                                    .text_color(rgb(ERROR))
+                                    .text_color(rgb(MUTED))
                                     .cursor_pointer()
-                                    .hover(|st| st.bg(rgb(0x3a2328)))
+                                    .hover(|st| st.text_color(rgb(ERROR)))
                                     .child("Remove")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.remove_library_folder(&folder, cx);
@@ -243,7 +246,7 @@ impl MusicPlayer {
             .as_ref()
             .is_some_and(|cp| cp.target == ColorPickerTarget::Accent);
         let accent_hint = match s.accent {
-            Accent::Custom(c) => format!("Custom · {}", color_picker::format_hex(c)),
+            Accent::Custom(c) => color_picker::format_hex(c),
             other => other.label().to_string(),
         };
 
@@ -256,7 +259,7 @@ impl MusicPlayer {
                 div()
                     .id(("accent", i))
                     .size(px(30.))
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .cursor_pointer()
                     .bg(rgb(accent.palette().accent))
                     .border_2()
@@ -284,58 +287,37 @@ impl MusicPlayer {
                     .id("accent-custom")
                     .h(px(30.))
                     .px_2p5()
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap_1p5()
                     .text_xs()
-                    .bg(rgb(if custom_selected || accent_picker_open {
-                        palette().row_active
-                    } else {
-                        BUTTON
-                    }))
+                    .text_color(rgb(TEXT))
+                    .bg(rgb(BUTTON))
                     .hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                    .border_1()
+                    .border_2()
                     .border_color(if custom_selected || accent_picker_open {
-                        Hsla::from(rgb(palette().accent))
+                        Hsla::from(rgb(0xffffff))
                     } else {
-                        with_alpha(0xffffff, 0.12)
+                        with_alpha(0xffffff, 0.)
                     })
-                    .text_color(rgb(if custom_selected || accent_picker_open {
-                        palette().accent
-                    } else {
-                        TEXT
-                    }))
-                    .child(
-                        div()
-                            .size(px(12.))
-                            .rounded_full()
-                            .bg(rgb(custom_rgb))
-                            .border_1()
-                            .border_color(with_alpha(0xffffff, 0.35)),
-                    )
+                    .child(div().size(px(12.)).rounded(px(CORNER)).bg(rgb(custom_rgb)))
                     .child("Custom")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_color_picker(ColorPickerTarget::Accent, custom_rgb, cx);
                     })),
             );
 
-        let accent_picker =
-            self.render_color_picker(ColorPickerTarget::Accent, "Custom accent colour", cx);
+        let accent_picker = self.render_color_picker(ColorPickerTarget::Accent, "Accent color", cx);
 
-        let footer = div()
-            .pt_3()
-            .text_xs()
-            .text_color(rgb(MUTED))
-            .child(match Settings::path() {
-                Some(path) => format!(
-                    "Volume, shuffle and repeat are always remembered. Saved automatically to {}",
-                    path.display()
-                ),
-                None => "Settings can't be saved on this system.".to_string(),
-            });
-
+        let cant_save = Settings::path().is_none().then(|| {
+            div()
+                .pt_4()
+                .text_xs()
+                .text_color(rgb(ERROR))
+                .child("Settings can't be saved on this computer.")
+        });
         let card = div()
             .id("settings-card")
             .occlude()
@@ -353,7 +335,7 @@ impl MusicPlayer {
             .bg(rgb(PANEL))
             .border_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded_xl()
+            .rounded(px(CORNER))
             .shadow_lg()
             .text_color(rgb(TEXT))
             // Clicks inside the card mustn't reach the backdrop and close it.
@@ -368,17 +350,17 @@ impl MusicPlayer {
                 }),
             )
             .child(title_bar)
-            .child(section("Music Library"))
+            .child(section("Library"))
             .child(row(
-                "Watched folders",
-                format!("{} songs indexed in library", self.library_tracks.len()),
+                "Music folders",
+                format_count(self.library_tracks.len(), "song"),
                 library_actions,
             ))
             .child(folder_list)
             .child(section("Playback"))
             .child(row(
                 "Reopen last queue",
-                "Restore your playback queue, track, and position next time.",
+                "Pick up where you left off.",
                 restore,
             ))
             .child(row("Even out volume", normalize_hint, normalize))
@@ -389,21 +371,17 @@ impl MusicPlayer {
                 "Light up the current line as it's sung.",
                 karaoke,
             ))
-            .child(row(
-                "Wipe speed",
-                "If it runs ahead of or behind the singer.",
-                pace,
-            ))
+            .child(row("Wipe speed", "", pace))
             .child(row(
                 "Timing offset",
-                "For lyric files that are early or late.",
+                "For lyrics that run early or late.",
                 offset,
             ))
             .child(row("Text size", "", sizes))
             .child(section("Appearance"))
-            .child(row("Accent colour", accent_hint, swatches))
+            .child(row("Accent color", accent_hint, swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))
-            .child(footer);
+            .children(cant_save);
 
         Some(
             deferred(
@@ -440,11 +418,10 @@ pub(crate) fn offset_label(ms: i32) -> String {
 
 pub(crate) fn section(title: &'static str) -> Div {
     div()
-        .pt_3()
-        .text_xs()
+        .pt_5()
+        .pb_1()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(palette().accent))
-        .child(title.to_uppercase())
+        .child(title)
 }
 
 /// A setting: label and hint on the left, its control on the right.
@@ -459,16 +436,13 @@ pub(crate) fn row(
         .items_center()
         .justify_between()
         .gap_4()
-        .py_2p5()
-        .border_b_1()
-        .border_color(Hsla::from(rgb(TRACK_BG)))
+        .py_1p5()
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap_0p5()
                 .child(div().text_sm().child(label))
                 .when(!hint.is_empty(), |d| {
                     d.child(div().text_xs().text_color(rgb(MUTED)).child(hint))
@@ -484,44 +458,43 @@ fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
         .relative()
         .w(px(44.))
         .h(px(24.))
-        .rounded_full()
+        .rounded(px(CORNER))
         .cursor_pointer()
-        .bg(rgb(if on { palette().accent } else { TRACK_BG }))
+        .bg(rgb(if on { palette().accent } else { BUTTON_HOVER }))
         .child(
             div()
                 .absolute()
                 .top(px(3.))
                 .left(px(if on { 23. } else { 3. }))
                 .size(px(18.))
-                .rounded_full()
-                .bg(rgb(0xffffff)),
+                .rounded(px(CORNER))
+                .bg(rgb(if on { palette().on_accent } else { MUTED })),
         )
 }
 
 /// A small text button; `selected` marks the active choice in a group.
 pub(crate) fn pill(
     id: impl Into<gpui::ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    let p = palette();
     div()
         .id(id)
         .flex()
         .items_center()
         .h(px(32.))
         .px_3()
-        .rounded_md()
+        .rounded(px(CORNER))
         .text_sm()
         .cursor_pointer()
         .map(|d| {
             if selected {
-                d.bg(rgb(p.row_active)).text_color(rgb(p.accent))
+                d.bg(rgb(THUMB)).text_color(rgb(BG))
             } else {
                 d.bg(rgb(BUTTON)).hover(|s| s.bg(rgb(BUTTON_HOVER)))
             }
         })
-        .child(label)
+        .child(label.into())
 }
 
 type Step = (&'static str, &'static str, fn(&mut Settings));

@@ -20,13 +20,14 @@ use crate::{
         state::{ActiveInput, NavView, SliderKind},
     },
     files::file_title,
+    format::format_count,
     library::{self, AlbumKey, CachedTags},
     settings::palette,
     tags::{
         metadata::{self, BasicTags},
         tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
     },
-    theme::{BG, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{BG, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
@@ -817,7 +818,7 @@ impl MusicPlayer {
             .bg(rgb(PANEL))
             .border_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded_xl()
+            .rounded(px(CORNER))
             .shadow_lg()
             .text_color(rgb(TEXT))
             // Clicks on the card leave the text box, and mustn't reach the
@@ -871,7 +872,7 @@ impl MusicPlayer {
         } else if let Some(problem) = &ed.problem {
             (problem.clone(), ERROR)
         } else {
-            ("Changes are saved into the music files.".into(), MUTED)
+            ("Saving changes the music file itself.".into(), MUTED)
         };
         let ready = matches!(ed.stage, Stage::Ready);
         div()
@@ -904,7 +905,7 @@ impl MusicPlayer {
             })
             .when(ready, |d| {
                 d.child(
-                    action_btn("tag-save", Icon::Check, "Save", true)
+                    action_btn("tag-save", None, "Save", true)
                         .flex_none()
                         .when(!ed.changed(), |b| b.opacity(0.45))
                         .on_click(cx.listener(|this, _, _, cx| this.save_tag_editor(cx))),
@@ -984,7 +985,7 @@ impl MusicPlayer {
                 d.child(section("Add a tag"))
                     .child(div().flex().flex_wrap().gap_2().children(
                         ed.addable.iter().enumerate().map(|(i, (_, label))| {
-                            pill(("tag-add", i), label, false).on_click(cx.listener(
+                            pill(("tag-add", i), *label, false).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.add_tag(i);
                                     cx.notify();
@@ -999,10 +1000,10 @@ impl MusicPlayer {
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .child(match ed.hidden {
-                            1 => "1 long tag (such as lyrics) isn't shown and won't change."
+                            1 => "1 long tag, such as lyrics, isn't shown and won't change."
                                 .to_string(),
                             n => format!(
-                                "{n} long tags (such as lyrics) aren't shown and won't change."
+                                "{n} long tags, such as lyrics, aren't shown and won't change."
                             ),
                         }),
                 )
@@ -1022,14 +1023,14 @@ impl MusicPlayer {
             .id("tag-cover")
             .size(px(scaled(196.)))
             .flex_none()
-            .rounded_lg()
+            .rounded(px(CORNER))
             .overflow_hidden()
             .cursor_pointer()
             .map(|d| match shown {
                 Some(cover) => d.child(
                     art(cover)
                         .size_full()
-                        .rounded_lg()
+                        .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
                 ),
                 None => d
@@ -1079,14 +1080,11 @@ impl MusicPlayer {
 
         let songs = ed.album.len();
         if ed.album_only {
-            let count = format!(
-                "For all {songs} {}",
-                if songs == 1 { "song" } else { "songs" }
-            );
+            let count = format!("For {}", format_count(songs, "song"));
             controls = controls.child(div().text_xs().text_color(rgb(MUTED)).child(count));
         } else if songs > 1 {
             let scope =
-                |id: &'static str, label: &'static str, album: bool, cx: &mut Context<Self>| {
+                |id: &'static str, label: SharedString, album: bool, cx: &mut Context<Self>| {
                     pill(id, label, ed.whole_album == album).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
@@ -1102,16 +1100,15 @@ impl MusicPlayer {
                         .pl_3()
                         .text_xs()
                         .text_color(rgb(MUTED))
-                        .child("Cover goes on"),
+                        .child("Use cover for"),
                 )
-                .child(scope("tag-cover-song", "This song", false, cx))
-                .child(scope("tag-cover-album", "Whole album", true, cx))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child(format!("{songs} songs")),
-                );
+                .child(scope("tag-cover-song", "This song".into(), false, cx))
+                .child(scope(
+                    "tag-cover-album",
+                    format!("All {songs} on the album").into(),
+                    true,
+                    cx,
+                ));
         }
 
         div()
@@ -1148,7 +1145,7 @@ impl MusicPlayer {
                 div()
                     .id(("tag-box", ix))
                     .px_2p5()
-                    .rounded_md()
+                    .rounded(px(CORNER))
                     .bg(rgb(BG))
                     .border_1()
                     .border_color(Hsla::from(rgb(if focused { accent } else { TRACK_BG })))

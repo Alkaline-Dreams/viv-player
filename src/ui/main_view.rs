@@ -1,18 +1,13 @@
 //! Picks the view to draw, and the welcome page for an empty library.
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Window, div, prelude::*, rgb};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
     library,
-    settings::palette,
-    theme::{MUTED, TEXT, TRACK_BG},
-    ui::{
-        icons::{Icon, icon},
-        widgets::{action_btn, empty_placeholder},
-    },
+    theme::MUTED,
+    ui::widgets::{action_btn, empty_placeholder},
 };
-
 impl MusicPlayer {
     pub(crate) fn render_main_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.nav {
@@ -29,77 +24,48 @@ impl MusicPlayer {
     }
 
     pub(crate) fn render_empty_library(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette();
         if self.scanning_library > 0 {
-            return empty_placeholder(
-                Icon::Refresh,
-                "Scanning your music folders…",
-                "Tracks will appear here as soon as they are discovered.",
-            );
+            return empty_placeholder("Scanning your music folders…", "");
         }
 
-        let default_music = library::default_music_folder();
         div()
             .flex_1()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .px_8()
-            .text_color(rgb(MUTED))
-            .child(icon(Icon::Music, 52., TRACK_BG))
+            .gap_1()
+            .px_6()
+            .py_5()
+            .child("No music yet")
             .child(
                 div()
-                    .text_base()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT))
-                    .child("Your music library is empty"),
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child("Add a folder, or drop one into this window."),
             )
-            .child(div().text_sm().text_center().max_w(px(420.)).child(
-                "Add your Music folder to browse by Songs, Albums and Artists, \
-                         or drag audio files and folders straight into this window.",
-            ))
             .child(
                 div()
-                    .pt_2()
+                    .pt_3()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .justify_center()
-                    .gap_2p5()
-                    .when_some(default_music, |d, music_dir| {
-                        let label = format!("Import {}", music_dir.display());
+                    .gap_2()
+                    .when_some(library::default_music_folder(), |d, music_dir| {
+                        let label = format!("Add {}", music_dir.display());
                         d.child(
-                            div()
-                                .id("empty-import-music")
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3p5()
-                                .py_1p5()
-                                .rounded_lg()
-                                .bg(rgb(p.accent))
-                                .hover(|s| s.bg(rgb(p.hover)))
-                                .cursor_pointer()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xffffff))
-                                .child(icon(Icon::FolderPlus, 16., 0xffffff))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            action_btn("empty-import-music", None, label, true).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.add_library_folder(music_dir.clone(), cx);
-                                })),
+                                }),
+                            ),
                         )
                     })
                     .child(
-                        action_btn("empty-choose-folder", Icon::Folder, "Choose folder…", false)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
-                            ),
+                        action_btn("empty-choose-folder", None, "Choose folder…", false).on_click(
+                            cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
+                        ),
                     )
                     .child(
-                        action_btn("empty-add-files", Icon::FilePlus, "Add files…", false)
+                        action_btn("empty-add-files", None, "Add files…", false)
                             .on_click(cx.listener(|this, _, _, cx| this.prompt_add(false, cx))),
                     ),
             )

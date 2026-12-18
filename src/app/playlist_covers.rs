@@ -97,7 +97,7 @@ impl MusicPlayer {
             pl.cover_mode = PlaylistCoverMode::Icon;
             self.library_dirty = true;
             let p = palette();
-            let (start, end) = gradient.stops(p.accent, p.row_active);
+            let (start, end) = gradient.stops(p.accent);
             if let Some(cp) = self.color_picker.as_mut() {
                 match cp.target {
                     ColorPickerTarget::PlaylistGradientStart(ix) if ix == pl_ix => {
@@ -116,7 +116,7 @@ impl MusicPlayer {
     pub(crate) fn swap_playlist_gradient(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
         if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
             let p = palette();
-            let (start, end) = pl.gradient.stops(p.accent, p.row_active);
+            let (start, end) = pl.gradient.stops(p.accent);
             pl.gradient = PlaylistGradient::Custom {
                 start: end,
                 end: start,
@@ -238,7 +238,7 @@ impl MusicPlayer {
             | ColorPickerTarget::PlaylistGradientEnd(pl_ix) => {
                 if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
                     let p = palette();
-                    let (cur_start, cur_end) = pl.gradient.stops(p.accent, p.row_active);
+                    let (cur_start, cur_end) = pl.gradient.stops(p.accent);
                     let (start, end) = match target {
                         ColorPickerTarget::PlaylistGradientStart(_) => (c, cur_end),
                         ColorPickerTarget::PlaylistGradientEnd(_) => (cur_start, c),

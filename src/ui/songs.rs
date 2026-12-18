@@ -14,8 +14,8 @@ use crate::{
     library::{self, SongSort, UNKNOWN_ALBUM},
     settings::palette,
     theme::{
-        BG, BUTTON, DIM, MUTED, ROW_HOVER, TEXT, TRACK_BG, row_height, scaled, thumb_size,
-        with_alpha,
+        ALBUM_WIDTH, BG, BUTTON, CORNER, DIM, MUTED, ROW_HOVER, SELECTED, TEXT, TITLE_MIN_WIDTH,
+        TRACK_BG, row_height, scaled, thumb_size, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -36,16 +36,11 @@ impl MusicPlayer {
         if indices.is_empty() {
             return if favorites_only && self.library_store.favorites.is_empty() {
                 empty_placeholder(
-                    Icon::Heart,
                     "No favorites yet",
-                    "Click the heart on any song (or press F) to save your favorite tracks here.",
+                    "Click a song's heart, or press F while it plays.",
                 )
             } else {
-                empty_placeholder(
-                    Icon::Search,
-                    "No matching songs",
-                    "Try a different search term or clear the search box.",
-                )
+                self.no_matches(if favorites_only { "favorites" } else { "songs" })
             };
         }
 
@@ -63,7 +58,6 @@ impl MusicPlayer {
     }
 
     fn render_sort_header(&self, count: usize, cx: &mut Context<Self>) -> Div {
-        let p = palette();
         let current_sort = self.settings.song_sort;
         let asc = self.settings.song_sort_asc;
         let digits = count.max(1).ilog10() + 1;
@@ -80,11 +74,10 @@ impl MusicPlayer {
                     .gap_0p5()
                     .cursor_pointer()
                     .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(if active { p.accent } else { MUTED }))
+                    .text_color(rgb(if active { TEXT } else { MUTED }))
                     .hover(|s| s.text_color(rgb(TEXT)))
                     .child(label)
-                    .when(active, |d| d.child(icon(arrow, 12., p.accent)))
+                    .when(active, |d| d.child(icon(arrow, 13., TEXT)))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_song_sort(sort, cx)))
             };
 
@@ -111,19 +104,17 @@ impl MusicPlayer {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(col_btn("sort-title", "TITLE", SongSort::Title, cx))
-                    .child(div().text_xs().text_color(rgb(DIM)).child("·"))
-                    .child(col_btn("sort-artist", "ARTIST", SongSort::Artist, cx))
-                    .child(div().text_xs().text_color(rgb(DIM)).child("·"))
-                    .child(col_btn("sort-added", "ADDED", SongSort::Added, cx)),
+                    .gap_5()
+                    .child(col_btn("sort-title", "Title", SongSort::Title, cx))
+                    .child(col_btn("sort-artist", "Artist", SongSort::Artist, cx))
+                    .child(col_btn("sort-added", "Added", SongSort::Added, cx)),
             )
-            .child(div().w(px(210.)).flex_none().child(col_btn(
+            .child(div().w(px(ALBUM_WIDTH)).min_w_0().child(col_btn(
                 "sort-album",
-                "ALBUM",
+                "Album",
                 SongSort::Album,
                 cx,
             )))
@@ -135,7 +126,7 @@ impl MusicPlayer {
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child(col_btn("sort-duration", "TIME", SongSort::Duration, cx)),
+                    .child(col_btn("sort-duration", "Time", SongSort::Duration, cx)),
             )
     }
 
@@ -245,7 +236,7 @@ impl MusicPlayer {
                             .pl_3()
                             .pr_7()
                             .cursor_pointer()
-                            .when(is_current, |d| d.bg(rgb(palette().row_active)))
+                            .when(is_current, |d| d.bg(rgb(SELECTED)))
                             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
                             .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
                             .on_mouse_down(
@@ -272,7 +263,7 @@ impl MusicPlayer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_full()
+                                    .rounded(px(CORNER))
                                     .text_sm()
                                     .text_color(rgb(if is_current {
                                         palette().accent
@@ -337,7 +328,7 @@ impl MusicPlayer {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
                                     .flex()
                                     .flex_col()
                                     .child(
@@ -348,9 +339,6 @@ impl MusicPlayer {
                                             } else {
                                                 TEXT
                                             }))
-                                            .when(is_current, |d| {
-                                                d.font_weight(gpui::FontWeight::SEMIBOLD)
-                                            })
                                             .child(track.title.clone()),
                                     )
                                     .child(
@@ -390,8 +378,8 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id(("row-album", row_ix))
-                                        .w(px(210.))
-                                        .flex_none()
+                                        .w(px(ALBUM_WIDTH))
+                                        .min_w_0()
                                         .truncate()
                                         .text_sm()
                                         .text_color(rgb(if has_real_album { MUTED } else { DIM }))
@@ -430,7 +418,7 @@ impl MusicPlayer {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_full()
+                                            .rounded(px(CORNER))
                                             .when(!is_fav, |d| {
                                                 d.opacity(0.).group_hover(row_group.clone(), |s| {
                                                     s.opacity(1.)
@@ -463,7 +451,7 @@ impl MusicPlayer {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_full()
+                                            .rounded(px(CORNER))
                                             .opacity(if menu_here { 1. } else { 0. })
                                             .group_hover(row_group, |s| s.opacity(1.))
                                             .hover(|s| s.bg(rgb(BUTTON)))

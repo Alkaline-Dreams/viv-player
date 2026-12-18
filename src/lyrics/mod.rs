@@ -51,6 +51,17 @@ pub struct LoadedLyrics {
     pub source: String,
 }
 
+impl LoadedLyrics {
+    /// "song.lrc", or "Embedded, not synced".
+    pub fn describe(&self) -> String {
+        if self.lyrics.is_synced() {
+            self.source.clone()
+        } else {
+            format!("{}, not synced", self.source)
+        }
+    }
+}
+
 /// Find lyrics for `path`. `tagged` is the already-parsed tag data, if any.
 pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
     // Each source is only read if the ones before it didn't yield synced
@@ -60,7 +71,7 @@ pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
         &|| {
             read_sylt(path).map(|lyrics| LoadedLyrics {
                 lyrics,
-                source: "Embedded (synced)".into(),
+                source: "Embedded".into(),
             })
         },
         &|| {

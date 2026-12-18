@@ -9,6 +9,10 @@ pub(crate) const ROW_HEIGHT: f32 = 68.;
 
 /// Album-art thumbnails in track rows.
 pub(crate) const THUMB_SIZE: f32 = 52.;
+/// Album column in song lists. It gives way before the title does.
+pub(crate) const ALBUM_WIDTH: f32 = 210.;
+/// Narrowest the title column gets (unscaled).
+pub(crate) const TITLE_MIN_WIDTH: f32 = 190.;
 
 /// Base rem (all text and rem-based spacing) at the reference window width.
 pub(crate) const BASE_REM: f32 = 20.;
@@ -40,28 +44,36 @@ pub(crate) fn thumb_size() -> f32 {
     (THUMB_SIZE * ui_scale()).round()
 }
 
-pub(crate) const SIDEBAR_BG: u32 = 0x121419;
+/// Corner radius of everything with corners: covers, buttons, menus, dialogs.
+pub(crate) const CORNER: f32 = 3.;
 
-pub(crate) const BG: u32 = 0x16181d;
+// Plain greys, so the covers and the accent are the only colour on screen.
 
-pub(crate) const PANEL: u32 = 0x1e2128;
+/// The frame around the content, and dialogs. Matches Windows' dark title bar.
+pub(crate) const PANEL: u32 = 0x202020;
 
-pub(crate) const ROW_HOVER: u32 = 0x2a2e37;
+/// Behind lists and inside text boxes.
+pub(crate) const BG: u32 = 0x181818;
 
-pub(crate) const BUTTON: u32 = 0x2c313b;
+pub(crate) const ROW_HOVER: u32 = 0x2a2a2a;
 
-pub(crate) const BUTTON_HOVER: u32 = 0x3a404d;
+/// The playing row and the open page in the sidebar.
+pub(crate) const SELECTED: u32 = 0x303030;
 
-pub(crate) const TRACK_BG: u32 = 0x343944;
+pub(crate) const BUTTON: u32 = 0x303030;
 
-pub(crate) const THUMB: u32 = 0xf2f4f8;
+pub(crate) const BUTTON_HOVER: u32 = 0x3d3d3d;
 
-pub(crate) const TEXT: u32 = 0xe6e8ee;
+/// Slider tracks, hairlines and empty covers.
+pub(crate) const TRACK_BG: u32 = 0x3a3a3a;
 
-pub(crate) const MUTED: u32 = 0x8a90a0;
+pub(crate) const THUMB: u32 = 0xf2f2f2;
 
-pub(crate) const DIM: u32 = 0x5d6270;
+pub(crate) const TEXT: u32 = 0xe9e9e9;
 
+pub(crate) const MUTED: u32 = 0xa0a0a0;
+
+pub(crate) const DIM: u32 = 0x7d7d7d;
 pub(crate) const ERROR: u32 = 0xff6b6b;
 
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -76,6 +88,25 @@ pub(crate) fn with_alpha(color: u32, alpha: f32) -> Hsla {
     .into()
 }
 
+/// Black or white, whichever is easier to read on `color`.
+pub(crate) fn text_on(color: u32) -> u32 {
+    let linear = |shift: u32| {
+        let c = ((color >> shift) & 0xff) as f32 / 255.;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0);
+    // Where black and white have the same contrast.
+    if luminance > 0.179 {
+        0x111111
+    } else {
+        0xffffff
+    }
+}
+
 /// A fixed size scaled with the window.
 pub(crate) fn scaled(v: f32) -> f32 {
     (v * ui_scale()).round()
@@ -84,6 +115,15 @@ pub(crate) fn scaled(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_stays_readable_on_any_accent() {
+        assert_eq!(text_on(0xffffff), 0x111111);
+        assert_eq!(text_on(0xfacc15), 0x111111);
+        assert_eq!(text_on(0xf06292), 0x111111);
+        assert_eq!(text_on(0x000000), 0xffffff);
+        assert_eq!(text_on(0x1e3a8a), 0xffffff);
+    }
 
     #[test]
     fn ui_scale_follows_width_gently_and_is_clamped() {

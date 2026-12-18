@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, Hsla, MouseButton, MouseDownEvent, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Hsla, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb,
+};
 
 use crate::{
     app::{
@@ -10,7 +12,7 @@ use crate::{
         state::{ActiveInput, NavView},
     },
     settings::palette,
-    theme::{BG, BUTTON, BUTTON_HOVER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{BG, BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
     ui::{
         icons::{Icon, icon},
         widgets::{TextTooltip, action_btn, name_field},
@@ -18,7 +20,11 @@ use crate::{
 };
 
 impl MusicPlayer {
-    pub(crate) fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_topbar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let p = palette();
         let search_focused = self.active_input == Some(ActiveInput::Search);
         let can_back = self.can_go_back();
@@ -32,17 +38,14 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_lg()
-                .bg(rgb(BG))
-                .border_1()
-                .border_color(with_alpha(TRACK_BG, 0.7))
+                .rounded(px(CORNER))
                 .when(enabled, |d| {
                     d.cursor_pointer()
                         .hover(|s| s.bg(rgb(BUTTON)))
                         .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
                 })
-                .when(!enabled, |d| d.opacity(0.38))
-                .child(icon(glyph, 16., if enabled { TEXT } else { DIM }))
+                .when(!enabled, |d| d.opacity(0.5))
+                .child(icon(glyph, 20., if enabled { TEXT } else { DIM }))
         };
 
         let history_nav = div()
@@ -67,44 +70,43 @@ impl MusicPlayer {
                 }),
             );
 
-        // Views that already render their own big Hero banner below don't repeat
-        // the title & count up in the topbar.
-        let title_badge: Option<(&str, Option<String>)> = match &self.nav {
-            NavView::Songs => {
+        // Album, artist and playlist pages have their own big title below.
+        let title: Option<(&str, Option<String>)> = match &self.nav {
+            NavView::Songs | NavView::Favorites => {
                 let n = self.cached_visible_song_indices().len();
-                Some(("Songs", (n > 0).then(|| format!("{n}"))))
+                let name = if self.nav == NavView::Songs {
+                    "Songs"
+                } else {
+                    "Favorites"
+                };
+                Some((name, (n > 0).then(|| n.to_string())))
             }
             NavView::Albums => {
                 let n = self.view_cache.visible_albums().len();
-                Some(("Albums", (n > 0).then(|| format!("{n}"))))
+                Some(("Albums", (n > 0).then(|| n.to_string())))
             }
             NavView::Artists => {
                 let n = self.view_cache.visible_artists().len();
-                Some(("Artists", (n > 0).then(|| format!("{n}"))))
-            }
-            NavView::Favorites => {
-                let n = self.cached_visible_song_indices().len();
-                Some(("Favorites", (n > 0).then(|| format!("{n}"))))
+                Some(("Artists", (n > 0).then(|| n.to_string())))
             }
             NavView::Queue => {
-                let meta = match (self.current, self.tracks.len()) {
-                    (Some(c), n) if n > 0 => Some(format!("{} / {n}", c + 1)),
-                    (_, n) if n > 0 => Some(format!("{n}")),
-                    _ => None,
+                let place = match (self.current, self.tracks.len()) {
+                    (_, 0) => None,
+                    (Some(c), n) => Some(format!("{} of {n}", c + 1)),
+                    (None, n) => Some(n.to_string()),
                 };
-                Some(("Queue", meta))
+                Some(("Queue", place))
             }
             NavView::Lyrics => Some(("Lyrics", None)),
             NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
         };
-
         let left = div()
             .flex()
             .items_center()
             .gap_3()
             .min_w_0()
             .child(history_nav)
-            .when_some(title_badge, |d, (title, meta)| {
+            .when_some(title, |d, (title, meta)| {
                 d.child(
                     div()
                         .flex()
@@ -113,32 +115,22 @@ impl MusicPlayer {
                         .min_w_0()
                         .child(
                             div()
-                                .text_base()
+                                .text_lg()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(title.to_string()),
                         )
                         .when_some(meta, |d, m| {
-                            d.child(
-                                div()
-                                    .flex_none()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(rgb(BG))
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(m),
-                            )
+                            d.child(div().flex_none().text_sm().text_color(rgb(MUTED)).child(m))
                         }),
                 )
             });
 
         let placeholder = match &self.nav {
-            NavView::Queue => "Filter queue… (Ctrl+F)",
-            NavView::Playlist(_) => "Filter playlist… (Ctrl+F)",
-            NavView::Favorites => "Filter favorites… (Ctrl+F)",
-            _ => "Search library… (Ctrl+F)",
+            NavView::Queue => "Search queue",
+            NavView::Playlist(_) => "Search playlist",
+            NavView::Favorites => "Search favorites",
+            _ => "Search library",
         };
 
         let search_inner: AnyElement = if search_focused {
@@ -146,7 +138,7 @@ impl MusicPlayer {
                 &self.search_edit,
                 self.search_layout.clone(),
                 p.accent,
-                36.,
+                scaled(32.),
                 true,
             )
             .text_sm()
@@ -174,14 +166,14 @@ impl MusicPlayer {
 
         let search_box = div()
             .id("search-box")
-            .w(px(320.))
+            .w(px(scaled(260.)))
             .min_w(px(120.))
-            .h(px(40.))
+            .h(px(scaled(36.)))
             .px_3()
             .flex()
             .items_center()
             .gap_2()
-            .rounded_lg()
+            .rounded(px(CORNER))
             .bg(rgb(BG))
             .border_1()
             .border_color(Hsla::from(rgb(if search_focused {
@@ -190,6 +182,9 @@ impl MusicPlayer {
                 TRACK_BG
             })))
             .cursor_text()
+            .when(!search_focused, |d| {
+                d.tooltip(|_, cx| cx.new(|_| TextTooltip("Search (Ctrl+F)".into())).into())
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -200,7 +195,7 @@ impl MusicPlayer {
             .child(icon(
                 Icon::Search,
                 17.,
-                if search_focused { p.accent } else { MUTED },
+                if search_focused { TEXT } else { MUTED },
             ))
             .child(
                 div()
@@ -219,7 +214,7 @@ impl MusicPlayer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(CORNER))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(BUTTON_HOVER)))
                         .child(icon(Icon::Close, 12., MUTED))
@@ -233,6 +228,8 @@ impl MusicPlayer {
                 )
             });
 
+        // The queue's buttons and the search box don't all fit in a small window.
+        let roomy = f32::from(window.viewport_size().width) - self.sidebar_width() > scaled(800.);
         let right_actions = match &self.nav {
             NavView::Queue => {
                 div()
@@ -240,9 +237,9 @@ impl MusicPlayer {
                     .items_center()
                     .gap_2()
                     .when(!self.tracks.is_empty(), |d| {
-                        d.when(self.current.is_some(), |d| {
+                        d.when(roomy && self.current.is_some(), |d| {
                             d.child(
-                                action_btn("queue-jump-cur", Icon::Play, "Now playing", false)
+                                action_btn("queue-jump-cur", None, "Jump to current", false)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll_queue_to_current();
                                         cx.notify();
@@ -250,15 +247,16 @@ impl MusicPlayer {
                             )
                         })
                         .child(
-                            action_btn("queue-save-pl", Icon::Plus, "Save as playlist", false)
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            action_btn("queue-save-pl", None, "Save as playlist", false).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     let paths: Vec<PathBuf> =
                                         this.tracks.iter().map(|t| t.path.clone()).collect();
                                     this.create_playlist(Some(paths), cx);
-                                })),
+                                }),
+                            ),
                         )
                         .child(
-                            action_btn("queue-clear", Icon::Trash, "Clear", false)
+                            action_btn("queue-clear", None, "Clear", false)
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_playlist(cx))),
                         )
                     })
@@ -267,13 +265,16 @@ impl MusicPlayer {
             NavView::Songs | NavView::Favorites => div().flex().items_center().gap_2().when(
                 !self.cached_visible_song_indices().is_empty(),
                 |d| {
-                    d.child(action_btn("songs-play", Icon::Play, "Play", true).on_click(
-                        cx.listener(|this, _, _, cx| this.play_visible_library(false, cx)),
-                    ))
-                    .child(
-                        action_btn("songs-shuffle", Icon::Shuffle, "Shuffle", false).on_click(
-                            cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
+                    d.child(
+                        action_btn("songs-play", Some(Icon::Play), "Play", true).on_click(
+                            cx.listener(|this, _, _, cx| this.play_visible_library(false, cx)),
                         ),
+                    )
+                    .child(
+                        action_btn("songs-shuffle", Some(Icon::Shuffle), "Shuffle", false)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
+                            ),
                     )
                 },
             ),
@@ -296,7 +297,7 @@ impl MusicPlayer {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(scaled(220.)))
+                    .min_w(px(scaled(256.)))
                     .flex()
                     .items_center()
                     .child(left),

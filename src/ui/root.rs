@@ -19,7 +19,8 @@ use crate::{
     },
     settings::{self, palette},
     theme::{
-        BASE_REM, BG, ERROR, PANEL, TEXT, UI_SCALE_BITS, ui_scale, ui_scale_for_width, with_alpha,
+        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, ui_scale, ui_scale_for_width,
+        with_alpha,
     },
     ui::widgets::fraction_in,
 };
@@ -318,7 +319,7 @@ impl Render for MusicPlayer {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .child(self.render_topbar(cx))
+                            .child(self.render_topbar(window, cx))
                             .child(self.render_main_view(window, cx)),
                     ),
             )
@@ -339,7 +340,7 @@ impl Render for MusicPlayer {
                     div()
                         .absolute()
                         .inset_2()
-                        .rounded_xl()
+                        .rounded(px(CORNER))
                         .border_2()
                         .border_color(Hsla::from(rgb(palette().accent)))
                         .bg(with_alpha(palette().accent, 0.10))
@@ -350,13 +351,13 @@ impl Render for MusicPlayer {
                             div()
                                 .px_4()
                                 .py_2()
-                                .rounded_lg()
+                                .rounded(px(CORNER))
                                 .bg(rgb(PANEL))
                                 .shadow_lg()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(palette().accent))
-                                .child("Drop files or folders to add to your Library"),
+                                .text_color(rgb(TEXT))
+                                .child("Drop to add to your library"),
                         ),
                 )
             })

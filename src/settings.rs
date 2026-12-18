@@ -17,7 +17,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{audio::playback::Repeat, library::SongSort};
+use crate::{
+    audio::playback::Repeat,
+    library::SongSort,
+    theme::{PANEL, text_on},
+    ui::color_picker::blend_rgb,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -266,10 +271,10 @@ pub enum Accent {
 pub struct Palette {
     pub accent: u32,
     pub hover: u32,
-    /// Background of the playing row: a dark tint of the accent.
-    pub row_active: u32,
-    /// Hover for accent-tinted pills.
-    pub soft_hover: u32,
+    /// A dark tint of the accent, behind whatever a song is dragged over.
+    pub tint: u32,
+    /// Text and icons drawn on the accent.
+    pub on_accent: u32,
 }
 
 impl Accent {
@@ -293,31 +298,22 @@ impl Accent {
     }
 
     pub fn palette(self) -> Palette {
-        let (accent, hover, row_active, soft_hover) = match self {
-            Accent::Blue => (0x5b8cff, 0x7aa2ff, 0x2f3a52, 0x394766),
-            Accent::Rust => (0xe0773a, 0xf0915a, 0x47322a, 0x5a3e32),
-            Accent::Green => (0x3fbf7f, 0x5fd699, 0x26443a, 0x2f5546),
-            Accent::Purple => (0x9a7bff, 0xb197ff, 0x3a3354, 0x473f68),
-            Accent::Pink => (0xf06292, 0xf584a9, 0x4a2c3a, 0x5c3648),
-            Accent::Custom(raw) => {
-                let c = raw & 0x00ff_ffff;
-                (
-                    c,
-                    crate::ui::color_picker::blend_rgb(c, 0xffffff, 0.22),
-                    crate::ui::color_picker::blend_rgb(0x1e2128, c, 0.22),
-                    crate::ui::color_picker::blend_rgb(0x1e2128, c, 0.34),
-                )
-            }
+        let accent = match self {
+            Accent::Blue => 0x5b8cff,
+            Accent::Rust => 0xe0773a,
+            Accent::Green => 0x3fbf7f,
+            Accent::Purple => 0x9a7bff,
+            Accent::Pink => 0xf06292,
+            Accent::Custom(raw) => raw & 0x00ff_ffff,
         };
         Palette {
             accent,
-            hover,
-            row_active,
-            soft_hover,
+            hover: blend_rgb(accent, 0xffffff, 0.22),
+            tint: blend_rgb(PANEL, accent, 0.22),
+            on_accent: text_on(accent),
         }
     }
 }
-
 thread_local! {
     /// The accent in use. UI code runs on one thread, and free helper
     /// functions (buttons, sliders) read it without threading it through.

@@ -7,12 +7,14 @@ use gpui::{Div, ObjectFit, div, linear_color_stop, linear_gradient, prelude::*, 
 use crate::{
     library::{PlaylistCoverMode, PlaylistGradient, UserPlaylist},
     settings::palette,
+    theme::{CORNER, text_on},
     ui::{decoded_images::art, icons::icon},
 };
 
+/// A playlist's tile colour, which is a blend only for Custom.
 pub(crate) fn gradient_bg(gradient: PlaylistGradient) -> gpui::Background {
     let p = palette();
-    let (start, end) = gradient.stops(p.accent, p.row_active);
+    let (start, end) = gradient.stops(p.accent);
     linear_gradient(
         135.,
         linear_color_stop(rgb(start), 0.),
@@ -25,12 +27,11 @@ pub(crate) fn render_playlist_cover_box(
     grid_thumbs: &[Arc<gpui::Image>],
     custom_img: Option<Arc<gpui::Image>>,
     size: f32,
-    radius: f32,
 ) -> Div {
     let base = div()
         .size(px(size))
         .flex_none()
-        .rounded(px(radius))
+        .rounded(px(CORNER))
         .overflow_hidden();
 
     match &pl.cover_mode {
@@ -39,7 +40,7 @@ pub(crate) fn render_playlist_cover_box(
                 return base.child(
                     art(img_arc)
                         .size_full()
-                        .rounded(px(radius))
+                        .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
                 );
             }
@@ -49,7 +50,7 @@ pub(crate) fn render_playlist_cover_box(
                 return base.child(
                     art(grid_thumbs[0].clone())
                         .size_full()
-                        .rounded(px(radius))
+                        .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
                 );
             } else if grid_thumbs.len() >= 2 {
@@ -77,10 +78,10 @@ pub(crate) fn render_playlist_cover_box(
                 let quad = |t: Arc<gpui::Image>, corner: u8| {
                     let img_el = art(t).size_full().object_fit(ObjectFit::Cover);
                     let img_el = match corner {
-                        0 => img_el.rounded_tl(px(radius)),
-                        1 => img_el.rounded_tr(px(radius)),
-                        2 => img_el.rounded_bl(px(radius)),
-                        _ => img_el.rounded_br(px(radius)),
+                        0 => img_el.rounded_tl(px(CORNER)),
+                        1 => img_el.rounded_tr(px(CORNER)),
+                        2 => img_el.rounded_bl(px(CORNER)),
+                        _ => img_el.rounded_br(px(CORNER)),
                     };
                     div()
                         .size(px(half))
@@ -110,9 +111,10 @@ pub(crate) fn render_playlist_cover_box(
         PlaylistCoverMode::Icon => {}
     }
 
+    let (corner, _) = pl.gradient.stops(palette().accent);
     base.bg(gradient_bg(pl.gradient))
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(pl.icon.icon(), size * 0.46, 0xffffff))
+        .child(icon(pl.icon.icon(), size * 0.46, text_on(corner)))
 }

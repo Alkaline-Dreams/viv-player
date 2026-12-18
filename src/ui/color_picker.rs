@@ -14,7 +14,7 @@ use crate::{
         state::{ActiveInput, SliderKind},
     },
     settings::palette,
-    theme::{BG, BUTTON, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
+    theme::{BG, BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::icons::{Icon, icon},
 };
 
@@ -205,7 +205,7 @@ impl MusicPlayer {
             .relative()
             .w_full()
             .h(px(SV_HEIGHT))
-            .rounded_lg()
+            .rounded(px(CORNER))
             .overflow_hidden()
             .cursor_pointer()
             .border_1()
@@ -271,7 +271,7 @@ impl MusicPlayer {
                 div()
                     .w_full()
                     .h(px(HUE_HEIGHT))
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .overflow_hidden()
                     .border_1()
                     .border_color(with_alpha(0xffffff, 0.12))
@@ -315,7 +315,7 @@ impl MusicPlayer {
                 div()
                     .id(("cp-swatch", i))
                     .size(px(22.))
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .cursor_pointer()
                     .bg(rgb(swatch))
                     .border_2()
@@ -338,7 +338,7 @@ impl MusicPlayer {
             div()
                 .id("inline-color-picker")
                 .p_3()
-                .rounded_xl()
+                .rounded(px(CORNER))
                 .bg(rgb(PANEL))
                 .border_1()
                 .border_color(Hsla::from(rgb(TRACK_BG)))
@@ -363,7 +363,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .size(px(18.))
-                                        .rounded(px(5.))
+                                        .rounded(px(CORNER))
                                         .bg(rgb(current_rgb))
                                         .border_1()
                                         .border_color(with_alpha(0xffffff, 0.25)),
@@ -387,7 +387,7 @@ impl MusicPlayer {
                                         .h(px(28.))
                                         .w(px(96.))
                                         .px_2()
-                                        .rounded_md()
+                                        .rounded(px(CORNER))
                                         .bg(rgb(BG))
                                         .border_1()
                                         .border_color(if editing_hex {
@@ -413,7 +413,7 @@ impl MusicPlayer {
                                     div()
                                         .id("color-picker-close")
                                         .size(px(24.))
-                                        .rounded_md()
+                                        .rounded(px(CORNER))
                                         .flex()
                                         .items_center()
                                         .justify_center()

@@ -97,12 +97,13 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, meta.len()))
 }
 
-/// Selectable icon for user and auto-generated playlists.
+/// The picture on a playlist that has no cover of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistIcon {
     #[default]
     ListMusic,
-    Sparkles,
+    #[serde(alias = "Sparkles")]
+    Cassette,
     Flame,
     Moon,
     Sun,
@@ -118,7 +119,7 @@ pub enum PlaylistIcon {
 impl PlaylistIcon {
     pub const ALL: [PlaylistIcon; 12] = [
         PlaylistIcon::ListMusic,
-        PlaylistIcon::Sparkles,
+        PlaylistIcon::Cassette,
         PlaylistIcon::Flame,
         PlaylistIcon::Moon,
         PlaylistIcon::Sun,
@@ -134,7 +135,7 @@ impl PlaylistIcon {
     pub fn icon(self) -> Icon {
         match self {
             PlaylistIcon::ListMusic => Icon::ListMusic,
-            PlaylistIcon::Sparkles => Icon::Sparkles,
+            PlaylistIcon::Cassette => Icon::Cassette,
             PlaylistIcon::Flame => Icon::Flame,
             PlaylistIcon::Moon => Icon::Moon,
             PlaylistIcon::Sun => Icon::Sun,
@@ -147,29 +148,12 @@ impl PlaylistIcon {
             PlaylistIcon::Wolf => Icon::Wolf,
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PlaylistIcon::ListMusic => "Playlist",
-            PlaylistIcon::Sparkles => "Sparkles",
-            PlaylistIcon::Flame => "Flame",
-            PlaylistIcon::Moon => "Moon",
-            PlaylistIcon::Sun => "Sun",
-            PlaylistIcon::Bolt => "Bolt",
-            PlaylistIcon::Headphones => "Headphones",
-            PlaylistIcon::Star => "Star",
-            PlaylistIcon::Heart => "Heart",
-            PlaylistIcon::Disc => "Disc",
-            PlaylistIcon::Compass => "Compass",
-            PlaylistIcon::Wolf => "Wolf",
-        }
-    }
 }
 
-/// Gradient presets for playlist icon tiles.
+/// Colour of a playlist's icon tile. The names are what saved files use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistGradient {
-    /// Adapts to the active app accent theme.
+    /// Follows the accent chosen in Settings.
     #[default]
     Accent,
     Ocean,
@@ -200,42 +184,30 @@ impl PlaylistGradient {
         PlaylistGradient::Forest,
     ];
 
-    /// `(start_rgb, end_rgb)` for a diagonal gradient tile.
-    pub fn stops(self, accent: u32, accent_deep: u32) -> (u32, u32) {
-        match self {
-            PlaylistGradient::Accent => (accent, accent_deep),
-            PlaylistGradient::Ocean => (0x3b82f6, 0x06b6d4),
-            PlaylistGradient::Sunset => (0xf97316, 0xec4899),
-            PlaylistGradient::Aurora => (0x8b5cf6, 0x14b8a6),
-            PlaylistGradient::Ember => (0xef4444, 0xf59e0b),
-            PlaylistGradient::Berry => (0xd946ef, 0x6366f1),
-            PlaylistGradient::Midnight => (0x475569, 0x1e1b4b),
-            PlaylistGradient::Gold => (0xfacc15, 0xea580c),
-            PlaylistGradient::Forest => (0x10b981, 0x0f766e),
-            PlaylistGradient::Custom { start, end } => (start & 0x00ff_ffff, end & 0x00ff_ffff),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PlaylistGradient::Accent => "Theme",
-            PlaylistGradient::Ocean => "Ocean",
-            PlaylistGradient::Sunset => "Sunset",
-            PlaylistGradient::Aurora => "Aurora",
-            PlaylistGradient::Ember => "Ember",
-            PlaylistGradient::Berry => "Berry",
-            PlaylistGradient::Midnight => "Midnight",
-            PlaylistGradient::Gold => "Gold",
-            PlaylistGradient::Forest => "Forest",
-            PlaylistGradient::Custom { .. } => "Custom",
-        }
+    /// The colours of the tile's top left and bottom right corners. Only
+    /// `Custom` blends between two.
+    pub fn stops(self, accent: u32) -> (u32, u32) {
+        let flat = match self {
+            PlaylistGradient::Accent => accent,
+            PlaylistGradient::Ocean => 0x2d6a8a,
+            PlaylistGradient::Sunset => 0xc8553d,
+            PlaylistGradient::Aurora => 0x3d8a7d,
+            PlaylistGradient::Ember => 0xa63446,
+            PlaylistGradient::Berry => 0x7d3c6e,
+            PlaylistGradient::Midnight => 0x4a4f5c,
+            PlaylistGradient::Gold => 0xc99528,
+            PlaylistGradient::Forest => 0x4b7343,
+            PlaylistGradient::Custom { start, end } => {
+                return (start & 0x00ff_ffff, end & 0x00ff_ffff);
+            }
+        };
+        (flat, flat)
     }
 }
-
 /// How a playlist's cover tile is rendered in the sidebar and header.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistCoverMode {
-    /// Selected icon glyph over the chosen gradient.
+    /// The chosen icon on the chosen colour.
     #[default]
     Icon,
     /// 2x2 collage of up to four distinct album covers from the playlist's tracks.

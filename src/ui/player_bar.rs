@@ -2,7 +2,7 @@
 
 use gpui::{
     Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString, div,
-    prelude::*, px, rgb,
+    prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -14,11 +14,11 @@ use crate::{
     format::format_time,
     library,
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale},
+    theme::{BUTTON, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale},
     ui::{
         decoded_images,
         icons::{Icon, icon},
-        widgets::{TextTooltip, mode_button, round_button, slider},
+        widgets::{TextTooltip, icon_button, mode_button, slider},
     },
 };
 
@@ -43,7 +43,7 @@ impl MusicPlayer {
             .id("now-playing-art")
             .flex_none()
             .size(px(art_px))
-            .rounded_lg()
+            .rounded(px(CORNER))
             .overflow_hidden()
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()
@@ -57,7 +57,7 @@ impl MusicPlayer {
             Some(cover) => frame.child(
                 decoded_images::art(cover)
                     .size_full()
-                    .rounded_lg()
+                    .rounded(px(CORNER))
                     .object_fit(ObjectFit::Cover),
             ),
             None => frame
@@ -69,10 +69,8 @@ impl MusicPlayer {
         }
     }
 
-    /// Single-deck modern bottom player bar:
-    /// Left: Cover art + Title + separately clickable Artist & Album + Heart
-    /// Center: Transport controls stacked cleanly over the Seek slider
-    /// Right: Info / Lyrics / Queue toggles + Mute & scroll-wheel Volume slider
+    /// Left: the song. Middle: transport and seeking. Right: info, lyrics,
+    /// queue and volume.
     pub(crate) fn render_player_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
         let track = self.current.and_then(|ix| self.tracks.get(ix));
@@ -133,48 +131,28 @@ impl MusicPlayer {
             }),
         );
 
-        // ---- Left: Now Playing ----
-        let subtitle_row = div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .text_xs()
-            .text_color(rgb(MUTED))
-            .when_some(artist_text.clone(), |d, artist| {
-                d.child(
-                    div()
-                        .id("np-artist")
-                        .truncate()
-                        .when_some(jump_artist, |el, ark| {
-                            el.cursor_pointer()
-                                .hover(|s| s.text_color(rgb(TEXT)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.navigate(NavView::ArtistDetail(ark.clone()), cx);
-                                }))
-                        })
-                        .child(artist),
-                )
-            })
-            .when(artist_text.is_some() && album_text.is_some(), |d| {
-                d.child(div().flex_none().text_color(rgb(DIM)).child("·"))
-            })
-            .when_some(album_text, |d, album| {
-                d.child(
-                    div()
-                        .id("np-album")
-                        .truncate()
-                        .when_some(jump_album, |el, ak| {
-                            el.cursor_pointer()
-                                .hover(|s| s.text_color(rgb(TEXT)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                                }))
-                        })
-                        .child(album),
-                )
-            });
-
+        // ---- left ----
+        let line = |id: &'static str, text: SharedString, target: Option<NavView>| {
+            div()
+                .id(id)
+                .self_start()
+                .max_w_full()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .when_some(target, |el, view| {
+                    el.cursor_pointer()
+                        .hover(|s| s.text_color(rgb(TEXT)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.navigate(view.clone(), cx)),
+                        )
+                })
+                .child(text)
+        };
+        let artist_line =
+            artist_text.map(|a| line("np-artist", a, jump_artist.map(NavView::ArtistDetail)));
+        let album_line =
+            album_text.map(|a| line("np-album", a, jump_album.map(NavView::AlbumDetail)));
         let left_cluster = div()
             .flex_1()
             .min_w_0()
@@ -188,7 +166,8 @@ impl MusicPlayer {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
+                    // Title, artist and album together are as tall as the cover.
+                    .line_height(relative(1.3))
                     .child(
                         div()
                             .flex()
@@ -206,12 +185,12 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id("now-playing-fav")
-                                        .size(px(28.))
+                                        .size(px(22.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_full()
+                                        .rounded(px(CORNER))
                                         .cursor_pointer()
                                         .hover(|s| s.bg(rgb(BUTTON)))
                                         .tooltip(|_, cx| {
@@ -232,14 +211,15 @@ impl MusicPlayer {
                                 )
                             }),
                     )
-                    .child(subtitle_row),
+                    .children(artist_line)
+                    .children(album_line),
             );
 
-        // ---- Center: Transport + Seek ----
-        let play_icon = if self.is_playing() {
-            Icon::Pause
+        // ---- middle ----
+        let (play_icon, play_tip) = if self.is_playing() {
+            (Icon::Pause, "Pause (Space)")
         } else {
-            Icon::Play
+            (Icon::Play, "Play (Space)")
         };
         let center_cluster = div()
             .flex_1()
@@ -249,7 +229,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .items_center()
-            .gap_1p5()
+            .gap_0p5()
             .child(
                 div()
                     .flex()
@@ -261,20 +241,17 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_shuffle(cx))),
                     )
                     .child(
-                        round_button("prev", Icon::Prev, 38., 18., PANEL, BUTTON, TEXT)
+                        icon_button("prev", Icon::Prev, 40., 19., TEXT)
                             .tooltip(|_, cx| cx.new(|_| TextTooltip("Previous (←)".into())).into())
                             .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
                     )
                     .child(
-                        round_button("play", play_icon, 46., 21., p.accent, p.hover, 0xffffff)
-                            .tooltip(|_, cx| {
-                                cx.new(|_| TextTooltip("Play / Pause (Space)".into()))
-                                    .into()
-                            })
+                        icon_button("play", play_icon, 46., 30., TEXT)
+                            .tooltip(move |_, cx| cx.new(|_| TextTooltip(play_tip.into())).into())
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                     )
                     .child(
-                        round_button("next", Icon::Next, 38., 18., PANEL, BUTTON, TEXT)
+                        icon_button("next", Icon::Next, 40., 19., TEXT)
                             .tooltip(|_, cx| cx.new(|_| TextTooltip("Next (→)".into())).into())
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
                     )
@@ -305,7 +282,7 @@ impl MusicPlayer {
                             .flex_none()
                             .text_right()
                             .text_xs()
-                            .text_color(rgb(if hovering_seek { p.accent } else { MUTED }))
+                            .text_color(rgb(if hovering_seek { TEXT } else { MUTED }))
                             .child(left_time),
                     )
                     .child(seek_bar)
@@ -328,7 +305,7 @@ impl MusicPlayer {
                     ),
             );
 
-        // ---- Right: View Toggles & Volume ----
+        // ---- right ----
         let volume = self.volume();
         let volume_icon = if volume <= 0.0 {
             Icon::VolumeMute
@@ -353,49 +330,20 @@ impl MusicPlayer {
             }),
         );
 
-        let util_btn = |id: &'static str,
-                        glyph: Icon,
-                        tip: &'static str,
-                        on: bool,
-                        dot: bool,
-                        enabled: bool| {
-            let fg = if on {
-                p.accent
-            } else if enabled {
-                MUTED
-            } else {
-                DIM
+        // Lit while its page is open, and brighter when there's something to see.
+        let util_btn =
+            |id: &'static str, glyph: Icon, tip: &'static str, open: bool, something: bool| {
+                let color = if open {
+                    p.accent
+                } else if something {
+                    TEXT
+                } else {
+                    DIM
+                };
+                icon_button(id, glyph, 36., 18., color)
+                    .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
             };
-            div()
-                .id(id)
-                .relative()
-                .size(px(36.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .when(on, |d| d.bg(rgb(p.row_active)))
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(rgb(if on { p.soft_hover } else { BUTTON })))
-                })
-                .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
-                .child(icon(glyph, 18., fg))
-                .when(dot && !on, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(5.))
-                            .right(px(5.))
-                            .size(px(5.))
-                            .rounded_full()
-                            .bg(rgb(p.accent)),
-                    )
-                })
-        };
-
-        let queue_tip: &'static str = "Playback Queue (Q)";
+        let has_lyrics = self.lyrics().is_some();
         let right_cluster = div()
             .id("volume-wheel-zone")
             .flex_1()
@@ -415,23 +363,23 @@ impl MusicPlayer {
                 util_btn(
                     "now-playing-info",
                     Icon::Info,
-                    "Track Info (I)",
+                    "Song info (I)",
                     self.info_modal.is_some(),
-                    false,
                     track.is_some(),
                 )
-                .when(track.is_some(), |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.toggle_track_info_current(cx)))
-                }),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_track_info_current(cx))),
             )
             .child(
                 util_btn(
                     "lyrics-toggle",
                     Icon::Lyrics,
-                    "Lyrics (L)",
+                    if has_lyrics {
+                        "Lyrics (L)"
+                    } else {
+                        "No lyrics (L)"
+                    },
                     self.nav == NavView::Lyrics,
-                    self.lyrics().is_some(),
-                    true,
+                    has_lyrics,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_lyrics(cx))),
             )
@@ -439,21 +387,16 @@ impl MusicPlayer {
                 util_btn(
                     "queue-toggle",
                     Icon::Queue,
-                    queue_tip,
+                    "Queue (Q)",
                     self.nav == NavView::Queue,
-                    !self.up_next_queue.is_empty(),
-                    true,
+                    !self.tracks.is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_queue(cx))),
             )
-            .child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgb(TRACK_BG)))
             .child(
-                round_button("mute", volume_icon, 34., 18., PANEL, BUTTON, MUTED)
-                    .tooltip(move |_, cx| {
-                        let pct = (volume * 100.).round() as u32;
-                        cx.new(|_| TextTooltip(format!("Volume {pct}% · Mute (M)").into()))
-                            .into()
-                    })
+                icon_button("mute", volume_icon, 36., 18., MUTED)
+                    .ml_2()
+                    .tooltip(|_, cx| cx.new(|_| TextTooltip("Mute (M)".into())).into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
             .child(volume_bar)

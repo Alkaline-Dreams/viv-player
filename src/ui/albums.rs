@@ -1,8 +1,10 @@
 //! The Albums grid and the page of one album.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, Div, Hsla, MouseButton, ObjectFit, ScrollEvent, Stateful, Window, div,
-    prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
@@ -10,106 +12,139 @@ use crate::{
         MusicPlayer,
         state::{NavView, ScrollTarget},
     },
-    format::format_duration_long,
+    format::{format_count, format_duration_long},
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, PANEL, ROW_HOVER, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{CORNER, DIM, MUTED, TEXT, TRACK_BG, scaled},
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
-        widgets::empty_placeholder,
+        widgets::{action_btn, empty_placeholder, text_btn},
     },
 };
 
-/// Album grid cover art and card padding.
-const ALBUM_COVER: f32 = 196.;
+/// Narrowest a cover in the grid gets before a column is dropped.
+const MIN_COVER: f32 = 180.;
 
-const ALBUM_CARD_PAD: f32 = 12.;
+/// How many columns of at least `min_w` fit in `usable`, and how wide each is
+/// when they share the space evenly.
+pub(super) fn grid_columns(usable: f32, min_w: f32, gap: f32) -> (usize, f32) {
+    let cols = (((usable + gap) / (min_w + gap)).floor() as usize).max(1);
+    let width = (usable - gap * (cols - 1) as f32) / cols as f32;
+    (cols, width.floor())
+}
 
-/// Album card width at the current UI scale: cover, padding and border.
-fn album_card_w() -> f32 {
-    scaled(ALBUM_COVER) + 2. * scaled(ALBUM_CARD_PAD) + 2.
+/// A square cover, or `missing` on grey when there is none.
+pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Icon) -> Div {
+    let tile = div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(CORNER))
+        .overflow_hidden();
+    match thumb {
+        Some(t) => tile.child(
+            art(t)
+                .size_full()
+                .rounded(px(CORNER))
+                .object_fit(ObjectFit::Cover),
+        ),
+        None => tile
+            .bg(rgb(TRACK_BG))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(missing, (size * 0.28).round(), DIM)),
+    }
+}
+
+/// Top of an album's or artist's page: cover, title, facts and buttons.
+pub(super) fn page_header(cover: Div, title: SharedString, facts: Div, buttons: Div) -> Div {
+    div()
+        .flex()
+        .items_end()
+        .gap_5()
+        .px_6()
+        .py_5()
+        .child(cover)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .truncate()
+                        .child(title),
+                )
+                .child(facts)
+                .child(buttons.pt_3().flex().flex_wrap().items_center().gap_2()),
+        )
 }
 
 fn render_album_card(
     ix: usize,
     album: &AlbumSummary,
+    cover_px: f32,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
     let key = album.key.clone();
     let play_indices = album.track_indices.clone();
-    let subtitle = match album.year {
-        Some(y) => format!("{} · {y}", album.artist),
-        None => album.artist.to_string(),
-    };
+    let p = palette();
+    let group: SharedString = format!("album-{ix}").into();
 
-    let cover = div()
-        .relative()
-        .size(px(scaled(ALBUM_COVER)))
-        .rounded_lg()
-        .overflow_hidden()
-        .map(|d| match album.thumb.clone() {
-            Some(t) => d.child(art(t).size_full().rounded_lg().object_fit(ObjectFit::Cover)),
-            None => d
-                .bg(rgb(TRACK_BG))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(Icon::Disc, scaled(56.), DIM)),
-        })
-        .child(
-            div()
-                .id(("album-quick-play", ix))
-                .absolute()
-                .bottom(px(scaled(8.)))
-                .right(px(scaled(8.)))
-                .size(px(scaled(42.)))
-                .rounded_full()
-                .bg(rgb(palette().accent))
-                .hover(|s| s.bg(rgb(palette().hover)))
-                .shadow_md()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(Icon::Play, scaled(18.), 0xffffff))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.play_library_list(&play_indices, 0, cx);
-                })),
-        );
+    let play = div()
+        .id(("album-quick-play", ix))
+        .absolute()
+        .bottom(px(scaled(8.)))
+        .right(px(scaled(8.)))
+        .size(px(scaled(40.)))
+        .rounded(px(CORNER))
+        .bg(rgb(p.accent))
+        .hover(move |s| s.bg(rgb(p.hover)))
+        .opacity(0.)
+        .group_hover(group.clone(), |s| s.opacity(1.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(Icon::Play, scaled(18.), p.on_accent))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.play_library_list(&play_indices, 0, cx);
+        }));
 
     div()
         .id(("album-card", ix))
-        .w(px(album_card_w()))
+        .group(group)
+        .w(px(cover_px))
         .flex_none()
-        .p(px(scaled(ALBUM_CARD_PAD)))
-        .rounded_xl()
-        .bg(rgb(PANEL))
-        .border_1()
-        .border_color(with_alpha(TRACK_BG, 0.7))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(ROW_HOVER)))
         .flex()
         .flex_col()
-        .gap_1p5()
-        .child(cover)
+        .child(cover_tile(album.thumb.clone(), cover_px, Icon::Disc).child(play))
         .child(
             div()
+                .pt_1p5()
                 .truncate()
                 .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(album.title.clone()),
         )
         .child(
             div()
-                .truncate()
+                .flex()
+                .justify_between()
+                .gap_2()
                 .text_xs()
                 .text_color(rgb(MUTED))
-                .child(subtitle),
+                .child(div().min_w_0().truncate().child(album.artist.clone()))
+                .children(album.year.map(|y| div().flex_none().child(y.to_string()))),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
@@ -123,19 +158,16 @@ impl MusicPlayer {
         }
         let total = self.view_cache.visible_albums().len();
         if total == 0 {
-            return empty_placeholder(
-                Icon::Disc,
-                "No matching albums",
-                "Try a different search term or clear the search box.",
-            );
+            return self.no_matches("albums");
         }
 
-        let card_w = album_card_w();
-        let gap = scaled(18.);
+        let gap = scaled(20.);
         let pad_x = scaled(24.);
-        let row_h = scaled(ALBUM_COVER + 132.);
-        let usable = (f32::from(window.viewport_size().width) - self.sidebar_width()).max(200.);
-        let cols = (((usable - pad_x * 2. + gap) / (card_w + gap)).floor() as usize).max(1);
+        let usable =
+            (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
+        let (cols, cover_px) = grid_columns(usable, scaled(MIN_COVER), gap);
+        // The cover, two lines of text under it, and the space between rows.
+        let row_h = cover_px + scaled(88.);
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -152,11 +184,14 @@ impl MusicPlayer {
                             .w_full()
                             .h(px(row_h))
                             .px(px(pad_x))
-                            .pt(px(scaled(16.)))
+                            .pt(px(scaled(20.)))
                             .flex()
                             .items_start()
                             .gap(px(gap))
-                            .children((start..end).map(|ix| render_album_card(ix, &albums[ix], cx)))
+                            .children(
+                                (start..end)
+                                    .map(|ix| render_album_card(ix, &albums[ix], cover_px, cx)),
+                            )
                     })
                     .collect()
             }),
@@ -178,7 +213,7 @@ impl MusicPlayer {
             .find(|a| a.key == key)
             .cloned()
         else {
-            return empty_placeholder(Icon::Disc, "Album not found", "");
+            return empty_placeholder("That album isn't in your library any more", "");
         };
 
         let filtered: Vec<usize> = album
@@ -190,170 +225,87 @@ impl MusicPlayer {
 
         let artist_key = album.artist.to_lowercase();
         let has_real_artist = album.artist.as_ref() != UNKNOWN_ARTIST;
-        let meta_line = {
-            let mut parts = Vec::new();
-            if let Some(y) = album.year {
-                parts.push(format!("{y}"));
-            }
-            let count = album.track_indices.len();
-            parts.push(format!(
-                "{count} {}",
-                if count == 1 { "song" } else { "songs" }
-            ));
-            if !album.total_duration.is_zero() {
-                parts.push(format_duration_long(album.total_duration));
-            }
-            parts.join(" · ")
-        };
-
-        let play_all = album.track_indices.clone();
-        let queue_all = album.track_indices.clone();
-        let cover_key = key.clone();
-
-        let hero = div()
+        let mut details = Vec::new();
+        details.extend(album.year.map(|y| y.to_string()));
+        details.push(format_count(album.track_indices.len(), "song"));
+        if !album.total_duration.is_zero() {
+            details.push(format_duration_long(album.total_duration));
+        }
+        let facts = div()
             .flex()
-            .items_end()
-            .gap_5()
-            .px_6()
-            .py_4()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .flex_col()
             .child(
                 div()
-                    .group("album-hero-art")
-                    .relative()
-                    .size(px(scaled(156.)))
-                    .flex_none()
-                    .rounded_xl()
-                    .overflow_hidden()
-                    .shadow_md()
-                    .map(|d| match album.thumb {
-                        Some(t) => {
-                            d.child(art(t).size_full().rounded_xl().object_fit(ObjectFit::Cover))
-                        }
-                        None => d
-                            .bg(rgb(TRACK_BG))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::Disc, 48., DIM)),
-                    })
-                    .child(
-                        div()
-                            .id("album-hero-play")
-                            .absolute()
-                            .bottom(px(scaled(8.)))
-                            .right(px(scaled(8.)))
-                            .size(px(scaled(42.)))
-                            .rounded_full()
-                            .bg(rgb(palette().accent))
-                            .hover(|s| s.bg(rgb(palette().hover)))
-                            .shadow_md()
-                            .cursor_pointer()
-                            .opacity(0.)
-                            .group_hover("album-hero-art", |s| s.opacity(1.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::Play, scaled(18.), 0xffffff))
+                    .id("album-hero-artist")
+                    .self_start()
+                    .max_w_full()
+                    .truncate()
+                    .when(has_real_artist, |d| {
+                        d.cursor_pointer()
+                            .hover(|s| s.text_color(rgb(palette().hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.shuffle {
-                                    this.shuffle_library_list(&play_all, cx);
-                                } else {
-                                    this.play_library_list(&play_all, 0, cx);
-                                }
-                            })),
-                    ),
+                                this.navigate(NavView::ArtistDetail(artist_key.clone()), cx);
+                            }))
+                    })
+                    .text_color(rgb(TEXT))
+                    .child(album.artist),
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .truncate()
-                            .child(album.title),
-                    )
-                    .child(
-                        div()
-                            .id("album-hero-artist")
-                            .self_start()
-                            .max_w_full()
-                            .text_sm()
-                            .text_color(rgb(palette().accent))
-                            .truncate()
-                            .when(has_real_artist, |d| {
-                                d.cursor_pointer()
-                                    .hover(|s| s.text_color(rgb(palette().hover)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate(
-                                            NavView::ArtistDetail(artist_key.clone()),
-                                            cx,
-                                        );
-                                    }))
-                            })
-                            .child(album.artist),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(div().text_xs().text_color(rgb(MUTED)).child(meta_line))
-                            .child(
-                                div()
-                                    .id("album-enqueue")
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .hover(|s| s.bg(rgb(BUTTON)).text_color(rgb(TEXT)))
-                                    .child(icon(Icon::Queue, 13., MUTED))
-                                    .child("Add to queue")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.enqueue_library_indices(&queue_all, cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("album-cover-edit")
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .hover(|s| s.bg(rgb(BUTTON)).text_color(rgb(TEXT)))
-                                    .child(icon(Icon::Edit, 13., MUTED))
-                                    .child("Change cover")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_album_cover_editor(&cover_key, cx);
-                                    })),
-                            ),
-                    ),
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child(details.join(", ")),
             );
+
+        let songs = Arc::new(album.track_indices);
+        let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
+        let buttons = div()
+            .child(
+                action_btn("album-play", Some(Icon::Play), "Play", true).on_click(
+                    cx.listener(move |this, _, _, cx| this.play_library_list(&to_play, 0, cx)),
+                ),
+            )
+            .child(
+                action_btn("album-shuffle", Some(Icon::Shuffle), "Shuffle", false).on_click(
+                    cx.listener(move |this, _, _, cx| this.shuffle_library_list(&to_shuffle, cx)),
+                ),
+            )
+            .child(text_btn("album-enqueue", "Add to queue").on_click(
+                cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
+            ))
+            .child(text_btn("album-cover-edit", "Change cover").on_click(
+                cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)),
+            ));
 
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(hero)
+            .child(page_header(
+                cover_tile(album.thumb, scaled(176.), Icon::Disc),
+                album.title,
+                facts,
+                buttons,
+            ))
             .child(self.render_library_track_list(filtered, true, false, None, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_columns_fill_the_width() {
+        assert_eq!(grid_columns(1000., 180., 20.), (5, 184.));
+        // Never zero columns, however narrow.
+        assert_eq!(grid_columns(100., 180., 20.), (1, 100.));
+        for usable in [300, 777, 1280, 2560] {
+            let (cols, w) = grid_columns(usable as f32, 180., 20.);
+            let used = w * cols as f32 + 20. * (cols - 1) as f32;
+            assert!(used <= usable as f32 && used > usable as f32 - cols as f32);
+        }
     }
 }

@@ -16,20 +16,21 @@ use crate::{
         },
     },
     files::file_title,
-    format::{format_duration_long, format_time},
+    format::{format_count, format_duration_long, format_time},
     library::{
         self, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
         UserPlaylist,
     },
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, DIM, MUTED, PANEL, ROW_HOVER, TEXT, TRACK_BG, row_height, scaled,
-        thumb_size, with_alpha,
+        ALBUM_WIDTH, BG, BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, ROW_HOVER, SELECTED,
+        TEXT, THUMB, TITLE_MIN_WIDTH, row_height, scaled, thumb_size, with_alpha,
     },
     ui::{
         color_picker::{self, ColorPickerTarget},
         icons::{Icon, icon},
         playlist_cover::{gradient_bg, render_playlist_cover_box},
+        settings_view::pill,
         widgets::{
             DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field, playing_marker,
             thumbnail,
@@ -52,7 +53,7 @@ struct ListLook {
 impl MusicPlayer {
     pub(crate) fn render_user_playlist(&self, pl_ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(playlist) = self.library_store.playlists.get(pl_ix) else {
-            return empty_placeholder(Icon::ListMusic, "Playlist not found", "");
+            return empty_placeholder("That playlist is gone", "");
         };
         let Some(cached) = self
             .view_cache
@@ -60,7 +61,7 @@ impl MusicPlayer {
             .as_ref()
             .filter(|c| c.pl_ix == pl_ix)
         else {
-            return empty_placeholder(Icon::ListMusic, "Playlist not found", "");
+            return empty_placeholder("That playlist is gone", "");
         };
 
         let count = cached.total_count;
@@ -68,16 +69,13 @@ impl MusicPlayer {
         let hero = self.render_playlist_hero(pl_ix, playlist, cached, cx);
 
         if row_count == 0 {
-            let (empty_title, empty_hint) = if count == 0 {
-                (
-                    "This playlist is empty",
-                    "Drag any song onto this playlist in the sidebar, or right-click a song to add it.",
+            let empty = if count == 0 {
+                empty_placeholder(
+                    "Nothing in here yet",
+                    "Drag songs onto this playlist in the sidebar, or right-click a song.",
                 )
             } else {
-                (
-                    "No matching songs",
-                    "Try a different search term or clear the search box.",
-                )
+                self.no_matches("songs")
             };
             return div()
                 .flex_1()
@@ -85,11 +83,7 @@ impl MusicPlayer {
                 .flex()
                 .flex_col()
                 .child(hero)
-                .child(empty_placeholder(
-                    playlist.icon.icon(),
-                    empty_title,
-                    empty_hint,
-                ))
+                .child(empty)
                 .into_any_element();
         }
 
@@ -197,16 +191,10 @@ impl MusicPlayer {
         } else {
             playlist.name.clone()
         };
-        let meta_line = if !total_dur.is_zero() {
-            format!(
-                "{count} {} · {}",
-                if count == 1 { "song" } else { "songs" },
-                format_duration_long(total_dur)
-            )
-        } else {
-            format!("{count} {}", if count == 1 { "song" } else { "songs" })
-        };
-
+        let mut meta_line = format_count(count, "song");
+        if !total_dur.is_zero() {
+            meta_line = format!("{meta_line}, {}", format_duration_long(total_dur));
+        }
         let grid_thumbs = self
             .view_cache
             .playlist_grid_thumbs
@@ -223,7 +211,7 @@ impl MusicPlayer {
             .group("pl-cover")
             .relative()
             .flex_none()
-            .rounded_xl()
+            .rounded(px(CORNER))
             .cursor_pointer()
             .when(picking_cover, |d| {
                 d.p(px(2.))
@@ -237,15 +225,13 @@ impl MusicPlayer {
                 div()
                     .relative()
                     .size(px(scaled(PLAYLIST_HERO_ART)))
-                    .rounded(px(16.))
+                    .rounded(px(CORNER))
                     .overflow_hidden()
-                    .shadow_lg()
                     .child(render_playlist_cover_box(
                         playlist,
                         grid_thumbs,
                         custom_img,
                         scaled(PLAYLIST_HERO_ART),
-                        16.,
                     ))
                     .child(
                         div()
@@ -253,14 +239,11 @@ impl MusicPlayer {
                             .bottom(px(10.))
                             .right(px(10.))
                             .size(px(40.))
-                            .rounded_full()
+                            .rounded(px(CORNER))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(with_alpha(PANEL, 0.90))
-                            .border_1()
-                            .border_color(with_alpha(0xffffff, 0.16))
-                            .shadow_md()
+                            .bg(rgb(PANEL))
                             .opacity(if picking_cover { 1. } else { 0. })
                             .group_hover("pl-cover", |s| s.opacity(1.))
                             .child(icon(
@@ -270,7 +253,7 @@ impl MusicPlayer {
                                     Icon::Edit
                                 },
                                 18.,
-                                if picking_cover { p.accent } else { 0xffffff },
+                                TEXT,
                             )),
                     ),
             );
@@ -281,11 +264,8 @@ impl MusicPlayer {
         div()
             .flex()
             .flex_col()
-            .px_8()
-            .py_7()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .px_6()
+            .py_5()
             .child(
                 div().flex().items_end().gap_7().child(cover_tile).child(
                     div()
@@ -301,7 +281,7 @@ impl MusicPlayer {
                                 .ml(px(-10.))
                                 .px(px(8.))
                                 .py_0p5()
-                                .rounded_lg()
+                                .rounded(px(CORNER))
                                 .bg(rgb(BUTTON))
                                 .border_2()
                                 .border_color(Hsla::from(rgb(p.accent)))
@@ -337,7 +317,7 @@ impl MusicPlayer {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .rounded_lg()
+                                .rounded(px(CORNER))
                                 .border_2()
                                 .border_color(gpui::transparent_black())
                                 .cursor_text()
@@ -374,17 +354,23 @@ impl MusicPlayer {
                                     .flex_wrap()
                                     .gap_2()
                                     .child(
-                                        action_btn("pl-play", Icon::Play, "Play", true).on_click(
-                                            cx.listener(move |this, _, _, cx| {
+                                        action_btn("pl-play", Some(Icon::Play), "Play", true)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.play_open_playlist(pl_ix, false, cx);
-                                            }),
-                                        ),
+                                            })),
                                     )
                                     .child(
-                                        action_btn("pl-shuffle", Icon::Shuffle, "Shuffle", false)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                        action_btn(
+                                            "pl-shuffle",
+                                            Some(Icon::Shuffle),
+                                            "Shuffle",
+                                            false,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
                                                 this.play_open_playlist(pl_ix, true, cx);
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             )
                         }),
@@ -415,45 +401,197 @@ impl MusicPlayer {
             _ => None,
         };
 
-        let mode_pill = |id: &'static str, label: &'static str, active: bool| {
-            div()
-                .id(id)
-                .h(px(30.))
-                .px_2p5()
-                .rounded_full()
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_xs()
-                .border_1()
-                .border_color(if active {
-                    Hsla::from(rgb(p.accent))
-                } else {
-                    with_alpha(TRACK_BG, 0.8)
-                })
-                .bg(rgb(if active { p.row_active } else { BG }))
-                .text_color(rgb(if active { p.accent } else { MUTED }))
-                .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
-                .hover(|s| s.bg(rgb(BUTTON_HOVER)).text_color(rgb(TEXT)))
-                .child(label)
-        };
-
         div()
-                .mt_3()
-                .p_3()
-                .rounded_xl()
-                .bg(rgb(BG))
-                .border_1()
-                .border_color(with_alpha(TRACK_BG, 0.85))
-                .flex()
-                .flex_col()
-                .gap_2p5()
+            .mt_3()
+            .p_3()
+            .rounded(px(CORNER))
+            .bg(rgb(PANEL))
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1p5()
+                            .child(pill("pl-mode-icon", "Icon", is_icon_mode).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_playlist_cover_mode(
+                                        pl_ix,
+                                        PlaylistCoverMode::Icon,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .child(pill("pl-mode-grid", "Album covers", is_grid_mode).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_playlist_cover_mode(
+                                        pl_ix,
+                                        PlaylistCoverMode::Grid,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .child(
+                                pill(
+                                    "pl-mode-image",
+                                    if custom_image_name.is_some() {
+                                        "Change image…"
+                                    } else {
+                                        "Image…"
+                                    },
+                                    custom_image_name.is_some(),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.prompt_playlist_cover_image(pl_ix, cx);
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("pl-cover-picker-close")
+                            .size(px(24.))
+                            .rounded(px(CORNER))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(BUTTON)))
+                            .child(icon(Icon::Close, 13., MUTED))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_playlist_icon_picker(pl_ix, cx);
+                            })),
+                    ),
+            )
+            .when(is_icon_mode, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .w(px(scaled(64.)))
+                                .whitespace_nowrap()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child("Icon"),
+                        )
+                        .children(
+                            PlaylistIcon::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, choice)| {
+                                    let active = choice == pl_icon;
+                                    div()
+                                        .id(("pick-pl-icon", i))
+                                        .size(px(34.))
+                                        .rounded(px(CORNER))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(active, |d| d.bg(rgb(THUMB)))
+                                        .when(!active, |d| d.hover(|s| s.bg(rgb(BUTTON))))
+                                        .child(icon(
+                                            choice.icon(),
+                                            17.,
+                                            if active { BG } else { MUTED },
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.set_playlist_icon(pl_ix, choice, cx);
+                                        }))
+                                }),
+                        ),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .w(px(scaled(64.)))
+                                .whitespace_nowrap()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child("Color"),
+                        )
+                        .children(PlaylistGradient::ALL.into_iter().enumerate().map(
+                            |(i, grad)| {
+                                let active = grad == pl_gradient;
+                                div()
+                                    .id(("pick-pl-grad", i))
+                                    .size(px(28.))
+                                    .rounded(px(CORNER))
+                                    .cursor_pointer()
+                                    .bg(gradient_bg(grad))
+                                    .border_2()
+                                    .border_color(if active {
+                                        Hsla::from(rgb(0xffffff))
+                                    } else {
+                                        with_alpha(0xffffff, 0.)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_playlist_gradient(pl_ix, grad, cx);
+                                    }))
+                            },
+                        )),
+                )
+                .child({
+                    let (grad_start, grad_end) = pl_gradient.stops(p.accent);
+                    let start_target = ColorPickerTarget::PlaylistGradientStart(pl_ix);
+                    let end_target = ColorPickerTarget::PlaylistGradientEnd(pl_ix);
+                    let editing_start = self
+                        .color_picker
+                        .as_ref()
+                        .is_some_and(|cp| cp.target == start_target);
+                    let editing_end = self
+                        .color_picker
+                        .as_ref()
+                        .is_some_and(|cp| cp.target == end_target);
+
+                    let stop_chip =
+                        |id: &'static str, label: &'static str, color: u32, active: bool| {
+                            div()
+                                .id(id)
+                                .h(px(32.))
+                                .px_2()
+                                .rounded(px(CORNER))
+                                .bg(rgb(if active { BUTTON_HOVER } else { BUTTON }))
+                                .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_xs()
+                                .text_color(rgb(TEXT))
+                                .child(div().size(px(14.)).rounded(px(CORNER)).bg(rgb(color)))
+                                .child(label)
+                                .child(
+                                    div()
+                                        .text_color(rgb(MUTED))
+                                        .child(color_picker::format_hex(color)),
+                                )
+                        };
+
+                    div()
+                        .flex()
+                        .flex_col()
                         .gap_2()
                         .child(
                             div()
@@ -462,272 +600,60 @@ impl MusicPlayer {
                                 .items_center()
                                 .gap_1p5()
                                 .child(
-                                    mode_pill("pl-mode-icon", "Icon & Gradient", is_icon_mode)
+                                    div()
+                                        .w(px(scaled(64.)))
+                                        .whitespace_nowrap()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(rgb(MUTED))
+                                        .child("Blend"),
+                                )
+                                .child(
+                                    stop_chip("pl-grad-start", "From", grad_start, editing_start)
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_playlist_cover_mode(
-                                                pl_ix,
-                                                PlaylistCoverMode::Icon,
-                                                cx,
-                                            );
+                                            this.toggle_color_picker(start_target, grad_start, cx);
                                         })),
                                 )
                                 .child(
-                                    mode_pill("pl-mode-grid", "2×2 Album Grid", is_grid_mode)
+                                    div()
+                                        .id("pl-grad-swap")
+                                        .h(px(32.))
+                                        .px_2()
+                                        .rounded(px(CORNER))
+                                        .bg(rgb(BUTTON))
+                                        .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .text_color(rgb(MUTED))
+                                        .child("⇄")
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_playlist_cover_mode(
-                                                pl_ix,
-                                                PlaylistCoverMode::Grid,
-                                                cx,
-                                            );
+                                            this.swap_playlist_gradient(pl_ix, cx);
                                         })),
                                 )
                                 .child(
-                                    mode_pill(
-                                        "pl-mode-image",
-                                        if custom_image_name.is_some() {
-                                            "Change Image…"
-                                        } else {
-                                            "Custom Image…"
-                                        },
-                                        custom_image_name.is_some(),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.prompt_playlist_cover_image(pl_ix, cx);
-                                    })),
+                                    stop_chip("pl-grad-end", "To", grad_end, editing_end).on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.toggle_color_picker(end_target, grad_end, cx);
+                                        }),
+                                    ),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id("pl-cover-picker-close")
-                                .size(px(24.))
-                                .rounded_md()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(BUTTON)))
-                                .child(icon(Icon::Close, 13., MUTED))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_playlist_icon_picker(pl_ix, cx);
-                                })),
-                        ),
+                        .children(self.render_color_picker(start_target, "Blend from", cx))
+                        .children(self.render_color_picker(end_target, "Blend to", cx))
+                })
+            })
+            .when_some(custom_image_name, |d, fname| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .truncate()
+                        .child(fname),
                 )
-                .when(is_icon_mode, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .w(px(scaled(126.)))
-                                    .whitespace_nowrap()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(format!("Icon · {}", pl_icon.label())),
-                            )
-                            .children(PlaylistIcon::ALL.into_iter().enumerate().map(|(i, choice)| {
-                                let active = choice == pl_icon;
-                                div()
-                                    .id(("pick-pl-icon", i))
-                                    .size(px(34.))
-                                    .rounded_lg()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(if active {
-                                        Hsla::from(rgb(p.accent))
-                                    } else {
-                                        with_alpha(TRACK_BG, 0.7)
-                                    })
-                                    .bg(rgb(if active { p.row_active } else { PANEL }))
-                                    .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-                                    .child(icon(
-                                        choice.icon(),
-                                        17.,
-                                        if active { p.accent } else { MUTED },
-                                    ))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_playlist_icon(pl_ix, choice, cx);
-                                    }))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .w(px(scaled(126.)))
-                                    .whitespace_nowrap()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(format!("Gradient · {}", pl_gradient.label())),
-                            )
-                            .children(PlaylistGradient::ALL.into_iter().enumerate().map(
-                                |(i, grad)| {
-                                    let active = grad == pl_gradient;
-                                    div()
-                                        .id(("pick-pl-grad", i))
-                                        .size(px(28.))
-                                        .rounded_full()
-                                        .cursor_pointer()
-                                        .bg(gradient_bg(grad))
-                                        .border_2()
-                                        .border_color(if active {
-                                            Hsla::from(rgb(0xffffff))
-                                        } else {
-                                            with_alpha(0xffffff, 0.15)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_playlist_gradient(pl_ix, grad, cx);
-                                        }))
-                                },
-                            )),
-                    )
-                    .child({
-                        let (grad_start, grad_end) = pl_gradient.stops(p.accent, p.row_active);
-                        let start_target = ColorPickerTarget::PlaylistGradientStart(pl_ix);
-                        let end_target = ColorPickerTarget::PlaylistGradientEnd(pl_ix);
-                        let editing_start = self
-                            .color_picker
-                            .as_ref()
-                            .is_some_and(|cp| cp.target == start_target);
-                        let editing_end = self
-                            .color_picker
-                            .as_ref()
-                            .is_some_and(|cp| cp.target == end_target);
-
-                        let stop_chip =
-                            |id: &'static str, label: &'static str, color: u32, active: bool| {
-                                div()
-                                    .id(id)
-                                    .h(px(32.))
-                                    .px_2()
-                                    .rounded_lg()
-                                    .bg(rgb(if active { p.row_active } else { PANEL }))
-                                    .border_1()
-                                    .border_color(if active {
-                                        Hsla::from(rgb(p.accent))
-                                    } else {
-                                        with_alpha(TRACK_BG, 0.85)
-                                    })
-                                    .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT))
-                                    .child(
-                                        div()
-                                            .size(px(14.))
-                                            .rounded(px(4.))
-                                            .bg(rgb(color))
-                                            .border_1()
-                                            .border_color(with_alpha(0xffffff, 0.25)),
-                                    )
-                                    .child(label)
-                                    .child(
-                                        div()
-                                            .text_color(rgb(MUTED))
-                                            .child(color_picker::format_hex(color)),
-                                    )
-                            };
-
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .w(px(scaled(126.)))
-                                            .whitespace_nowrap()
-                                            .flex_none()
-                                            .text_xs()
-                                            .text_color(rgb(MUTED))
-                                            .child("Custom stops"),
-                                    )
-                                    .child(
-                                        stop_chip("pl-grad-start", "Start", grad_start, editing_start)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.toggle_color_picker(
-                                                    start_target,
-                                                    grad_start,
-                                                    cx,
-                                                );
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("pl-grad-swap")
-                                            .h(px(32.))
-                                            .px_2()
-                                            .rounded_lg()
-                                            .bg(rgb(PANEL))
-                                            .border_1()
-                                            .border_color(with_alpha(TRACK_BG, 0.85))
-                                            .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_xs()
-                                            .text_color(rgb(MUTED))
-                                            .child("⇄")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.swap_playlist_gradient(pl_ix, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        stop_chip("pl-grad-end", "End", grad_end, editing_end)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.toggle_color_picker(end_target, grad_end, cx);
-                                            })),
-                                    ),
-                            )
-                            .children(self.render_color_picker(
-                                start_target,
-                                "Gradient start colour",
-                                cx,
-                            ))
-                            .children(self.render_color_picker(
-                                end_target,
-                                "Gradient end colour",
-                                cx,
-                            ))
-                    })
-                })
-                .when(is_grid_mode, |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child("Automatically builds a 2×2 collage from up to 4 album covers in this playlist."),
-                    )
-                })
-                .when_some(custom_image_name, |d, fname| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .truncate()
-                            .child(format!("Using image: {fname}")),
-                    )
-                })
+            })
     }
 
     fn render_playlist_row(
@@ -813,7 +739,7 @@ impl MusicPlayer {
             .pl_3()
             .pr_7()
             .cursor_pointer()
-            .when(is_current, |d| d.bg(rgb(palette().row_active)))
+            .when(is_current, |d| d.bg(rgb(SELECTED)))
             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
             .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
             .when(dragging_from == Some(vis_ix), |d| d.opacity(0.35))
@@ -841,7 +767,7 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .text_sm()
                     .text_color(rgb(if is_current { palette().accent } else { MUTED }))
                     .on_mouse_down(
@@ -900,14 +826,13 @@ impl MusicPlayer {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
                     .flex()
                     .flex_col()
                     .child(
                         div()
                             .truncate()
                             .text_color(rgb(if is_current { palette().hover } else { TEXT }))
-                            .when(is_current, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                             .child(title.clone()),
                     )
                     .child(
@@ -938,8 +863,8 @@ impl MusicPlayer {
             .child(
                 div()
                     .id(("upl-album", vis_ix))
-                    .w(px(210.))
-                    .flex_none()
+                    .w(px(ALBUM_WIDTH))
+                    .min_w_0()
                     .truncate()
                     .text_sm()
                     .text_color(rgb(if has_real_album { MUTED } else { DIM }))
@@ -972,7 +897,7 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(CORNER))
                             .when(!is_fav, |d| {
                                 d.opacity(0.)
                                     .group_hover(row_group.clone(), |s| s.opacity(1.))
@@ -1004,7 +929,7 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(CORNER))
                             .opacity(if menu_here { 1. } else { 0. })
                             .group_hover(row_group, |s| s.opacity(1.))
                             .hover(|s| s.bg(rgb(BUTTON)))
@@ -1054,7 +979,7 @@ impl MusicPlayer {
                         .left(px(12.))
                         .right(px(12.))
                         .h(px(2.))
-                        .rounded_full()
+                        .rounded(px(CORNER))
                         .bg(rgb(palette().accent))
                         .map(|l| {
                             if at_top {

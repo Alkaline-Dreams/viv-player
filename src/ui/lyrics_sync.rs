@@ -9,7 +9,7 @@ use crate::{
     app::MusicPlayer,
     lyrics::{Lyrics, sync::LyricsSync},
     settings::{Settings, palette},
-    theme::{MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::settings_view::{PACE_FACTOR, offset_label, pill},
 };
 
@@ -59,7 +59,7 @@ impl MusicPlayer {
                 .id("lyrics-sync-open")
                 .px_2p5()
                 .py_0p5()
-                .rounded_full()
+                .rounded(px(CORNER))
                 .cursor_pointer()
                 .bg(with_alpha(
                     0x000000,
@@ -115,7 +115,7 @@ impl MusicPlayer {
             .child(nudge("sync-earlier-1", "+0.1", 100, cx))
             .child(nudge("sync-earlier-5", "+0.5", 500, cx));
         let timing_hint = match s.lyrics_offset_ms {
-            0 => "− if lyrics come too soon, + if they lag.".to_string(),
+            0 => "− if the lyrics are early, + if they're late.".to_string(),
             ms => format!("On top of {} in Settings.", offset_label(ms)),
         };
 
@@ -165,7 +165,7 @@ impl MusicPlayer {
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child("Saved for this song only"),
+                    .child("Only for this song"),
             )
             .when(sync != LyricsSync::default(), |d| {
                 d.child(pill("sync-reset", "Reset", false).on_click(cx.listener(
@@ -195,7 +195,7 @@ impl MusicPlayer {
                 .bg(rgb(PANEL))
                 .border_1()
                 .border_color(Hsla::from(rgb(TRACK_BG)))
-                .rounded_xl()
+                .rounded(px(CORNER))
                 .shadow_lg()
                 .text_color(rgb(TEXT))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

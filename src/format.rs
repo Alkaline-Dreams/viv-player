@@ -26,6 +26,12 @@ pub(crate) fn format_duration_long(d: Duration) -> String {
     }
 }
 
+/// "1 song", "12 songs".
+pub(crate) fn format_count(n: usize, noun: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {noun}{s}")
+}
+
 pub(crate) fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.;
     const MB: f64 = KB * 1024.;
@@ -50,5 +56,12 @@ mod tests {
     fn format_time_supports_hours() {
         assert_eq!(format_time(Duration::from_secs(65)), "1:05");
         assert_eq!(format_time(Duration::from_secs(3665)), "1:01:05");
+    }
+
+    #[test]
+    fn counts_are_singular_only_for_one() {
+        assert_eq!(format_count(0, "song"), "0 songs");
+        assert_eq!(format_count(1, "song"), "1 song");
+        assert_eq!(format_count(2, "album"), "2 albums");
     }
 }

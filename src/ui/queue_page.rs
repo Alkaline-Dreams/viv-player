@@ -13,7 +13,10 @@ use crate::{
     format::format_time,
     library::{self, UNKNOWN_ALBUM, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, ROW_HOVER, TEXT, row_height, scaled, thumb_size},
+    theme::{
+        ALBUM_WIDTH, BUTTON, CORNER, DIM, MUTED, ROW_HOVER, SELECTED, TEXT, TITLE_MIN_WIDTH,
+        row_height, scaled, thumb_size,
+    },
     ui::{
         icons::{Icon, icon},
         widgets::{DraggedTrack, empty_placeholder, playing_marker, thumbnail},
@@ -24,9 +27,8 @@ impl MusicPlayer {
     pub(crate) fn render_queue(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.tracks.is_empty() {
             return empty_placeholder(
-                Icon::Queue,
-                "Playback queue is empty",
-                "Play any song, album or artist from your Library, or drop audio files here.",
+                "The queue is empty",
+                "Play something, or drop audio files here.",
             );
         }
 
@@ -55,11 +57,7 @@ impl MusicPlayer {
         };
 
         if visible_indices.is_empty() {
-            return empty_placeholder(
-                Icon::Search,
-                "No matching tracks in queue",
-                "Try a different filter term or clear the filter box.",
-            );
+            return self.no_matches("songs in the queue");
         }
 
         let digits = self.tracks.len().max(1).ilog10() + 1;
@@ -140,7 +138,7 @@ impl MusicPlayer {
                             .pl_3()
                             .pr_7()
                             .cursor_pointer()
-                            .when(is_current, |d| d.bg(rgb(palette().row_active)))
+                            .when(is_current, |d| d.bg(rgb(SELECTED)))
                             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
                             .when(!is_current, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
                             .on_mouse_down(
@@ -164,7 +162,7 @@ impl MusicPlayer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_full()
+                                    .rounded(px(CORNER))
                                     .text_sm()
                                     .text_color(rgb(if is_current {
                                         palette().accent
@@ -225,7 +223,7 @@ impl MusicPlayer {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
                                     .flex()
                                     .flex_col()
                                     .child(
@@ -236,9 +234,6 @@ impl MusicPlayer {
                                             } else {
                                                 TEXT
                                             }))
-                                            .when(is_current, |d| {
-                                                d.font_weight(gpui::FontWeight::SEMIBOLD)
-                                            })
                                             .child(track.title.clone()),
                                     )
                                     .child(
@@ -273,23 +268,18 @@ impl MusicPlayer {
                                     ),
                             )
                             .when_some(up_next_pos.filter(|_| !is_current), |d, pos| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_full()
-                                        .bg(rgb(palette().row_active))
-                                        .text_xs()
-                                        .text_color(rgb(palette().accent))
-                                        .child(format!("Next #{}", pos + 1)),
-                                )
+                                d.child(div().flex_none().text_sm().text_color(rgb(MUTED)).child(
+                                    match pos {
+                                        0 => "Up next".to_string(),
+                                        n => format!("Up next, {}", n + 1),
+                                    },
+                                ))
                             })
                             .child(
                                 div()
                                     .id(("q-album", ix))
-                                    .w(px(210.))
-                                    .flex_none()
+                                    .w(px(ALBUM_WIDTH))
+                                    .min_w_0()
                                     .truncate()
                                     .text_sm()
                                     .text_color(rgb(if has_real_album { MUTED } else { DIM }))
@@ -322,7 +312,7 @@ impl MusicPlayer {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_full()
+                                            .rounded(px(CORNER))
                                             .when(!is_fav, |d| {
                                                 d.opacity(0.).group_hover(row_group.clone(), |s| {
                                                     s.opacity(1.)
@@ -355,7 +345,7 @@ impl MusicPlayer {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_full()
+                                            .rounded(px(CORNER))
                                             .opacity(if menu_here { 1. } else { 0. })
                                             .group_hover(row_group, |s| s.opacity(1.))
                                             .hover(|s| s.bg(rgb(BUTTON)))
@@ -397,7 +387,7 @@ impl MusicPlayer {
                                         .left(px(12.))
                                         .right(px(12.))
                                         .h(px(2.))
-                                        .rounded_full()
+                                        .rounded(px(CORNER))
                                         .bg(rgb(palette().accent))
                                         .map(|l| {
                                             if at_top {

@@ -1,36 +1,25 @@
 //! The sidebar: library views, playlists and the buttons below them.
 
-use gpui::{
-    Context, Div, Hsla, MouseButton, MouseDownEvent, ScrollEvent, div, prelude::*, px, rgb,
-};
+use gpui::{Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, div, prelude::*, px, rgb};
 
 use crate::{
     app::{
         MusicPlayer,
         state::{ActiveInput, ContextTarget, NavView},
     },
+    format::format_count,
     library::PlaylistCoverMode,
     settings::{self, palette},
     theme::{
-        BUTTON, DIM, MUTED, ROW_HOVER, SIDEBAR_BG, TEXT, TRACK_BG, scaled, ui_scale, with_alpha,
+        BUTTON, CORNER, MUTED, PANEL, ROW_HOVER, SELECTED, TEXT, TRACK_BG, scaled, ui_scale,
+        with_alpha,
     },
     ui::{
         icons::{Icon, icon},
         playlist_cover::render_playlist_cover_box,
-        widgets::{DraggedTrack, TextTooltip, icon_only_btn, name_field},
+        widgets::{DraggedTrack, TextTooltip, icon_button, name_field},
     },
 };
-
-fn sidebar_heading(label: &'static str) -> Div {
-    div()
-        .pt_2()
-        .pb_0p5()
-        .px_1p5()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(DIM))
-        .child(label.to_uppercase())
-}
 
 impl MusicPlayer {
     /// Sidebar width at the current UI scale: the user's dragged width
@@ -49,41 +38,28 @@ impl MusicPlayer {
         let nav_item = |id: &'static str,
                         glyph: Icon,
                         label: &'static str,
-                        badge: Option<String>,
                         selected: bool,
                         target: NavView,
                         cx: &mut Context<Self>| {
-            let fg = if selected { p.accent } else { TEXT };
-            let icon_fg = if selected { p.accent } else { MUTED };
             div()
                 .id(id)
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap_2()
-                .h(px(44.))
+                .gap_2p5()
+                .h(px(scaled(38.)))
                 .px_2p5()
-                .rounded_md()
+                .rounded(px(CORNER))
                 .cursor_pointer()
                 .text_sm()
-                .text_color(rgb(fg))
-                .when(selected, |d| {
-                    d.bg(rgb(p.row_active))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                .map(|d| {
+                    if selected {
+                        d.bg(rgb(SELECTED))
+                    } else {
+                        d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                    }
                 })
-                .when(!selected, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2p5()
-                        .min_w_0()
-                        .child(icon(glyph, 21., icon_fg))
-                        .child(div().truncate().child(label)),
-                )
-                .when_some(badge, |d, b| {
-                    d.child(div().text_xs().text_color(rgb(DIM)).child(b))
-                })
+                .child(icon(glyph, 18., if selected { TEXT } else { MUTED }))
+                .child(div().min_w_0().truncate().child(label))
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
         };
 
@@ -104,13 +80,13 @@ impl MusicPlayer {
                         .gap_2()
                         .h(px(30.))
                         .px_2p5()
-                        .rounded_md()
+                        .rounded(px(CORNER))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .hover(|s| s.bg(rgb(ROW_HOVER)).text_color(rgb(TEXT)))
                         .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                            s.bg(rgb(p.row_active))
+                            s.bg(rgb(p.tint))
                                 .border_1()
                                 .border_color(Hsla::from(rgb(p.accent)))
                         })
@@ -118,7 +94,7 @@ impl MusicPlayer {
                             this.create_playlist(Some(vec![dragged.path.clone()]), cx);
                         }))
                         .child(icon(Icon::Plus, 14., MUTED))
-                        .child("New playlist…")
+                        .child("New playlist")
                         .on_click(cx.listener(|this, _, _, cx| this.create_playlist(None, cx))),
                 )
         } else {
@@ -139,7 +115,6 @@ impl MusicPlayer {
                                 .context_menu
                                 .as_ref()
                                 .is_some_and(|m| m.target == ContextTarget::SidebarPlaylist(ix));
-                            let fg = if selected { p.accent } else { TEXT };
                             let edit = self.rename_edit.as_ref().filter(|_| editing);
                             // The playlist page has its own name field; the sidebar
                             // only edits in place when that page isn't showing.
@@ -162,16 +137,12 @@ impl MusicPlayer {
                                 _ => None,
                             };
                             let cover_px = scaled(58.);
-                            let badge = render_playlist_cover_box(
-                                pl,
-                                grid_thumbs,
-                                custom_img,
-                                cover_px,
-                                10.,
-                            );
-                            let count = pl.tracks.len();
-                            let subtitle =
-                                format!("{count} {}", if count == 1 { "song" } else { "songs" });
+                            let badge =
+                                render_playlist_cover_box(pl, grid_thumbs, custom_img, cover_px);
+                            let subtitle = match pl.tracks.len() {
+                                0 => "Empty".to_string(),
+                                n => format_count(n, "song"),
+                            };
                             div()
                                 .id(("nav-playlist", ix))
                                 .flex()
@@ -179,21 +150,17 @@ impl MusicPlayer {
                                 .gap_3()
                                 .h(px(scaled(76.)))
                                 .px_2()
-                                .rounded_lg()
+                                .rounded(px(CORNER))
                                 .cursor_pointer()
                                 .text_base()
-                                .text_color(rgb(fg))
-                                .when(selected, |d| {
-                                    d.bg(rgb(p.row_active))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                })
+                                .when(selected, |d| d.bg(rgb(SELECTED)))
                                 .when(!selected && menu_here, |d| d.bg(rgb(ROW_HOVER)))
                                 .when(!selected, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
                                 .when(editing, |d| {
                                     d.border_1().border_color(Hsla::from(rgb(p.accent)))
                                 })
                                 .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                    s.bg(rgb(p.row_active))
+                                    s.bg(rgb(p.tint))
                                         .border_1()
                                         .border_color(Hsla::from(rgb(p.accent)))
                                 })
@@ -246,8 +213,7 @@ impl MusicPlayer {
                                             div()
                                                 .truncate()
                                                 .text_sm()
-                                                .font_weight(gpui::FontWeight::NORMAL)
-                                                .text_color(rgb(DIM))
+                                                .text_color(rgb(MUTED))
                                                 .child(subtitle),
                                         ),
                                 )
@@ -256,6 +222,11 @@ impl MusicPlayer {
                                 }))
                         }),
                 )
+        };
+
+        let utility = |id: &'static str, glyph: Icon, tip: &'static str| {
+            icon_button(id, glyph, scaled(38.), 19., MUTED)
+                .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
         };
 
         let resizing = self.dragging == Some(crate::app::state::SliderKind::Sidebar);
@@ -301,7 +272,7 @@ impl MusicPlayer {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(SIDEBAR_BG))
+            .bg(rgb(PANEL))
             .border_r_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .p_3()
@@ -313,10 +284,7 @@ impl MusicPlayer {
                     .items_center()
                     .justify_between()
                     .px_1p5()
-                    .pb_2p5()
-                    .mb_0p5()
-                    .border_b_1()
-                    .border_color(with_alpha(TRACK_BG, 0.5))
+                    .pb_2()
                     .child(
                         div()
                             .flex()
@@ -331,7 +299,7 @@ impl MusicPlayer {
                             ),
                     )
                     .when(self.scanning_library > 0, |d| {
-                        d.child(div().text_xs().text_color(rgb(p.accent)).child("Scanning…"))
+                        d.child(div().text_xs().text_color(rgb(MUTED)).child("Scanning…"))
                     }),
             )
             // Everything between the header and the bottom bar scrolls, so
@@ -354,13 +322,10 @@ impl MusicPlayer {
                             .flex_col()
                             .gap_1()
                             .pb_2()
-                            .child(sidebar_heading("Library"))
                             .child(nav_item(
                                 "nav-songs",
                                 Icon::Music,
                                 "Songs",
-                                (!self.library_tracks.is_empty())
-                                    .then(|| format!("{}", self.library_tracks.len())),
                                 self.nav == NavView::Songs,
                                 NavView::Songs,
                                 cx,
@@ -369,7 +334,6 @@ impl MusicPlayer {
                                 "nav-albums",
                                 Icon::Disc,
                                 "Albums",
-                                None,
                                 is_albums,
                                 NavView::Albums,
                                 cx,
@@ -378,7 +342,6 @@ impl MusicPlayer {
                                 "nav-artists",
                                 Icon::Users,
                                 "Artists",
-                                None,
                                 is_artists,
                                 NavView::Artists,
                                 cx,
@@ -388,14 +351,12 @@ impl MusicPlayer {
                                     "nav-favorites",
                                     Icon::Heart,
                                     "Favorites",
-                                    (!self.library_store.favorites.is_empty())
-                                        .then(|| format!("{}", self.library_store.favorites.len())),
                                     self.nav == NavView::Favorites,
                                     NavView::Favorites,
                                     cx,
                                 )
                                 .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                    s.bg(rgb(p.row_active))
+                                    s.bg(rgb(p.tint))
                                         .border_1()
                                         .border_color(Hsla::from(rgb(p.accent)))
                                 })
@@ -412,15 +373,11 @@ impl MusicPlayer {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .pt_3()
+                                    .pt_4()
                                     .pb_0p5()
-                                    .px_1p5()
+                                    .pl_2p5()
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(DIM))
-                                            .child("PLAYLISTS"),
+                                        div().text_sm().text_color(rgb(MUTED)).child("Playlists"),
                                     )
                                     .child(
                                         div()
@@ -429,19 +386,15 @@ impl MusicPlayer {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded(px(5.))
+                                            .rounded(px(CORNER))
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(BUTTON)))
                                             .tooltip(|_, cx| {
-                                                cx.new(|_| {
-                                                    TextTooltip(
-                                                        "New playlist (or drop a song)".into(),
-                                                    )
-                                                })
-                                                .into()
+                                                cx.new(|_| TextTooltip("New playlist".into()))
+                                                    .into()
                                             })
                                             .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                                s.bg(rgb(p.row_active))
+                                                s.bg(rgb(p.tint))
                                                     .border_1()
                                                     .border_color(Hsla::from(rgb(p.accent)))
                                             })
@@ -462,35 +415,28 @@ impl MusicPlayer {
                             .child(playlists_list),
                     ),
             )
-            // Bottom utility bar
             .child(
                 div()
-                    .pt_2p5()
-                    .border_t_1()
-                    .border_color(with_alpha(TRACK_BG, 0.7))
+                    .pt_1()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
                     .child(
-                        icon_only_btn("sb-add-folder", Icon::FolderPlus, "Add folder to library")
-                            .flex_1()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
-                            ),
+                        utility("sb-add-folder", Icon::FolderPlus, "Add folder").on_click(
+                            cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
+                        ),
                     )
                     .child(
-                        icon_only_btn("sb-add-files", Icon::FilePlus, "Add files")
-                            .flex_1()
+                        utility("sb-add-files", Icon::FilePlus, "Add files")
                             .on_click(cx.listener(|this, _, _, cx| this.prompt_add(false, cx))),
                     )
                     .child(
-                        icon_only_btn("sb-rescan", Icon::Refresh, "Rescan library")
-                            .flex_1()
+                        utility("sb-rescan", Icon::Refresh, "Rescan folders")
                             .on_click(cx.listener(|this, _, _, cx| this.manual_rescan_library(cx))),
                     )
+                    .child(div().flex_1())
                     .child(
-                        icon_only_btn("sb-settings", Icon::Settings, "Settings")
-                            .flex_1()
+                        utility("sb-settings", Icon::Settings, "Settings (Ctrl+,)")
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     ),
             )

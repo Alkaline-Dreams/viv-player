@@ -67,7 +67,7 @@ icons! {
     ArrowDown => "arrow-down",
     Edit => "edit",
     Info => "info",
-    Sparkles => "sparkles",
+    Cassette => "cassette",
     Flame => "flame",
     Moon => "moon",
     Sun => "sun",

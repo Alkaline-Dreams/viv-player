@@ -1,8 +1,9 @@
 //! The Artists grid and the page of one artist.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, Div, Hsla, ObjectFit, ScrollEvent, Stateful, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    AnyElement, Context, Div, ScrollEvent, Stateful, Window, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
@@ -10,90 +11,55 @@ use crate::{
         MusicPlayer,
         state::{NavView, ScrollTarget},
     },
-    format::format_duration_long,
+    format::{format_count, format_duration_long},
     library::{self, ArtistSummary},
-    settings::palette,
-    theme::{BG, BUTTON, DIM, MUTED, PANEL, ROW_HOVER, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{CORNER, MUTED, ROW_HOVER, scaled},
     ui::{
-        decoded_images::art,
-        icons::{Icon, icon},
-        widgets::{empty_placeholder, thumbnail},
+        albums::{cover_tile, grid_columns, page_header},
+        icons::Icon,
+        widgets::{action_btn, empty_placeholder, text_btn, thumbnail},
     },
 };
 
-/// Artist card width (unscaled).
-const ARTIST_CARD_W: f32 = 300.;
+/// Narrowest an artist gets before a column is dropped (unscaled).
+const MIN_ARTIST_W: f32 = 280.;
 
-fn render_artist_card(
+fn render_artist(
     ix: usize,
     artist: &ArtistSummary,
+    width: f32,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
     let key = artist.key.clone();
-    let tracks_count = artist.track_indices.len();
-    let subtitle = format!(
-        "{} {} · {} {}",
-        artist.album_count,
-        if artist.album_count == 1 {
-            "album"
-        } else {
-            "albums"
-        },
-        tracks_count,
-        if tracks_count == 1 { "song" } else { "songs" }
-    );
-
     div()
-        .id(("artist-card", ix))
-        .w(px(scaled(ARTIST_CARD_W)))
-        .p_3()
-        .rounded_xl()
-        .bg(rgb(PANEL))
-        .border_1()
-        .border_color(Hsla::from(rgb(TRACK_BG)))
+        .id(("artist", ix))
+        .w(px(width))
+        .flex_none()
+        .p_2()
+        .rounded(px(CORNER))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(ROW_HOVER)))
         .flex()
         .items_center()
         .gap_3()
-        .child(
-            div()
-                .size(px(scaled(68.)))
-                .flex_none()
-                .rounded_lg()
-                .overflow_hidden()
-                .map(|d| match artist.thumb.clone() {
-                    Some(t) => {
-                        d.child(art(t).size_full().rounded_lg().object_fit(ObjectFit::Cover))
-                    }
-                    None => d
-                        .bg(rgb(TRACK_BG))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(Icon::Users, scaled(30.), DIM)),
-                }),
-        )
+        .child(cover_tile(artist.thumb.clone(), scaled(72.), Icon::Users))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(artist.name.clone()),
-                )
+                .child(div().truncate().child(artist.name.clone()))
                 .child(
                     div()
                         .truncate()
                         .text_xs()
                         .text_color(rgb(MUTED))
-                        .child(subtitle),
+                        .child(format!(
+                            "{}, {}",
+                            format_count(artist.album_count, "album"),
+                            format_count(artist.track_indices.len(), "song"),
+                        )),
                 ),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -112,19 +78,15 @@ impl MusicPlayer {
         }
         let total = self.view_cache.visible_artists().len();
         if total == 0 {
-            return empty_placeholder(
-                Icon::Users,
-                "No matching artists",
-                "Try a different search term or clear the search box.",
-            );
+            return self.no_matches("artists");
         }
 
-        let card_w = scaled(ARTIST_CARD_W);
-        let gap = scaled(16.);
-        let pad_x = scaled(24.);
-        let row_h = scaled(128.);
-        let usable = (f32::from(window.viewport_size().width) - self.sidebar_width()).max(200.);
-        let cols = (((usable - pad_x * 2. + gap) / (card_w + gap)).floor() as usize).max(1);
+        let gap = scaled(8.);
+        let pad_x = scaled(16.);
+        let usable =
+            (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
+        let (cols, width) = grid_columns(usable, scaled(MIN_ARTIST_W), gap);
+        let row_h = scaled(100.);
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -141,12 +103,11 @@ impl MusicPlayer {
                             .w_full()
                             .h(px(row_h))
                             .px(px(pad_x))
-                            .pt(px(scaled(14.)))
                             .flex()
-                            .items_start()
+                            .items_center()
                             .gap(px(gap))
                             .children(
-                                (start..end).map(|ix| render_artist_card(ix, &artists[ix], cx)),
+                                (start..end).map(|ix| render_artist(ix, &artists[ix], width, cx)),
                             )
                     })
                     .collect()
@@ -169,7 +130,7 @@ impl MusicPlayer {
             .find(|a| a.key == key)
             .cloned()
         else {
-            return empty_placeholder(Icon::Users, "Artist not found", "");
+            return empty_placeholder("That artist isn't in your library any more", "");
         };
 
         let filtered: Vec<usize> = artist
@@ -179,8 +140,7 @@ impl MusicPlayer {
             .filter(|&ix| library::matches_query(&self.library_tracks[ix], &self.search_query))
             .collect();
 
-        // Collect this artist's albums (sorted newest/chronological) so the
-        // Artist page shows clickable Album chips right under the header.
+        // This artist's albums, oldest first, shown under the header.
         let mut artist_albums: Vec<library::AlbumSummary> =
             library::group_albums(&self.library_tracks, "")
                 .into_iter()
@@ -194,191 +154,82 @@ impl MusicPlayer {
                 .collect();
         artist_albums.sort_by(|a, b| a.year.cmp(&b.year).then_with(|| a.title.cmp(&b.title)));
 
-        let count = artist.track_indices.len();
-        let meta_line = format!(
-            "{} {} · {} {} · {}",
-            artist.album_count,
-            if artist.album_count == 1 {
-                "album"
-            } else {
-                "albums"
-            },
-            count,
-            if count == 1 { "song" } else { "songs" },
+        let facts = div().text_sm().text_color(rgb(MUTED)).child(format!(
+            "{}, {}, {}",
+            format_count(artist.album_count, "album"),
+            format_count(artist.track_indices.len(), "song"),
             format_duration_long(artist.total_duration)
-        );
+        ));
 
-        let play_all = artist.track_indices.clone();
-        let queue_all = artist.track_indices.clone();
-
-        let hero = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .px_6()
-            .py_4()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+        let songs = Arc::new(artist.track_indices);
+        let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
+        let buttons = div()
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_5()
-                    .child(
-                        div()
-                            .group("artist-hero-art")
-                            .relative()
-                            .size(px(scaled(132.)))
-                            .flex_none()
-                            .rounded_xl()
-                            .overflow_hidden()
-                            .shadow_md()
-                            .map(|d| match artist.thumb {
-                                Some(t) => d.child(
-                                    art(t).size_full().rounded_xl().object_fit(ObjectFit::Cover),
-                                ),
-                                None => d
-                                    .bg(rgb(TRACK_BG))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(Icon::Users, 42., DIM)),
-                            })
-                            .child(
-                                div()
-                                    .id("artist-hero-play")
-                                    .absolute()
-                                    .bottom(px(scaled(8.)))
-                                    .right(px(scaled(8.)))
-                                    .size(px(scaled(40.)))
-                                    .rounded_full()
-                                    .bg(rgb(palette().accent))
-                                    .hover(|s| s.bg(rgb(palette().hover)))
-                                    .shadow_md()
-                                    .cursor_pointer()
-                                    .opacity(0.)
-                                    .group_hover("artist-hero-art", |s| s.opacity(1.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(Icon::Play, scaled(17.), 0xffffff))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.shuffle {
-                                            this.shuffle_library_list(&play_all, cx);
-                                        } else {
-                                            this.play_library_list(&play_all, 0, cx);
-                                        }
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .truncate()
-                                    .child(artist.name),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(div().text_xs().text_color(rgb(MUTED)).child(meta_line))
-                                    .child(
-                                        div()
-                                            .id("artist-enqueue")
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_full()
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(rgb(MUTED))
-                                            .hover(|s| s.bg(rgb(BUTTON)).text_color(rgb(TEXT)))
-                                            .child(icon(Icon::Queue, 13., MUTED))
-                                            .child("Add to queue")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.enqueue_library_indices(&queue_all, cx);
-                                            })),
-                                    ),
-                            ),
-                    ),
+                action_btn("artist-play", Some(Icon::Play), "Play", true).on_click(
+                    cx.listener(move |this, _, _, cx| this.play_library_list(&to_play, 0, cx)),
+                ),
             )
-            .when(!artist_albums.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("artist-albums-strip")
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .children(artist_albums.into_iter().take(12).enumerate().map(
-                            |(i, alb)| {
-                                let ak = alb.key.clone();
-                                let sub = match alb.year {
-                                    Some(y) => format!("{y} · {} songs", alb.track_indices.len()),
-                                    None => format!("{} songs", alb.track_indices.len()),
-                                };
+            .child(
+                action_btn("artist-shuffle", Some(Icon::Shuffle), "Shuffle", false).on_click(
+                    cx.listener(move |this, _, _, cx| this.shuffle_library_list(&to_shuffle, cx)),
+                ),
+            )
+            .child(text_btn("artist-enqueue", "Add to queue").on_click(
+                cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
+            ));
+
+        let albums = div()
+            .id("artist-albums-strip")
+            .px_4()
+            .pb_3()
+            .flex()
+            .flex_wrap()
+            .children(
+                artist_albums
+                    .into_iter()
+                    .take(12)
+                    .enumerate()
+                    .map(|(i, alb)| {
+                        let ak = alb.key.clone();
+                        div()
+                            .id(("artist-album", i))
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .w(px(scaled(224.)))
+                            .p_2()
+                            .rounded(px(CORNER))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(ROW_HOVER)))
+                            .child(thumbnail(alb.thumb.clone(), scaled(44.)))
+                            .child(
                                 div()
-                                    .id(("artist-alb-chip", i))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .p_1p5()
-                                    .pr_3()
-                                    .max_w(px(230.))
-                                    .rounded_lg()
-                                    .bg(rgb(BG))
-                                    .border_1()
-                                    .border_color(with_alpha(TRACK_BG, 0.7))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(ROW_HOVER)))
-                                    .child(thumbnail(alb.thumb.clone(), scaled(38.)))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child(alb.title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .text_color(rgb(MUTED))
-                                                    .child(sub),
-                                            ),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                                    }))
-                            },
-                        )),
-                )
-            });
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .child(div().truncate().child(alb.title))
+                                    .children(alb.year.map(|y| {
+                                        div().text_color(rgb(MUTED)).child(y.to_string())
+                                    })),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate(NavView::AlbumDetail(ak.clone()), cx);
+                            }))
+                    }),
+            );
 
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(hero)
+            .child(page_header(
+                cover_tile(artist.thumb, scaled(148.), Icon::Users),
+                artist.name,
+                facts,
+                buttons,
+            ))
+            .child(albums)
             .child(self.render_library_track_list(filtered, false, false, None, cx))
             .into_any_element()
     }

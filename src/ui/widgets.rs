@@ -21,8 +21,8 @@ use crate::{
     },
     settings::palette,
     theme::{
-        BUTTON, BUTTON_HOVER, DIM, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, lerp, scaled,
-        with_alpha,
+        BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, lerp,
+        scaled, with_alpha,
     },
     ui::{
         decoded_images::art,
@@ -54,13 +54,12 @@ impl Render for DraggedTrack {
                     .max_w(px(280.))
                     .px_3()
                     .py_2()
-                    .rounded_lg()
+                    .rounded(px(CORNER))
                     .bg(rgb(PANEL))
                     .border_1()
                     .border_color(Hsla::from(rgb(palette().accent)))
                     .shadow_lg()
                     .text_color(rgb(TEXT))
-                    .child(icon(Icon::Music, 16., palette().accent))
                     .child(
                         div()
                             .flex()
@@ -79,13 +78,13 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
     let tile = div()
         .size(px(size))
         .flex_none()
-        .rounded(px(5.))
+        .rounded(px(CORNER))
         .overflow_hidden();
     match thumb {
         Some(thumb) => tile.child(
             art(thumb)
                 .size_full()
-                .rounded(px(5.))
+                .rounded(px(CORNER))
                 .object_fit(ObjectFit::Cover),
         ),
         None => tile
@@ -120,13 +119,13 @@ pub(crate) fn slider(
             div()
                 .w_full()
                 .h(px(track_height))
-                .rounded_full()
+                .rounded(px(CORNER))
                 .bg(rgb(TRACK_BG))
                 .child(
                     div()
                         .h_full()
                         .w(relative(fraction))
-                        .rounded_full()
+                        .rounded(px(CORNER))
                         .bg(rgb(if enabled { palette().accent } else { TRACK_BG })),
                 ),
         )
@@ -165,54 +164,38 @@ pub(crate) fn fraction_y_in(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32
     (f32::from(point.y - bounds.origin.y) / height).clamp(0.0, 1.0)
 }
 
-pub(crate) fn round_button(
+/// An icon with no box around it until the pointer is over it.
+pub(crate) fn icon_button(
     id: &'static str,
     glyph: Icon,
-    diameter: f32,
+    size: f32,
     icon_size: f32,
-    bg: u32,
-    hover: u32,
-    fg: u32,
+    color: u32,
 ) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
-        .size(px(diameter))
+        .size(px(size))
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
-        .bg(rgb(bg))
-        .hover(move |s| s.bg(rgb(hover)))
+        .rounded(px(CORNER))
+        .hover(|s| s.bg(rgb(BUTTON)))
         .cursor_pointer()
-        .child(icon(glyph, icon_size, fg))
+        .child(icon(glyph, icon_size, color))
 }
 
+/// Shuffle or repeat: lit while it's on.
 pub(crate) fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<Div> {
-    round_button(
+    icon_button(
         id,
         glyph,
-        42.,
-        21.,
-        PANEL,
-        BUTTON,
+        40.,
+        20.,
         if on { palette().accent } else { MUTED },
     )
-    .relative()
-    .when(on, |d| {
-        d.child(
-            div()
-                .absolute()
-                .bottom(px(1.))
-                .left(px(19.))
-                .size(px(4.))
-                .rounded_full()
-                .bg(rgb(palette().accent)),
-        )
-    })
 }
-
-/// Smooth, lively fake equalizer bar height (0..=1) at time `t` seconds.
+/// Height (0..=1) of one of the bars beside the playing song at `t` seconds.
 pub(crate) fn eq_bar_level(t: f32, index: usize) -> f32 {
     // Distinct incommensurate frequencies per bar so it feels organic.
     const PARAMS: [(f32, f32, f32, f32); 6] = [
@@ -248,7 +231,7 @@ pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
             })
             .children((0..3).map(|i| {
                 let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
-                div().w(px(3.)).h(px(h)).rounded_full().bg(bar_color)
+                div().w(px(3.)).h(px(h)).rounded(px(CORNER)).bg(bar_color)
             }))
     };
 
@@ -346,7 +329,7 @@ impl Render for TextTooltip {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(px(CORNER))
             .bg(rgb(PANEL))
             .border_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
@@ -357,115 +340,117 @@ impl Render for TextTooltip {
     }
 }
 
-/// Square icon button with a hover tooltip naming what it does.
-pub(crate) fn icon_only_btn(id: &'static str, glyph: Icon, tip: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(scaled(40.)))
-        .min_w(px(scaled(40.)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .bg(rgb(BUTTON))
-        .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-        .cursor_pointer()
-        .child(icon(glyph, 19., MUTED))
-        .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
-}
-
+/// A button with a label. `glyph` is for the few where a picture says it
+/// faster than the word, like Play.
 pub(crate) fn action_btn(
     id: impl Into<gpui::ElementId>,
-    glyph: Icon,
-    label: &'static str,
+    glyph: Option<Icon>,
+    label: impl Into<SharedString>,
     primary: bool,
 ) -> Stateful<Div> {
     let p = palette();
-    let (bg, hover, fg, icon_fg) = if primary {
-        (p.accent, p.hover, 0xffffff, 0xffffff)
+    let (bg, hover, fg) = if primary {
+        (p.accent, p.hover, p.on_accent)
     } else {
-        (BUTTON, BUTTON_HOVER, TEXT, MUTED)
+        (BUTTON, BUTTON_HOVER, TEXT)
     };
     div()
         .id(id)
+        .flex_none()
         .flex()
         .items_center()
-        .gap_2()
-        .h(px(42.))
-        .px_4()
-        .rounded_lg()
+        .gap_1p5()
+        .h(px(scaled(36.)))
+        .px_3()
+        .rounded(px(CORNER))
         .bg(rgb(bg))
         .hover(move |s| s.bg(rgb(hover)))
         .cursor_pointer()
         .text_sm()
+        .whitespace_nowrap()
         .when(primary, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
         .text_color(rgb(fg))
-        .child(icon(glyph, 18., icon_fg))
-        .child(label)
+        .children(glyph.map(|g| icon(g, 15., fg)))
+        .child(label.into())
+}
+
+/// A quieter button for actions you need now and then: just the words.
+pub(crate) fn text_btn(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(scaled(36.)))
+        .px_2()
+        .rounded(px(CORNER))
+        .cursor_pointer()
+        .text_sm()
+        .whitespace_nowrap()
+        .text_color(rgb(MUTED))
+        .hover(|s| s.text_color(rgb(TEXT)))
+        .child(label.into())
 }
 
 pub(crate) fn menu_row_el(
     id: impl Into<gpui::ElementId>,
-    glyph: Icon,
     label: impl Into<SharedString>,
     danger: bool,
 ) -> Stateful<Div> {
-    let fg = if danger { ERROR } else { TEXT };
-    let icon_fg = if danger { ERROR } else { MUTED };
     div()
         .id(id)
         .flex()
         .items_center()
-        .gap_3()
-        .h(px(34.))
+        .h(px(scaled(32.)))
         .px_3()
-        .rounded_md()
+        .rounded(px(CORNER))
         .text_sm()
-        .text_color(rgb(fg))
+        .text_color(rgb(if danger { ERROR } else { TEXT }))
         .cursor_pointer()
-        .hover(move |s| {
-            s.bg(rgb(if danger {
-                0x3a2328
-            } else {
-                palette().row_active
-            }))
-        })
-        .child(icon(glyph, 17., icon_fg))
+        .hover(|s| s.bg(rgb(BUTTON)))
         .child(label.into())
 }
 
-pub(crate) fn empty_placeholder(glyph: Icon, title: &str, hint: &str) -> AnyElement {
+/// What a list says when there is nothing in it.
+pub(crate) fn empty_placeholder(
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> AnyElement {
+    let hint: SharedString = hint.into();
     div()
         .flex_1()
         .flex()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .px_8()
-        .text_color(rgb(MUTED))
-        .child(icon(glyph, 48., TRACK_BG))
-        .child(div().h(px(6.)))
-        .child(
-            div()
-                .text_base()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT))
-                .child(title.to_string()),
-        )
+        .gap_1()
+        .px_6()
+        .py_5()
+        .child(div().child(title.into()))
         .when(!hint.is_empty(), |d| {
             d.child(
                 div()
                     .text_sm()
-                    .text_center()
-                    .max_w(px(400.))
-                    .child(hint.to_string()),
+                    .text_color(rgb(MUTED))
+                    .max_w(px(scaled(520.)))
+                    .child(hint),
             )
         })
         .into_any_element()
 }
-
 impl MusicPlayer {
+    /// What a list says when the search box filters everything out.
+    pub(crate) fn no_matches(&self, what: &str) -> AnyElement {
+        empty_placeholder(
+            format!(
+                "No {what} match \u{201c}{}\u{201d}",
+                self.search_query.trim()
+            ),
+            "",
+        )
+    }
+
     /// Overlay a draggable scrollbar on a scrolling track list. The thumb is
     /// placed from the list's last laid-out bounds; clicking the bare track
     /// jumps there, and dragging the thumb scrolls the list directly.
@@ -497,7 +482,7 @@ impl MusicPlayer {
                 .top(px(SCROLLBAR_INSET))
                 .bottom(px(SCROLLBAR_INSET))
                 .w(px(12.))
-                .rounded_full()
+                .rounded(px(CORNER))
                 .cursor_default()
                 .when(dragging, |d| d.bg(with_alpha(TEXT, 0.06)))
                 .hover(|s| s.bg(with_alpha(TEXT, 0.06)))
@@ -515,7 +500,7 @@ impl MusicPlayer {
                         .h(px(g.thumb_h))
                         .right(px(2.))
                         .w(px(if dragging { 8. } else { 6. }))
-                        .rounded_full()
+                        .rounded(px(CORNER))
                         .when(dragging, |d| d.bg(rgb(p.accent)))
                         .when(!dragging, |d| {
                             d.bg(with_alpha(TEXT, 0.18))

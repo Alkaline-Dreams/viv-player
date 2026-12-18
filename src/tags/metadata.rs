@@ -222,14 +222,7 @@ pub fn read_info(path: &Path) -> TrackInfo {
             .and_then(|bytes| cover_art(&bytes));
     }
 
-    info.lyrics_source = lyrics::load(path, tagged.as_ref()).map(|l| {
-        let kind = if l.lyrics.is_synced() {
-            "Synced"
-        } else {
-            "Unsynced"
-        };
-        format!("{kind} · {}", l.source)
-    });
+    info.lyrics_source = lyrics::load(path, tagged.as_ref()).map(|l| l.describe());
 
     info
 }
