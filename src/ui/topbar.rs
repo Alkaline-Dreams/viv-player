@@ -10,7 +10,7 @@ use crate::{
         state::{ActiveInput, NavView},
     },
     settings::palette,
-    theme::{BG, BUTTON, BUTTON_HOVER, DIM, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
+    theme::{BG, BUTTON, BUTTON_HOVER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::{
         icons::{Icon, icon},
         widgets::{TextTooltip, action_btn, name_field},
@@ -175,6 +175,7 @@ impl MusicPlayer {
         let search_box = div()
             .id("search-box")
             .w(px(320.))
+            .min_w(px(120.))
             .h(px(40.))
             .px_3()
             .flex()
@@ -262,6 +263,20 @@ impl MusicPlayer {
                         )
                     })
             }
+            // These play what the list shows, so they follow the search box.
+            NavView::Songs | NavView::Favorites => div().flex().items_center().gap_2().when(
+                !self.cached_visible_song_indices().is_empty(),
+                |d| {
+                    d.child(action_btn("songs-play", Icon::Play, "Play", true).on_click(
+                        cx.listener(|this, _, _, cx| this.play_visible_library(false, cx)),
+                    ))
+                    .child(
+                        action_btn("songs-shuffle", Icon::Shuffle, "Shuffle", false).on_click(
+                            cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
+                        ),
+                    )
+                },
+            ),
             _ => div().flex().items_center().gap_2(),
         };
 
@@ -277,14 +292,22 @@ impl MusicPlayer {
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
-            .child(div().flex_1().min_w_0().flex().items_center().child(left))
+            // In a narrow window the search box shrinks before the title does.
             .child(
                 div()
-                    .flex_none()
+                    .flex_1()
+                    .min_w(px(scaled(220.)))
+                    .flex()
+                    .items_center()
+                    .child(left),
+            )
+            .child(
+                div()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(right_actions)
+                    .child(right_actions.flex_none())
                     .when(show_search, |d| d.child(search_box)),
             )
     }
