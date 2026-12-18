@@ -74,11 +74,11 @@ actions!(
 
 pub(crate) const APP_NAME: &str = "V.IV Player";
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
-const ART_SIZE: f32 = 72.;
+const ART_SIZE: f32 = 84.;
 /// Song rows hold two lines: title and artist.
-pub(crate) const ROW_HEIGHT: f32 = 50.;
+pub(crate) const ROW_HEIGHT: f32 = 58.;
 /// Album-art thumbnails in track rows.
-pub(crate) const THUMB_SIZE: f32 = 36.;
+pub(crate) const THUMB_SIZE: f32 = 44.;
 
 // ---------- synced lyrics look ----------
 const LYRIC_ALPHA_UPCOMING: f32 = 0.40;
@@ -524,6 +524,7 @@ impl MusicPlayer {
         .detach();
 
         let focus_handle = cx.focus_handle();
+        window.set_rem_size(px(18.));
         window.focus(&focus_handle, cx);
 
         let mut settings = Settings::load();
@@ -3712,8 +3713,8 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .h(px(30.))
-                .px_3()
+                .h(px(34.))
+                .px_3p5()
                 .rounded_full()
                 .bg(rgb(bg))
                 .hover(move |s| s.bg(rgb(hover)))
@@ -3721,7 +3722,7 @@ impl MusicPlayer {
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(fg))
-                .child(icon(glyph, 14., fg))
+                .child(icon(glyph, 16., fg))
                 .child(label)
                 .when(dot && !on, |d| {
                     d.child(
@@ -3801,7 +3802,7 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Music, 28., MUTED)),
+                .child(icon(Icon::Music, 32., MUTED)),
         }
     }
 
@@ -3894,7 +3895,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id("now-playing-fav")
-                                        .size(px(24.))
+                                        .size(px(28.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -3904,7 +3905,7 @@ impl MusicPlayer {
                                         .hover(|s| s.bg(rgb(BUTTON)))
                                         .child(icon(
                                             if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                                            14.,
+                                            16.,
                                             if is_fav { palette().accent } else { MUTED },
                                         ))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3914,7 +3915,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("now-playing-info")
-                                        .size(px(24.))
+                                        .size(px(28.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -3924,7 +3925,7 @@ impl MusicPlayer {
                                         .hover(|s| s.bg(rgb(BUTTON)))
                                         .child(icon(
                                             Icon::Info,
-                                            14.,
+                                            16.,
                                             if self.info_modal.is_some() {
                                                 palette().accent
                                             } else {
@@ -3983,12 +3984,12 @@ impl MusicPlayer {
         let volume_bar = slider(
             "volume",
             volume,
-            4.,
+            5.,
             self.engine.is_some(),
             self.dragging == Some(SliderKind::Volume),
             self.volume_bounds.clone(),
         )
-        .w(px(120.))
+        .w(px(140.))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -4025,19 +4026,19 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_shuffle(cx))),
                     )
                     .child(
-                        round_button("stop", Icon::Stop, 34., 15., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("stop", Icon::Stop, 40., 17., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                     )
                     .child(
-                        round_button("prev", Icon::Prev, 34., 17., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("prev", Icon::Prev, 40., 19., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
                     )
                     .child(
                         round_button(
                             "play",
                             play_icon,
-                            44.,
-                            20.,
+                            50.,
+                            22.,
                             palette().accent,
                             palette().hover,
                             0xffffff,
@@ -4045,7 +4046,7 @@ impl MusicPlayer {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                     )
                     .child(
-                        round_button("next", Icon::Next, 34., 17., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("next", Icon::Next, 40., 19., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
                     )
                     .child(
@@ -4077,13 +4078,13 @@ impl MusicPlayer {
                         }
                     }))
                     .child(
-                        round_button("mute", volume_icon, 30., 17., PANEL, BUTTON, MUTED)
+                        round_button("mute", volume_icon, 34., 19., PANEL, BUTTON, MUTED)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                     )
                     .child(volume_bar)
                     .child(
                         div()
-                            .w(px(36.))
+                            .w(px(42.))
                             .text_xs()
                             .text_color(rgb(MUTED))
                             .child(format!("{}%", (volume * 100.).round() as u32)),
@@ -4364,8 +4365,8 @@ fn slider(
     active: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 ) -> Stateful<Div> {
-    const HIT_HEIGHT: f32 = 18.;
-    let thumb = if active { 14. } else { 12. };
+    const HIT_HEIGHT: f32 = 20.;
+    let thumb = if active { 15. } else { 13. };
     let fraction = fraction.clamp(0.0, 1.0);
 
     div()
@@ -4451,8 +4452,8 @@ fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<Div> {
     round_button(
         id,
         glyph,
-        34.,
-        17.,
+        38.,
+        19.,
         PANEL,
         BUTTON,
         if on { palette().accent } else { MUTED },
@@ -4463,7 +4464,7 @@ fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<Div> {
             div()
                 .absolute()
                 .bottom(px(1.))
-                .left(px(15.))
+                .left(px(17.))
                 .size(px(4.))
                 .rounded_full()
                 .bg(rgb(palette().accent)),
@@ -4558,7 +4559,7 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
         ]);
 
-        let bounds = Bounds::centered(None, size(px(980.), px(680.)), cx);
+        let bounds = Bounds::centered(None, size(px(1140.), px(760.)), cx);
         let player_entity = Rc::new(std::cell::OnceCell::new());
         let window_player = Rc::clone(&player_entity);
         cx.open_window(

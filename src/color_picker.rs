@@ -193,9 +193,9 @@ impl MusicPlayer {
         let sv_bounds = self.color_sv_bounds.clone();
         let hue_bounds = self.color_hue_bounds.clone();
 
-        const SV_HEIGHT: f32 = 124.;
-        const RETICLE: f32 = 14.;
-        const HUE_HEIGHT: f32 = 14.;
+        const SV_HEIGHT: f32 = 144.;
+        const RETICLE: f32 = 16.;
+        const HUE_HEIGHT: f32 = 16.;
 
         let sv_box = div()
             .id("color-sv-box")
@@ -320,7 +320,7 @@ impl MusicPlayer {
                 let active = swatch == current_rgb;
                 div()
                     .id(("cp-swatch", i))
-                    .size(px(18.))
+                    .size(px(22.))
                     .rounded_full()
                     .cursor_pointer()
                     .bg(rgb(swatch))
@@ -389,8 +389,8 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("color-hex-input")
-                                        .h(px(24.))
-                                        .w(px(86.))
+                                        .h(px(28.))
+                                        .w(px(96.))
                                         .px_2()
                                         .rounded_md()
                                         .bg(rgb(BG))

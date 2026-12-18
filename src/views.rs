@@ -25,7 +25,7 @@ use crate::{
     thumbnail, with_alpha,
 };
 
-const SIDEBAR_WIDTH: f32 = 216.;
+const SIDEBAR_WIDTH: f32 = 248.;
 
 /// Which view occupies the main content area.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,18 +60,18 @@ pub(crate) fn eq_bar_level(t: f32, index: usize) -> f32 {
 
 /// Play icon framed by 3 small animated equalizer bars above and below it.
 pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
-    const BAR_MAX_H: f32 = 9.;
-    const BAR_MIN_H: f32 = 2.;
+    const BAR_MAX_H: f32 = 10.5;
+    const BAR_MIN_H: f32 = 2.5;
     let bar_color = with_alpha(color, 0.85);
     let bars = |offset: usize, grow_up: bool| {
         div()
             .flex()
-            .gap(px(2.5))
+            .gap(px(3.))
             .h(px(BAR_MAX_H))
             .map(|d| if grow_up { d.items_end() } else { d.items_start() })
             .children((0..3).map(|i| {
                 let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
-                div().w(px(2.5)).h(px(h)).rounded_full().bg(bar_color)
+                div().w(px(3.)).h(px(h)).rounded_full().bg(bar_color)
             }))
     };
 
@@ -80,9 +80,9 @@ pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(3.))
+        .gap(px(3.5))
         .child(bars(0, true))
-        .child(icon(Icon::Play, 14., color))
+        .child(icon(Icon::Play, 16., color))
         .child(bars(3, false))
 }
 
@@ -107,7 +107,7 @@ impl MusicPlayer {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .h(px(32.))
+                .h(px(38.))
                 .px_2p5()
                 .rounded_md()
                 .cursor_pointer()
@@ -124,7 +124,7 @@ impl MusicPlayer {
                         .items_center()
                         .gap_2p5()
                         .min_w_0()
-                        .child(icon(glyph, 16., icon_fg))
+                        .child(icon(glyph, 18., icon_fg))
                         .child(div().truncate().child(label)),
                 )
                 .child(
@@ -211,14 +211,14 @@ impl MusicPlayer {
                                 _ => None,
                             };
                             let badge =
-                                render_playlist_cover_box(pl, grid_thumbs, custom_img, 20., 5.);
+                                render_playlist_cover_box(pl, grid_thumbs, custom_img, 26., 6.);
                             div()
                                 .id(("nav-playlist", ix))
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
-                                .h(px(32.))
+                                .h(px(38.))
                                 .px_2()
                                 .rounded_md()
                                 .cursor_pointer()
@@ -293,7 +293,7 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(Icon::Wolf, 20., p.accent))
+                            .child(icon(Icon::Wolf, 24., p.accent))
                             .child(
                                 div()
                                     .text_base()
@@ -387,14 +387,14 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id("new-playlist-btn")
-                            .size(px(20.))
+                            .size(px(24.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.))
+                            .rounded(px(5.))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(BUTTON)))
-                            .child(icon(Icon::Plus, 13., MUTED))
+                            .child(icon(Icon::Plus, 15., MUTED))
                             .on_click(cx.listener(|this, _, _, cx| this.create_playlist(None, cx))),
                     ),
             )
@@ -544,9 +544,9 @@ impl MusicPlayer {
 
         let search_box = div()
             .id("search-box")
-            .w(px(250.))
-            .h(px(32.))
-            .px_2p5()
+            .w(px(280.))
+            .h(px(36.))
+            .px_3()
             .flex()
             .items_center()
             .gap_2()
@@ -568,7 +568,7 @@ impl MusicPlayer {
             )
             .child(icon(
                 Icon::Search,
-                14.,
+                16.,
                 if search_focused { p.accent } else { MUTED },
             ))
             .child(
@@ -669,7 +669,7 @@ impl MusicPlayer {
             .justify_between()
             .gap_3()
             .px_4()
-            .h(px(50.))
+            .h(px(58.))
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
@@ -822,7 +822,7 @@ impl MusicPlayer {
         let current_sort = self.settings.song_sort;
         let asc = self.settings.song_sort_asc;
         let digits = count.max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 9.).max(20.);
+        let num_width = (digits as f32 * 10.).max(24.);
 
         let col_btn = |id: &'static str, label: &'static str, sort: SongSort, cx: &mut Context<Self>| {
             let active = current_sort == sort;
@@ -848,7 +848,7 @@ impl MusicPlayer {
             .gap_3()
             .pl_3()
             .pr_4()
-            .h(px(30.))
+            .h(px(36.))
             .border_b_1()
             .border_color(with_alpha(TRACK_BG, 0.7))
             .bg(rgb(BG))
@@ -877,14 +877,14 @@ impl MusicPlayer {
             )
             .child(
                 div()
-                    .w(px(180.))
+                    .w(px(210.))
                     .flex_none()
                     .child(col_btn("sort-album", "ALBUM", SongSort::Album, cx)),
             )
-            .child(div().w(px(26.)).flex_none())
+            .child(div().w(px(30.)).flex_none())
             .child(
                 div()
-                    .w(px(46.))
+                    .w(px(54.))
                     .flex_none()
                     .flex()
                     .justify_end()
@@ -903,7 +903,7 @@ impl MusicPlayer {
     ) -> AnyElement {
         let count = indices.len();
         let digits = count.max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 9.).max(20.);
+        let num_width = (digits as f32 * 10.).max(24.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let indices_for_play = indices.clone();
@@ -1040,7 +1040,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id(("row-album", row_ix))
-                                        .w(px(180.))
+                                        .w(px(210.))
                                         .flex_none()
                                         .truncate()
                                         .text_sm()
@@ -1065,7 +1065,7 @@ impl MusicPlayer {
                             .child(
                                 div()
                                     .id(("fav-lib", row_ix))
-                                    .size(px(26.))
+                                    .size(px(30.))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -1074,7 +1074,7 @@ impl MusicPlayer {
                                     .hover(|s| s.bg(rgb(BUTTON)))
                                     .child(icon(
                                         if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                                        14.,
+                                        16.,
                                         if is_fav { palette().accent } else { DIM },
                                     ))
                                     .on_mouse_down(
@@ -1088,7 +1088,7 @@ impl MusicPlayer {
                             )
                             .child(
                                 div()
-                                    .w(px(46.))
+                                    .w(px(54.))
                                     .flex_none()
                                     .text_right()
                                     .text_sm()
@@ -1129,9 +1129,9 @@ impl MusicPlayer {
             );
         }
 
-        const CARD_W: f32 = 164.;
-        const GAP: f32 = 14.;
-        const PAD_X: f32 = 20.;
+        const CARD_W: f32 = 192.;
+        const GAP: f32 = 16.;
+        const PAD_X: f32 = 24.;
         let usable = (f32::from(window.viewport_size().width) - SIDEBAR_WIDTH).max(200.);
         let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
@@ -1148,9 +1148,9 @@ impl MusicPlayer {
                         div()
                             .id(("album-row", row))
                             .w_full()
-                            .h(px(228.))
+                            .h(px(264.))
                             .px(px(PAD_X))
-                            .pt(px(14.))
+                            .pt(px(16.))
                             .flex()
                             .items_start()
                             .gap(px(GAP))
@@ -1216,7 +1216,7 @@ impl MusicPlayer {
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .child(
                 div()
-                    .size(px(116.))
+                    .size(px(136.))
                     .flex_none()
                     .rounded_xl()
                     .overflow_hidden()
@@ -1228,7 +1228,7 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(Icon::Disc, 44., DIM)),
+                            .child(icon(Icon::Disc, 52., DIM)),
                     }),
             )
             .child(
@@ -1315,9 +1315,9 @@ impl MusicPlayer {
             );
         }
 
-        const CARD_W: f32 = 228.;
-        const GAP: f32 = 12.;
-        const PAD_X: f32 = 20.;
+        const CARD_W: f32 = 264.;
+        const GAP: f32 = 14.;
+        const PAD_X: f32 = 24.;
         let usable = (f32::from(window.viewport_size().width) - SIDEBAR_WIDTH).max(200.);
         let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
@@ -1334,9 +1334,9 @@ impl MusicPlayer {
                         div()
                             .id(("artist-row", row))
                             .w_full()
-                            .h(px(86.))
+                            .h(px(98.))
                             .px(px(PAD_X))
-                            .pt(px(12.))
+                            .pt(px(14.))
                             .flex()
                             .items_start()
                             .gap(px(GAP))
@@ -1397,7 +1397,7 @@ impl MusicPlayer {
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .child(
                 div()
-                    .size(px(96.))
+                    .size(px(116.))
                     .flex_none()
                     .rounded_full()
                     .overflow_hidden()
@@ -1409,7 +1409,7 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(Icon::Users, 40., DIM)),
+                            .child(icon(Icon::Users, 46., DIM)),
                     }),
             )
             .child(
@@ -1534,22 +1534,22 @@ impl MusicPlayer {
             .child(
                 div()
                     .relative()
-                    .size(px(104.))
-                    .rounded(px(10.))
+                    .size(px(124.))
+                    .rounded(px(12.))
                     .overflow_hidden()
                     .child(render_playlist_cover_box(
                         playlist,
                         grid_thumbs,
                         custom_img,
-                        104.,
-                        10.,
+                        124.,
+                        12.,
                     ))
                     .child(
                         div()
                             .absolute()
-                            .bottom(px(6.))
-                            .right(px(6.))
-                            .size(px(28.))
+                            .bottom(px(8.))
+                            .right(px(8.))
+                            .size(px(32.))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -1562,7 +1562,7 @@ impl MusicPlayer {
                             .group_hover("pl-cover", |s| s.opacity(1.))
                             .child(icon(
                                 if picking_cover { Icon::Close } else { Icon::Edit },
-                                13.,
+                                15.,
                                 if picking_cover { p.accent } else { 0xffffff },
                             )),
                     ),
@@ -1582,7 +1582,7 @@ impl MusicPlayer {
         let mode_pill = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
-                .h(px(26.))
+                .h(px(30.))
                 .px_2p5()
                 .rounded_full()
                 .flex()
@@ -1696,7 +1696,7 @@ impl MusicPlayer {
                                 let active = choice == pl_icon;
                                 div()
                                     .id(("pick-pl-icon", i))
-                                    .size(px(28.))
+                                    .size(px(34.))
                                     .rounded_lg()
                                     .flex()
                                     .items_center()
@@ -1712,7 +1712,7 @@ impl MusicPlayer {
                                     .hover(|s| s.bg(rgb(BUTTON_HOVER)))
                                     .child(icon(
                                         choice.icon(),
-                                        14.,
+                                        17.,
                                         if active { p.accent } else { MUTED },
                                     ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1739,7 +1739,7 @@ impl MusicPlayer {
                                     let active = grad == pl_gradient;
                                     div()
                                         .id(("pick-pl-grad", i))
-                                        .size(px(24.))
+                                        .size(px(28.))
                                         .rounded_full()
                                         .cursor_pointer()
                                         .bg(gradient_bg(grad))
@@ -1772,7 +1772,7 @@ impl MusicPlayer {
                             |id: &'static str, label: &'static str, color: u32, active: bool| {
                                 div()
                                     .id(id)
-                                    .h(px(28.))
+                                    .h(px(32.))
                                     .px_2()
                                     .rounded_lg()
                                     .bg(rgb(if active { p.row_active } else { PANEL }))
@@ -1836,7 +1836,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id("pl-grad-swap")
-                                            .h(px(28.))
+                                            .h(px(32.))
                                             .px_2()
                                             .rounded_lg()
                                             .bg(rgb(PANEL))
@@ -2004,7 +2004,7 @@ impl MusicPlayer {
 
         let can_reorder = self.search_query.trim().is_empty();
         let digits = row_count.max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 9.).max(20.);
+        let num_width = (digits as f32 * 10.).max(24.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
 
@@ -2152,7 +2152,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id(("fav-upl", vis_ix))
-                                        .size(px(26.))
+                                        .size(px(30.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -2165,7 +2165,7 @@ impl MusicPlayer {
                                             } else {
                                                 Icon::Heart
                                             },
-                                            14.,
+                                            16.,
                                             if is_fav { palette().accent } else { DIM },
                                         ))
                                         .on_mouse_down(
@@ -2179,7 +2179,7 @@ impl MusicPlayer {
                                 )
                                 .child(
                                     div()
-                                        .w(px(46.))
+                                        .w(px(54.))
                                         .flex_none()
                                         .text_right()
                                         .text_sm()
@@ -2287,7 +2287,7 @@ impl MusicPlayer {
         }
 
         let digits = self.tracks.len().max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 9.).max(20.);
+        let num_width = (digits as f32 * 10.).max(24.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
 
         uniform_list(
@@ -2425,7 +2425,7 @@ impl MusicPlayer {
                             .child(
                                 div()
                                     .id(("fav-queue", ix))
-                                    .size(px(26.))
+                                    .size(px(30.))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -2434,7 +2434,7 @@ impl MusicPlayer {
                                     .hover(|s| s.bg(rgb(BUTTON)))
                                     .child(icon(
                                         if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                                        14.,
+                                        16.,
                                         if is_fav { palette().accent } else { DIM },
                                     ))
                                     .on_mouse_down(
@@ -2448,7 +2448,7 @@ impl MusicPlayer {
                             )
                             .child(
                                 div()
-                                    .w(px(46.))
+                                    .w(px(54.))
                                     .flex_none()
                                     .text_right()
                                     .text_sm()
@@ -3097,7 +3097,7 @@ impl MusicPlayer {
                     .pb_3()
                     .child(
                         div()
-                            .size(px(76.))
+                            .size(px(88.))
                             .flex_none()
                             .rounded_lg()
                             .overflow_hidden()
@@ -3108,7 +3108,7 @@ impl MusicPlayer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(icon(Icon::Music, 30., DIM)),
+                                    .child(icon(Icon::Music, 34., DIM)),
                             }),
                     )
                     .child(
@@ -3234,7 +3234,7 @@ impl MusicPlayer {
         let card = div()
             .id("track-info-card")
             .occlude()
-            .w(px(520.))
+            .w(px(580.))
             .max_h(relative(0.88))
             .overflow_y_scroll()
             .track_scroll(&self.info_smooth.handle)
@@ -3387,7 +3387,7 @@ fn render_album_card(
 
     let cover = div()
         .relative()
-        .size(px(144.))
+        .size(px(168.))
         .rounded_lg()
         .overflow_hidden()
         .map(|d| match album.thumb.clone() {
@@ -3397,7 +3397,7 @@ fn render_album_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Disc, 44., DIM)),
+                .child(icon(Icon::Disc, 50., DIM)),
         })
         .child(
             div()
@@ -3405,7 +3405,7 @@ fn render_album_card(
                 .absolute()
                 .bottom(px(8.))
                 .right(px(8.))
-                .size(px(30.))
+                .size(px(36.))
                 .rounded_full()
                 .bg(rgb(palette().accent))
                 .hover(|s| s.bg(rgb(palette().hover)))
@@ -3413,7 +3413,7 @@ fn render_album_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Play, 14., 0xffffff))
+                .child(icon(Icon::Play, 16., 0xffffff))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -3426,7 +3426,7 @@ fn render_album_card(
 
     div()
         .id(("album-card", ix))
-        .w(px(164.))
+        .w(px(192.))
         .flex_none()
         .p_2p5()
         .rounded_xl()
@@ -3469,7 +3469,7 @@ fn render_artist_card(
 
     div()
         .id(("artist-card", ix))
-        .w(px(228.))
+        .w(px(264.))
         .p_3()
         .rounded_xl()
         .bg(rgb(PANEL))
@@ -3482,7 +3482,7 @@ fn render_artist_card(
         .gap_3()
         .child(
             div()
-                .size(px(48.))
+                .size(px(56.))
                 .flex_none()
                 .rounded_full()
                 .overflow_hidden()
@@ -3493,7 +3493,7 @@ fn render_artist_card(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(Icon::Users, 22., DIM)),
+                        .child(icon(Icon::Users, 26., DIM)),
                 }),
         )
         .child(
@@ -3559,23 +3559,23 @@ fn small_icon_btn(id: &'static str, glyph: Icon, label: &'static str) -> Statefu
         .id(id)
         .flex()
         .items_center()
-        .gap_1()
-        .h(px(28.))
-        .px_2()
+        .gap_1p5()
+        .h(px(32.))
+        .px_2p5()
         .rounded_md()
         .bg(rgb(BUTTON))
         .hover(|s| s.bg(rgb(BUTTON_HOVER)))
         .cursor_pointer()
         .text_xs()
         .text_color(rgb(TEXT))
-        .child(icon(glyph, 13., MUTED))
+        .child(icon(glyph, 15., MUTED))
         .child(label)
 }
 
 fn icon_only_btn(id: &'static str, glyph: Icon) -> Stateful<Div> {
     div()
         .id(id)
-        .size(px(28.))
+        .size(px(32.))
         .flex_none()
         .flex()
         .items_center()
@@ -3584,7 +3584,7 @@ fn icon_only_btn(id: &'static str, glyph: Icon) -> Stateful<Div> {
         .bg(rgb(BUTTON))
         .hover(|s| s.bg(rgb(BUTTON_HOVER)))
         .cursor_pointer()
-        .child(icon(glyph, 14., MUTED))
+        .child(icon(glyph, 16., MUTED))
 }
 
 fn action_btn(
@@ -3603,9 +3603,9 @@ fn action_btn(
         .id(id)
         .flex()
         .items_center()
-        .gap_1p5()
-        .h(px(30.))
-        .px_3()
+        .gap_2()
+        .h(px(36.))
+        .px_3p5()
         .rounded_lg()
         .bg(rgb(bg))
         .hover(move |s| s.bg(rgb(hover)))
@@ -3613,7 +3613,7 @@ fn action_btn(
         .text_sm()
         .when(primary, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
         .text_color(rgb(fg))
-        .child(icon(glyph, 14., icon_fg))
+        .child(icon(glyph, 16., icon_fg))
         .child(label)
 }
 
@@ -3630,7 +3630,7 @@ fn menu_row_el(
         .flex()
         .items_center()
         .gap_3()
-        .h(px(30.))
+        .h(px(34.))
         .px_3()
         .rounded_md()
         .text_sm()
@@ -3643,7 +3643,7 @@ fn menu_row_el(
                 palette().row_active
             }))
         })
-        .child(icon(glyph, 15., icon_fg))
+        .child(icon(glyph, 17., icon_fg))
         .child(label.into())
 }
 
