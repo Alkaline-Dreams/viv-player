@@ -10,8 +10,8 @@ use crate::{
     app::{MusicPlayer, state::ActiveInput},
     library,
     settings::{
-        self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
-        palette,
+        self, Accent, CROSSFADE_MAX, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
+        PACE_MIN, Settings, palette,
     },
     theme::{BUTTON, BUTTON_HOVER, ERROR, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::color_picker::{self, ColorPickerTarget},
@@ -57,7 +57,7 @@ impl MusicPlayer {
     pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let old_size = self.settings.lyrics_size;
         let old_offset = self.settings.lyrics_offset_ms;
-        let old_rg = self.settings.replay_gain;
+        let old_normalize = self.settings.normalize;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -66,8 +66,9 @@ impl MusicPlayer {
         if self.settings.lyrics_offset_ms != old_offset {
             self.update_lyric_line();
         }
-        if self.settings.replay_gain != old_rg {
-            self.sync_replay_gain();
+        if self.settings.normalize != old_normalize {
+            self.sync_gain();
+            self.measure_loudness(cx);
         }
         cx.notify();
     }
@@ -173,8 +174,28 @@ impl MusicPlayer {
             toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
                 this.change(|s| s.restore_playlist = !s.restore_playlist, cx);
             }));
-        let replay_gain = toggle("replay-gain", s.replay_gain).on_click(
-            cx.listener(|this, _, _, cx| this.change(|s| s.replay_gain = !s.replay_gain, cx)),
+        let normalize = toggle("normalize", s.normalize).on_click(
+            cx.listener(|this, _, _, cx| this.change(|s| s.normalize = !s.normalize, cx)),
+        );
+        let normalize_hint: SharedString = if s.normalize && self.measuring_loudness {
+            let (done, total) = (self.measured_songs(), self.library_tracks.len());
+            format!("Measuring songs, {done} of {total} done.").into()
+        } else {
+            "Play every song at about the same loudness.".into()
+        };
+        let crossfade = stepper(
+            ("crossfade-shorter", "\u{2212}", |s: &mut Settings| {
+                s.crossfade_secs = s.crossfade_secs.saturating_sub(1);
+            }),
+            ("crossfade-longer", "+", |s: &mut Settings| {
+                s.crossfade_secs = (s.crossfade_secs + 1).min(CROSSFADE_MAX);
+            }),
+            match s.crossfade_secs {
+                0 => "Off".to_string(),
+                secs => format!("{secs} s"),
+            },
+            true,
+            cx,
         );
 
         // ---- lyrics ----
@@ -360,11 +381,8 @@ impl MusicPlayer {
                 "Restore your playback queue, track, and position next time.",
                 restore,
             ))
-            .child(row(
-                "Normalize loudness",
-                "Apply ReplayGain tags so loud and quiet masters play evenly.",
-                replay_gain,
-            ))
+            .child(row("Even out volume", normalize_hint, normalize))
+            .child(row("Crossfade", "Fade each song into the next.", crossfade))
             .child(section("Lyrics"))
             .child(row(
                 "Karaoke wipe",

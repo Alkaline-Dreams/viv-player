@@ -6,6 +6,7 @@ description = "V.IV Player: a music player built with GPUI"
 
 [dependencies]
 anyhow = "1.0.105"
+ebur128 = "0.1.11" # measures how loud songs are
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }

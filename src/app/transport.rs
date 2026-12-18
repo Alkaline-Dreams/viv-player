@@ -9,7 +9,7 @@ use crate::{
     app::{
         MusicPlayer,
         lyrics::shift,
-        state::{NavView, SliderKind},
+        state::{NavView, SliderKind, Track},
     },
     audio::{
         engine::AudioEngine,
@@ -86,7 +86,11 @@ impl MusicPlayer {
             self.track_ended(cx);
         } else {
             self.position = engine.position();
-            self.update_lyric_line();
+            if let Some(fade) = self.crossfade_due() {
+                self.advance(fade, cx);
+            } else {
+                self.update_lyric_line();
+            }
         }
         cx.notify();
     }
@@ -125,7 +129,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn play_index(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.play_index_with(ix, true, true, cx);
+        self.play_index_with(ix, true, true, Duration::ZERO, cx);
     }
 
     fn play_index_with(
@@ -133,6 +137,7 @@ impl MusicPlayer {
         ix: usize,
         record: bool,
         clear_forward: bool,
+        crossfade: Duration,
         cx: &mut Context<Self>,
     ) {
         if !self.ensure_engine() {
@@ -199,11 +204,9 @@ impl MusicPlayer {
         }
         self.lyrics_anim.reset();
         self.lyrics_smooth.sync();
-        if let Some(engine) = &self.engine {
-            engine.set_track_gain(1.0);
-        }
 
-        let loaded = self.engine.as_ref().unwrap().load(&path);
+        let gain = self.gain_for(&path);
+        let loaded = self.engine.as_ref().unwrap().load(&path, gain, crossfade);
         match loaded {
             Ok(duration) => {
                 self.duration = duration.or(tag_duration);
@@ -218,14 +221,18 @@ impl MusicPlayer {
                 {
                     self.position = pos;
                 }
+                self.measure_loudness(cx);
                 if same_track {
-                    self.sync_replay_gain();
                     self.update_lyric_line();
                 } else {
                     self.load_metadata(track_id, path, cx);
                 }
             }
             Err(err) => {
+                // Don't leave the previous song playing on its own.
+                if let Some(engine) = &self.engine {
+                    engine.stop();
+                }
                 self.duration = None;
                 self.active = false;
                 self.meta = None;
@@ -235,19 +242,6 @@ impl MusicPlayer {
             }
         }
         cx.notify();
-    }
-
-    pub(crate) fn sync_replay_gain(&self) {
-        let Some(engine) = &self.engine else { return };
-        let gain = if self.settings.replay_gain {
-            self.meta
-                .as_ref()
-                .and_then(|m| m.replay_gain)
-                .unwrap_or(1.0)
-        } else {
-            1.0
-        };
-        engine.set_track_gain(gain);
     }
 
     pub(crate) fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -269,7 +263,6 @@ impl MusicPlayer {
                         .unwrap_or_else(|| LyricsBackdrop::from_accent(palette().accent));
                     this.lyrics_bg.set_backdrop(next_bd);
                     this.meta = Some(meta);
-                    this.sync_replay_gain();
                     this.lyrics_anim.reset();
                     this.lyrics_smooth.sync();
                     this.update_lyric_line();
@@ -365,7 +358,38 @@ impl MusicPlayer {
         }
     }
 
+    /// How long to crossfade for, when it's time to move on to the next song.
+    fn crossfade_due(&self) -> Option<Duration> {
+        if self.settings.crossfade_secs == 0
+            || self.repeat == Repeat::One
+            || self.dragging == Some(SliderKind::Seek)
+            || !self.is_playing()
+        {
+            return None;
+        }
+        let wanted = Duration::from_secs(self.settings.crossfade_secs.into());
+        playback::crossfade_due(wanted, self.duration?, self.position).filter(|_| self.has_next())
+    }
+
+    /// Whether [`Self::next`] would play something rather than stop.
+    fn has_next(&self) -> bool {
+        if self.repeat != Repeat::Off || !self.up_next_queue.is_empty() {
+            return true;
+        }
+        if self.shuffle {
+            let unplayed = |(ix, t): (usize, &Track)| !t.played && Some(ix) != self.current;
+            !self.forward.is_empty() || self.tracks.iter().enumerate().any(unplayed)
+        } else {
+            playback::next_in_order(self.current, self.tracks.len(), false).is_some()
+        }
+    }
+
     pub(crate) fn next(&mut self, cx: &mut Context<Self>) {
+        self.advance(Duration::ZERO, cx);
+    }
+
+    /// Move on to the next song, crossfading into it unless `crossfade` is zero.
+    fn advance(&mut self, crossfade: Duration, cx: &mut Context<Self>) {
         if self.tracks.is_empty() {
             return;
         }
@@ -375,14 +399,14 @@ impl MusicPlayer {
         while !self.up_next_queue.is_empty() {
             let id = self.up_next_queue.remove(0);
             if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
-                self.play_index_with(ix, true, false, cx);
+                self.play_index_with(ix, true, false, crossfade, cx);
                 return;
             }
         }
         if self.shuffle {
             while let Some(id) = self.forward.pop() {
                 if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
-                    self.play_index_with(ix, true, false, cx);
+                    self.play_index_with(ix, true, false, crossfade, cx);
                     return;
                 }
             }
@@ -401,7 +425,7 @@ impl MusicPlayer {
             playback::next_in_order(self.current, self.tracks.len(), wrap)
         };
         match pick {
-            Some(ix) => self.play_index(ix, cx),
+            Some(ix) => self.play_index_with(ix, true, true, crossfade, cx),
             None => {
                 if let Some(old) = self.current
                     && self.tracks.len() > 1
@@ -433,7 +457,7 @@ impl MusicPlayer {
                     if let Some(leaving) = self.current.and_then(|c| self.tracks.get(c)) {
                         self.forward.push(leaving.id);
                     }
-                    self.play_index_with(ix, false, false, cx);
+                    self.play_index_with(ix, false, false, Duration::ZERO, cx);
                     return;
                 }
             }

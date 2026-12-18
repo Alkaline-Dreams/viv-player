@@ -565,6 +565,9 @@ impl MusicPlayer {
     /// Close the audio file if `path` is the one playing, so Windows lets it
     /// be replaced.
     fn release_playing(&mut self, path: &Path) -> Option<Paused> {
+        if let Some(engine) = &self.engine {
+            engine.end_crossfade();
+        }
         let track = self.tracks.get(self.current?).filter(|t| t.path == path)?;
         let engine = self.engine.as_ref().filter(|_| self.active)?;
         let held = Paused {
@@ -590,7 +593,7 @@ impl MusicPlayer {
         if held.paused {
             engine.mute(true);
         }
-        match engine.load(path) {
+        match engine.load(path, self.gain_for(path), Duration::ZERO) {
             Ok(_) => {
                 let _ = engine.seek(held.position);
                 self.position = held.position;
@@ -645,6 +648,12 @@ impl MusicPlayer {
                     .tag_cache
                     .insert(path.to_path_buf(), cached);
             }
+        }
+        // Only the tags changed, so the song is as loud as it was.
+        if let Some(stamp) = stamp
+            && let Some(loudness) = self.library_store.loudness.get_mut(path)
+        {
+            loudness.stamp = stamp;
         }
         for track in self.tracks.iter_mut().filter(|t| t.path == path) {
             track.title = title.clone();

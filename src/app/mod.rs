@@ -4,6 +4,7 @@
 
 mod input;
 mod library_ops;
+mod loudness;
 mod lyrics;
 mod navigation;
 mod persistence;
@@ -18,7 +19,7 @@ mod view_cache;
 
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -77,6 +78,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) nav_forward_stack: Vec<NavView>,
     pub(crate) library_store: LibraryStore,
     pub(crate) library_dirty: bool,
+    /// Songs are being measured in the background.
+    pub(crate) measuring_loudness: bool,
+    /// Songs measured since the app opened, whether or not it worked.
+    pub(crate) loudness_tried: HashSet<PathBuf>,
     pub(crate) saving_library: bool,
     pub(crate) library_tracks: Vec<LibraryTrack>,
     pub(crate) library_by_path: HashMap<PathBuf, usize>,
@@ -242,6 +247,8 @@ impl MusicPlayer {
             nav_forward_stack: Vec::new(),
             library_store,
             library_dirty: migrated,
+            measuring_loudness: false,
+            loudness_tried: HashSet::new(),
             saving_library: false,
             library_tracks: Vec::new(),
             library_by_path: HashMap::new(),

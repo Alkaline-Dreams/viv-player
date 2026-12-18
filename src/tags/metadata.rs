@@ -268,14 +268,12 @@ fn codec_label(ft: FileType, path: &Path) -> String {
     }
 }
 
-/// Cover art, lyrics, ReplayGain, and blurred ambient backdrop for the playing track.
+/// Cover art, lyrics, and blurred ambient backdrop for the playing track.
 #[derive(Default)]
 pub struct TrackMeta {
     pub art: Option<Arc<Image>>,
     pub lyrics: Option<LoadedLyrics>,
     pub backdrop: Option<LyricsBackdrop>,
-    /// Linear amplitude multiplier parsed from ReplayGain tags (`None` if untagged).
-    pub replay_gain: Option<f32>,
 }
 
 /// Blocking: read this on a background thread.
@@ -283,10 +281,6 @@ pub fn read(path: &Path) -> TrackMeta {
     let mut meta = TrackMeta::default();
     let tagged = lofty::read_from_path(path).ok();
     meta.lyrics = lyrics::load(path, tagged.as_ref());
-
-    if let Some(file) = &tagged {
-        meta.replay_gain = extract_replay_gain(file);
-    }
 
     if let Some(file) = &tagged
         && let Some(pic) = best_picture(file)
@@ -303,36 +297,6 @@ pub fn read(path: &Path) -> TrackMeta {
         meta.art = Some(art);
     }
     meta
-}
-
-/// Parse `REPLAYGAIN_TRACK_GAIN` (or `REPLAYGAIN_ALBUM_GAIN` fallback), e.g. `"-6.42 dB"`,
-/// into a linear amplitude multiplier.
-pub fn parse_replay_gain_db(raw: &str) -> Option<f32> {
-    let cleaned = raw.trim();
-    let num_part = cleaned
-        .strip_suffix("dB")
-        .or_else(|| cleaned.strip_suffix("db"))
-        .or_else(|| cleaned.strip_suffix("DB"))
-        .unwrap_or(cleaned)
-        .trim();
-    let db: f32 = num_part.parse().ok()?;
-    if !db.is_finite() {
-        return None;
-    }
-    Some(10.0_f32.powf(db / 20.0).clamp(0.1, 2.5))
-}
-
-fn extract_replay_gain(file: &lofty::file::TaggedFile) -> Option<f32> {
-    for tag in file.tags() {
-        if let Some(raw) = tag
-            .get_string(ItemKey::ReplayGainTrackGain)
-            .or_else(|| tag.get_string(ItemKey::ReplayGainAlbumGain))
-            && let Some(gain) = parse_replay_gain_db(raw)
-        {
-            return Some(gain);
-        }
-    }
-    None
 }
 
 /// The front cover if the file has one, else its first picture.
@@ -870,15 +834,5 @@ mod tests {
         assert_eq!(decoded.get_pixel(0, 0).0[3], 128);
         assert_eq!(hash_bytes(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(hash_bytes(b"foobar"), 0x8594_4171_f739_67e8);
-    }
-
-    #[test]
-    fn parses_replay_gain_db_strings_cleanly() {
-        let g = parse_replay_gain_db("-6.02 dB").unwrap();
-        assert!((g - 0.5).abs() < 0.01);
-        let boost = parse_replay_gain_db("+3.0 db").unwrap();
-        assert!((boost - 1.4125).abs() < 0.01);
-        assert_eq!(parse_replay_gain_db("0 dB"), Some(1.0));
-        assert!(parse_replay_gain_db("not a gain").is_none());
     }
 }

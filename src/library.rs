@@ -21,7 +21,9 @@ use std::{
 use gpui::{Image, SharedString};
 use serde::{Deserialize, Serialize};
 
-use crate::{lyrics::sync::LyricsSync, tags::metadata::BasicTags, ui::icons::Icon};
+use crate::{
+    audio::loudness::Loudness, lyrics::sync::LyricsSync, tags::metadata::BasicTags, ui::icons::Icon,
+};
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
 pub const UNKNOWN_ALBUM: &str = "Unknown Album";
@@ -270,6 +272,8 @@ pub struct LibraryStore {
     pub lyrics_sync: BTreeMap<PathBuf, LyricsSync>,
     /// Songs given a cover of their own, so they don't share their album's.
     pub own_art: BTreeSet<PathBuf>,
+    /// How loud each song is, for playing them all at the same level.
+    pub loudness: BTreeMap<PathBuf, Loudness>,
 }
 
 impl LibraryStore {

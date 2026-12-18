@@ -93,6 +93,7 @@ impl MusicPlayer {
             let finish_scanning = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 this.update(cx, |this, cx| {
                     this.scanning_library = this.scanning_library.saturating_sub(1);
+                    this.measure_loudness(cx);
                     cx.notify();
                 })
                 .ok();
@@ -109,6 +110,7 @@ impl MusicPlayer {
                 if this.library_store.tag_cache.len() != before_cache {
                     this.library_dirty = true;
                 }
+                this.library_store.loudness.retain(|p, _| seen.contains(p));
 
                 let mut old_thumbs: HashMap<PathBuf, Arc<gpui::Image>> = this
                     .library_tracks

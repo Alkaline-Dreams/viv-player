@@ -33,8 +33,11 @@ pub struct Settings {
     pub last_track: Option<PathBuf>,
     /// Playback position in milliseconds inside `last_track` when last closed.
     pub last_position_ms: u64,
-    /// Apply ReplayGain loudness tags when present so tracks play at even volume.
-    pub replay_gain: bool,
+    /// Play every song at about the same loudness.
+    #[serde(alias = "replay_gain")]
+    pub normalize: bool,
+    /// Seconds one song overlaps the next; 0 turns crossfading off.
+    pub crossfade_secs: u32,
     pub song_sort: SongSort,
     pub song_sort_asc: bool,
     pub show_remaining_time: bool,
@@ -87,7 +90,8 @@ impl Default for Settings {
             playlist: Vec::new(),
             last_track: None,
             last_position_ms: 0,
-            replay_gain: false,
+            normalize: false,
+            crossfade_secs: 0,
             song_sort: SongSort::Title,
             song_sort_asc: true,
             show_remaining_time: false,
@@ -104,6 +108,8 @@ impl Default for Settings {
     }
 }
 
+/// Longest crossfade, in seconds.
+pub const CROSSFADE_MAX: u32 = 12;
 /// Karaoke pace range and step, in seconds per letter.
 pub const PACE_MIN: f32 = 0.04;
 pub const PACE_MAX: f32 = 0.15;
@@ -172,6 +178,7 @@ impl Settings {
         } else {
             0.7
         };
+        self.crossfade_secs = self.crossfade_secs.min(CROSSFADE_MAX);
         self.karaoke_pace = if self.karaoke_pace.is_finite() {
             self.karaoke_pace.clamp(PACE_MIN, PACE_MAX)
         } else {
@@ -353,14 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn the_old_normalize_setting_carries_over() {
+        let s: Settings = serde_json::from_str(r#"{ "replay_gain": true }"#).unwrap();
+        assert!(s.normalize);
+    }
+
+    #[test]
     fn out_of_range_values_are_clamped() {
         let s: Settings = serde_json::from_str(
-            r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999 }"#,
+            r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999, "crossfade_secs": 99 }"#,
         )
         .unwrap();
         let s = s.sanitized();
         assert_eq!(s.volume, 1.);
         assert_eq!(s.karaoke_pace, PACE_MAX);
+        assert_eq!(s.crossfade_secs, CROSSFADE_MAX);
         assert_eq!(s.lyrics_offset_ms, -OFFSET_LIMIT_MS);
     }
 

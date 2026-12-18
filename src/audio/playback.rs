@@ -5,6 +5,11 @@
 //! playlist entry (`played` flags passed in here), so adding, removing or
 //! reordering songs mid-shuffle needs no extra bookkeeping.
 
+use std::time::Duration;
+
+/// With less than this left of a song, it just plays out.
+const MIN_CROSSFADE: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Repeat {
     #[default]
@@ -74,6 +79,15 @@ pub fn shuffle_pick(
     }
 }
 
+/// How long to crossfade into the next song if it's time to start, given the
+/// `wanted` length and how far the current song is. Short songs get a shorter
+/// fade, so they are never mostly fading.
+pub fn crossfade_due(wanted: Duration, length: Duration, position: Duration) -> Option<Duration> {
+    let longest = wanted.min(length / 3);
+    let left = length.saturating_sub(position);
+    (left <= longest && left >= MIN_CROSSFADE).then_some(left)
+}
+
 /// Small xorshift generator; plenty for picking songs, and saves a dependency.
 pub struct Rng(u64);
 
@@ -107,6 +121,22 @@ impl Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossfade_starts_near_the_end_and_fits_what_is_left() {
+        let s = Duration::from_secs;
+        assert_eq!(crossfade_due(s(6), s(200), s(100)), None);
+        assert_eq!(crossfade_due(s(6), s(200), s(194)), Some(s(6)));
+        // Skipped ahead into the last seconds: fade over those.
+        assert_eq!(crossfade_due(s(6), s(200), s(197)), Some(s(3)));
+        // A nine-second clip fades for three seconds, not six.
+        assert_eq!(crossfade_due(s(6), s(9), s(4)), None);
+        assert_eq!(crossfade_due(s(6), s(9), s(6)), Some(s(3)));
+        // Off, over, or longer than its tags claim.
+        assert_eq!(crossfade_due(s(0), s(200), s(200)), None);
+        assert_eq!(crossfade_due(s(6), s(200), s(200)), None);
+        assert_eq!(crossfade_due(s(6), s(200), s(300)), None);
+    }
 
     #[test]
     fn repeat_cycles() {

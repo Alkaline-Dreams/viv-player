@@ -1,19 +1,34 @@
-//! Thin wrapper around rodio that owns the output device and a single player.
+//! Thin wrapper around rodio that owns the output device, the playing song
+//! and, during a crossfade, the one fading out.
 
-use std::{cell::Cell, fs::File, path::Path, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    fs::File,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result};
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
+use crate::audio::levels::{Leveled, Levels};
+
+/// One song on its way to the speakers.
+struct Voice {
+    player: Player,
+    levels: Arc<Levels>,
+}
+
 pub struct AudioEngine {
     // The device sink must stay alive for as long as we want sound.
     _sink: MixerDeviceSink,
-    player: Player,
+    playing: RefCell<Voice>,
+    /// The previous song while it fades out under the playing one.
+    leaving: RefCell<Option<Voice>>,
     /// User-facing slider volume in `[0.0, 1.0]`, mapped through a perceptual
     /// quadratic curve so 10%–70% feels natural to human hearing.
     ui_volume: Cell<f32>,
-    /// Linear ReplayGain multiplier for the active track (`1.0` when disabled or untagged).
-    track_gain: Cell<f32>,
     muted: Cell<bool>,
 }
 
@@ -22,71 +37,108 @@ impl AudioEngine {
         let mut sink =
             DeviceSinkBuilder::open_default_sink().context("could not open audio output device")?;
         sink.log_on_drop(false);
-        let player = Player::connect_new(sink.mixer());
+        let playing = RefCell::new(Voice {
+            player: Player::connect_new(sink.mixer()),
+            levels: Levels::new(1.),
+        });
         let engine = Self {
             _sink: sink,
-            player,
+            playing,
+            leaving: RefCell::new(None),
             ui_volume: Cell::new(0.7),
-            track_gain: Cell::new(1.0),
             muted: Cell::new(false),
         };
-        engine.sync_output_gain();
+        engine.sync_volume();
         Ok(engine)
     }
 
-    fn sync_output_gain(&self) {
-        let v = self.ui_volume.get().clamp(0.0, 1.0);
-        let perceptual = v * v;
-        let gain = if self.muted.get() {
-            0.0
-        } else {
-            (perceptual * self.track_gain.get()).clamp(0.0, 2.0)
-        };
-        self.player.set_volume(gain as _);
+    /// What the volume slider and mute come to.
+    fn output_volume(&self) -> f32 {
+        let v = self.ui_volume.get();
+        if self.muted.get() { 0. } else { v * v }
     }
 
-    /// Replace whatever is playing with `path` and start playback.
-    /// Returns the track length when the decoder can tell.
-    pub fn load(&self, path: &Path) -> Result<Option<Duration>> {
+    fn sync_volume(&self) {
+        let volume = self.output_volume();
+        self.playing.borrow().player.set_volume(volume);
+        if let Some(leaving) = &*self.leaving.borrow() {
+            leaving.player.set_volume(volume);
+        }
+    }
+
+    /// Start playing `path` at the loudness correction `gain`. The song that
+    /// was playing fades out under it over `crossfade`, or stops right away
+    /// when that is zero. Returns the track length when the decoder can tell.
+    pub fn load(&self, path: &Path, gain: f32, crossfade: Duration) -> Result<Option<Duration>> {
         let file =
             File::open(path).with_context(|| format!("could not open {}", path.display()))?;
         let decoder = Decoder::try_from(file)
             .with_context(|| format!("unsupported or corrupt file: {}", path.display()))?;
         let duration = decoder.total_duration();
-        self.player.clear();
-        self.player.append(decoder);
-        self.player.play();
+
+        let voice = Voice {
+            player: Player::connect_new(self._sink.mixer()),
+            levels: Levels::new(gain),
+        };
+        voice.player.set_volume(self.output_volume());
+        let song = Leveled::new(decoder, voice.levels.clone(), crossfade);
+        voice.player.append(song);
+
+        let previous = self.playing.replace(voice);
+        let leaving = (!crossfade.is_zero()).then(|| {
+            previous.levels.fade_out(crossfade);
+            previous
+        });
+        // Dropping a voice stops it.
+        self.leaving.replace(leaving);
         Ok(duration)
     }
 
     pub fn play(&self) {
-        self.player.play();
+        self.playing.borrow().player.play();
+        if let Some(leaving) = &*self.leaving.borrow() {
+            leaving.player.play();
+        }
     }
 
     pub fn pause(&self) {
-        self.player.pause();
+        self.playing.borrow().player.pause();
+        if let Some(leaving) = &*self.leaving.borrow() {
+            leaving.player.pause();
+        }
     }
 
     pub fn is_paused(&self) -> bool {
-        self.player.is_paused()
+        self.playing.borrow().player.is_paused()
     }
 
-    /// Stop playback and drop the queued source.
+    /// Stop playback and close the files.
     pub fn stop(&self) {
-        self.player.clear();
+        self.end_crossfade();
+        self.playing.borrow().player.clear();
+    }
+
+    /// Cut off a song that is still fading out, and close its file.
+    pub fn end_crossfade(&self) {
+        if let Some(leaving) = self.leaving.take() {
+            leaving.player.clear();
+        }
     }
 
     /// True once the current source has played to the end (or nothing is loaded).
     pub fn is_empty(&self) -> bool {
-        self.player.empty()
+        self.playing.borrow().player.empty()
     }
 
     pub fn position(&self) -> Duration {
-        self.player.get_pos()
+        self.playing.borrow().player.get_pos()
     }
 
     pub fn seek(&self, pos: Duration) -> Result<()> {
-        self.player
+        self.end_crossfade();
+        self.playing
+            .borrow()
+            .player
             .try_seek(pos)
             .map_err(|e| anyhow::anyhow!("seek failed: {e}"))
     }
@@ -97,22 +149,17 @@ impl AudioEngine {
 
     pub fn set_volume(&self, volume: f32) {
         self.ui_volume.set(volume.clamp(0.0, 1.0));
-        self.sync_output_gain();
+        self.sync_volume();
     }
 
     /// Silence the output without touching the volume setting.
     pub fn mute(&self, muted: bool) {
         self.muted.set(muted);
-        self.sync_output_gain();
+        self.sync_volume();
     }
 
-    pub fn set_track_gain(&self, linear_gain: f32) {
-        let g = if linear_gain.is_finite() && linear_gain > 0.0 {
-            linear_gain.clamp(0.1, 2.5)
-        } else {
-            1.0
-        };
-        self.track_gain.set(g);
-        self.sync_output_gain();
+    /// Glide the playing song to a new loudness correction.
+    pub fn set_gain(&self, gain: f32) {
+        self.playing.borrow().levels.set_gain(gain);
     }
 }

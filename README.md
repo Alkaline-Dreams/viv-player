@@ -13,6 +13,7 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 - Keyboard and headset media keys, with the song and cover shown in Windows' media controls
 - Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it. The **Sync** button sets timing and wipe for one song
 - **Edit tags and cover art**: right-click a song to change any of its tags, add new ones, or set a cover for that song or its whole album. Changes are written to the music files; each is made on a copy and checked before it replaces the original
+- Crossfade between songs, and even volume across loud and quiet ones
 - Settings: watched library folders, remembered queue, lyrics timing and text size, accent colours
 
 ## Using it
