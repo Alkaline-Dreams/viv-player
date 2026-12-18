@@ -54,7 +54,7 @@ use crate::{
         smooth_scroll::SmoothScroll,
         tag_editor,
         text_edit::{self, EditOutcome},
-        views::{self, NavView},
+        views::{self, NavView, scaled},
     },
 };
 
@@ -4725,8 +4725,10 @@ impl MusicPlayer {
             .child(volume_bar)
             .child(
                 div()
-                    .w(px(40.))
+                    // Wide enough for "100%" at any window size.
+                    .w(px(scaled(46.)))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .text_xs()
                     .text_color(rgb(MUTED))
