@@ -1520,6 +1520,8 @@ impl MusicPlayer {
 
         let cover_tile = div()
             .id("pl-hero-icon-tile")
+            .group("pl-cover")
+            .relative()
             .flex_none()
             .rounded_xl()
             .cursor_pointer()
@@ -1529,13 +1531,41 @@ impl MusicPlayer {
                     .border_color(Hsla::from(rgb(p.accent)))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_playlist_icon_picker(pl_ix, cx)))
-            .child(render_playlist_cover_box(
-                playlist,
-                grid_thumbs,
-                custom_img,
-                104.,
-                10.,
-            ));
+            .child(
+                div()
+                    .relative()
+                    .size(px(104.))
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .child(render_playlist_cover_box(
+                        playlist,
+                        grid_thumbs,
+                        custom_img,
+                        104.,
+                        10.,
+                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .bg(with_alpha(0x000000, 0.55))
+                            .opacity(0.)
+                            .group_hover("pl-cover", |s| s.opacity(1.))
+                            .child(icon(Icon::Edit, 22., 0xffffff))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(0xffffff))
+                                    .child(if picking_cover { "Done" } else { "Edit cover" }),
+                            ),
+                    ),
+            );
 
         let is_icon_mode = matches!(cover_mode, PlaylistCoverMode::Icon);
         let is_grid_mode = matches!(cover_mode, PlaylistCoverMode::Grid);
@@ -1932,12 +1962,6 @@ impl MusicPlayer {
                                                 })),
                                         )
                                     })
-                                    .child(
-                                        action_btn("pl-icon", pl_icon.icon(), "Cover", false)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.toggle_playlist_icon_picker(pl_ix, cx);
-                                            })),
-                                    )
                                     .child(
                                         action_btn("pl-rename", Icon::Edit, "Rename", false)
                                             .on_click(cx.listener(move |this, _, window, cx| {
