@@ -7,7 +7,7 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 - **Music Library** with watched folders and persistent tag caching (`library.json`) for instant startup
 - Browse by **Songs** (sortable columns), **Albums** (cover grid + disc/tracklist detail), **Artists**, and **Favorites**
 - **Instant multi-word search** across title, artist, album, and year (`Ctrl+F` or `/`)
-- **User & Auto-Generated Playlists** (customizable icons, live smart mixes like Quick Mix, Recently Added, Most Played, Unplayed Gems, Decades, and Artist Mixes) & separate **Playback Queue** with drag-and-drop reordering, auto-scroll, and right-click context menus
+- **User Playlists** (customizable icons with gradients, 2×2 album-art collage grids, or custom cover images) & separate **Playback Queue** with live Favorites/Playlist queue sync, drag-and-drop reordering, auto-scroll, and right-click context menus
 - Drag and drop folders or audio files straight from Windows Explorer
 - Shuffle and repeat (all / one), hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
 - Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it

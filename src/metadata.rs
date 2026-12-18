@@ -484,6 +484,13 @@ fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     Some(img)
 }
 
+/// Blocking: load a user-selected custom playlist cover image from disk,
+/// cropped square and downscaled to 256x256 (preserving alpha/GIFs).
+pub fn load_custom_cover(path: &Path) -> Option<Arc<Image>> {
+    let bytes = std::fs::read(path).ok()?;
+    cover_art(&bytes)
+}
+
 fn is_small_animated_gif(bytes: &[u8]) -> bool {
     const MAX_GIF_BYTES: usize = 4 * 1024 * 1024;
     if bytes.len() > MAX_GIF_BYTES || !bytes.starts_with(b"GIF8") {
