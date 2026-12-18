@@ -922,4 +922,26 @@ mod tests {
         assert_eq!(loaded, store);
         assert!(loaded.tag_cache[&PathBuf::from("a.flac")].no_art);
     }
+
+    #[test]
+    fn natural_sort_orders_track_numbers_and_case() {
+        let mut names = vec![
+            "10 - Ten.mp3",
+            "2 - Two.mp3",
+            "1 - One.mp3",
+            "zebra.mp3",
+            "Alpha.mp3",
+        ];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            names,
+            [
+                "1 - One.mp3",
+                "2 - Two.mp3",
+                "10 - Ten.mp3",
+                "Alpha.mp3",
+                "zebra.mp3"
+            ]
+        );
+    }
 }

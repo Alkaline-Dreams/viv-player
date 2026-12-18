@@ -9,10 +9,13 @@ use gpui::{
 };
 
 use crate::{
-    ActiveInput, BG, BUTTON, MUTED, MusicPlayer, PANEL, SliderKind, TEXT, TRACK_BG,
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, SliderKind},
+    },
     settings::palette,
+    theme::{BG, BUTTON, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::icons::{Icon, icon},
-    with_alpha,
 };
 
 /// Which color property the active inline color picker is editing.

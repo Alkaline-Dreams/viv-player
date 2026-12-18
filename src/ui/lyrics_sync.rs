@@ -6,14 +6,14 @@ use std::path::PathBuf;
 use gpui::{AnyElement, Context, Div, Hsla, MouseButton, div, prelude::*, px, rgb};
 
 use crate::{
-    MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG,
+    app::MusicPlayer,
     lyrics::{Lyrics, sync::LyricsSync},
     settings::{Settings, palette},
+    theme::{MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::{
         settings_view::{PACE_FACTOR, offset_label, pill},
         views::scaled,
     },
-    with_alpha,
 };
 
 impl MusicPlayer {

@@ -7,13 +7,14 @@ use gpui::{
 };
 
 use crate::{
-    ActiveInput, BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, library,
-    palette,
+    app::{MusicPlayer, state::ActiveInput},
+    library,
     settings::{
         self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
+        palette,
     },
+    theme::{BUTTON, BUTTON_HOVER, ERROR, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::color_picker::{self, ColorPickerTarget},
-    with_alpha,
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
@@ -53,7 +54,7 @@ impl MusicPlayer {
     }
 
     /// Apply a change to the settings and redraw.
-    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let old_size = self.settings.lyrics_size;
         let old_offset = self.settings.lyrics_offset_ms;
         let old_rg = self.settings.replay_gain;
@@ -429,7 +430,11 @@ pub(crate) fn section(title: &'static str) -> Div {
 }
 
 /// A setting: label and hint on the left, its control on the right.
-fn row(label: &'static str, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {
+pub(crate) fn row(
+    label: &'static str,
+    hint: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Div {
     let hint: SharedString = hint.into();
     div()
         .flex()

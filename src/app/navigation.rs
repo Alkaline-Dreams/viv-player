@@ -1,0 +1,185 @@
+//! Moving between views, and opening menus and dialogs.
+
+use std::path::PathBuf;
+
+use gpui::{Context, Pixels, Point, point, px};
+
+use crate::{
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, ContextMenu, ContextTarget, InfoModalState},
+    },
+    tags::metadata,
+    ui::{color_picker::ColorPickerTarget, views::NavView},
+};
+
+impl MusicPlayer {
+    pub(crate) fn can_go_back(&self) -> bool {
+        !self.nav_back_stack.is_empty()
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        !self.nav_forward_stack.is_empty()
+    }
+
+    pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
+        let Some(prev) = self.nav_back_stack.pop() else {
+            return;
+        };
+        let cur = self.nav.clone();
+        self.nav_forward_stack.push(cur);
+        self.navigate_internal(prev, false, cx);
+    }
+
+    pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.nav_forward_stack.pop() else {
+            return;
+        };
+        let cur = self.nav.clone();
+        self.nav_back_stack.push(cur);
+        self.navigate_internal(next, false, cx);
+    }
+
+    pub(crate) fn navigate(&mut self, target: NavView, cx: &mut Context<Self>) {
+        self.navigate_internal(target, true, cx);
+    }
+
+    fn navigate_internal(&mut self, target: NavView, push_history: bool, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.drag = None;
+        if self
+            .picking_playlist_icon
+            .is_some_and(|ix| target != NavView::Playlist(ix))
+        {
+            self.picking_playlist_icon = None;
+        }
+        if let Some(cp) = &self.color_picker
+            && matches!(
+                cp.target,
+                ColorPickerTarget::PlaylistGradientStart(ix)
+                    | ColorPickerTarget::PlaylistGradientEnd(ix)
+                    if target != NavView::Playlist(ix)
+            )
+        {
+            self.color_picker = None;
+            if self.active_input == Some(ActiveInput::ColorHex) {
+                self.active_input = None;
+            }
+        }
+        if let ActiveInput::PlaylistName(ix) =
+            &self.active_input.clone().unwrap_or(ActiveInput::Search)
+            && self.active_input == Some(ActiveInput::PlaylistName(*ix))
+            && target != NavView::Playlist(*ix)
+        {
+            self.finish_playlist_rename(*ix);
+        }
+        if target == NavView::Lyrics {
+            if self.nav != NavView::Lyrics {
+                self.last_non_lyrics_view = self.nav.clone();
+            }
+            self.lyrics_anim.snap_next_frame();
+        } else {
+            self.last_non_lyrics_view = target.clone();
+        }
+        if self.nav != target {
+            if push_history {
+                self.nav_back_stack.push(self.nav.clone());
+                if self.nav_back_stack.len() > 64 {
+                    self.nav_back_stack.remove(0);
+                }
+                self.nav_forward_stack.clear();
+            }
+            self.nav = target.clone();
+            if target == NavView::Queue {
+                self.scroll_queue_to_current();
+            } else {
+                self.reset_library_scroll();
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn scroll_queue_to_current(&mut self) {
+        if let Some(cur) = self.current {
+            self.playlist_scroll
+                .scroll_to_item(cur, gpui::ScrollStrategy::Center);
+        } else {
+            self.playlist_scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.), px(0.)));
+        }
+        self.playlist_smooth.sync();
+    }
+
+    pub(crate) fn open_track_info(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.show_settings = false;
+        self.info_modal = Some(InfoModalState::Loading(path.clone()));
+        self.info_smooth.handle.set_offset(point(px(0.), px(0.)));
+        self.info_smooth.sync();
+        cx.notify();
+
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { metadata::read_info(&path) }
+        });
+        cx.spawn(async move |this, cx| {
+            let info = task.await;
+            this.update(cx, |this, cx| {
+                if matches!(&this.info_modal, Some(InfoModalState::Loading(p)) if p == &path) {
+                    this.info_modal = Some(InfoModalState::Ready(Box::new(info)));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn close_track_info(&mut self, cx: &mut Context<Self>) {
+        if self.info_modal.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_track_info_current(&mut self, cx: &mut Context<Self>) {
+        if self.info_modal.is_some() {
+            self.close_track_info(cx);
+        } else if let Some(path) = self.playing_track_path() {
+            self.open_track_info(path, cx);
+        }
+    }
+
+    pub(crate) fn reset_library_scroll(&mut self) {
+        self.library_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
+        self.library_smooth.sync();
+        self.grid_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(0.)));
+        self.grid_smooth.sync();
+    }
+
+    pub(crate) fn open_context_menu(
+        &mut self,
+        target: ContextTarget,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(ContextMenu { target, position });
+        cx.notify();
+    }
+
+    pub(crate) fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+}

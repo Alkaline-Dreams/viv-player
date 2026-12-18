@@ -1,0 +1,374 @@
+//! The player itself: [`MusicPlayer`] holds all of the app's state, and each
+//! module here adds the actions for one part of it. Drawing lives in
+//! [`crate::ui`].
+
+mod input;
+mod library_ops;
+mod lyrics;
+mod navigation;
+mod persistence;
+mod playlist_covers;
+mod playlists;
+mod queue;
+pub mod scan;
+pub mod scrolling;
+pub mod state;
+mod transport;
+mod view_cache;
+
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    Bounds, Context, FocusHandle, Pixels, ScrollHandle, SharedString, UniformListScrollHandle,
+    Window, px,
+};
+
+use crate::{
+    app::state::{
+        ActiveInput, ContextMenu, InfoModalState, PlaylistDrag, QueueSource, SliderKind, Track,
+        ViewCache,
+    },
+    audio::{
+        engine::AudioEngine,
+        media_keys::MediaKeys,
+        playback::{Repeat, Rng},
+    },
+    files::collect_audio_paths,
+    library::{self, LibraryStore, LibraryTrack},
+    lyrics::{anim::LyricsAnim, backdrop::LyricsBgState},
+    settings::{self, Settings, palette},
+    tags::metadata::TrackMeta,
+    theme::BASE_REM,
+    ui::{
+        color_picker::ColorPickerState,
+        decoded_images::{self, DecodedImages},
+        smooth_scroll::SmoothScroll,
+        tag_editor, text_edit,
+        views::NavView,
+    },
+};
+
+pub(crate) struct MusicPlayer {
+    pub(crate) engine: Option<AudioEngine>,
+    /// Active playback queue.
+    pub(crate) tracks: Vec<Track>,
+    pub(crate) next_track_id: u64,
+    pub(crate) queue_scan_gen: u64,
+    pub(crate) library_scan_gen: u64,
+    pub(crate) current: Option<usize>,
+    pub(crate) duration: Option<Duration>,
+    pub(crate) position: Duration,
+    pub(crate) active: bool,
+    pub(crate) meta: Option<TrackMeta>,
+    pub(crate) status: Option<SharedString>,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) volume_before_mute: f32,
+
+    // ---- navigation, library & search ----
+    pub(crate) nav: NavView,
+    pub(crate) last_non_lyrics_view: NavView,
+    pub(crate) nav_back_stack: Vec<NavView>,
+    pub(crate) nav_forward_stack: Vec<NavView>,
+    pub(crate) library_store: LibraryStore,
+    pub(crate) library_dirty: bool,
+    pub(crate) saving_library: bool,
+    pub(crate) library_tracks: Vec<LibraryTrack>,
+    pub(crate) library_by_path: HashMap<PathBuf, usize>,
+    pub(crate) view_cache: ViewCache,
+    pub(crate) scanning_library: usize,
+    pub(crate) search_query: String,
+    pub(crate) search_edit: text_edit::TextEdit,
+    pub(crate) search_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
+    pub(crate) active_input: Option<ActiveInput>,
+    pub(crate) external_drag_over: bool,
+    /// Saved timestamp from the previous session, applied the first time the
+    /// restored track is played.
+    pub(crate) restored_resume_pos: Option<Duration>,
+
+    // ---- slider dragging & hover ----
+    pub(crate) dragging: Option<SliderKind>,
+    pub(crate) seek_preview: Option<f32>,
+    pub(crate) seek_hover: Option<f32>,
+    pub(crate) seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) volume_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_sv_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_hue_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_picker: Option<ColorPickerState>,
+
+    // ---- lyrics & scrolling ----
+    pub(crate) lyrics_anim: LyricsAnim,
+    pub(crate) window_title: String,
+    /// Media keys and the system's now-playing display.
+    pub(crate) media_keys: Option<MediaKeys>,
+    pub(crate) anim_origin: Instant,
+    pub(crate) context_menu: Option<ContextMenu>,
+    pub(crate) drag: Option<PlaylistDrag>,
+    pub(crate) playlist_scroll: UniformListScrollHandle,
+    pub(crate) library_scroll: UniformListScrollHandle,
+    pub(crate) grid_scroll: UniformListScrollHandle,
+    pub(crate) playlist_smooth: SmoothScroll,
+    pub(crate) library_smooth: SmoothScroll,
+    pub(crate) grid_smooth: SmoothScroll,
+    pub(crate) lyrics_smooth: SmoothScroll,
+    pub(crate) settings_smooth: SmoothScroll,
+    pub(crate) info_smooth: SmoothScroll,
+    pub(crate) sidebar_smooth: SmoothScroll,
+    pub(crate) info_modal: Option<InfoModalState>,
+    pub(crate) tag_editor: Option<tag_editor::TagEditor>,
+    pub(crate) tag_editor_id: u64,
+    pub(crate) editor_smooth: SmoothScroll,
+    /// The playing file is closed for a moment while a save replaces it.
+    pub(crate) swapping_file: bool,
+    /// The per-song lyrics timing panel is open on the Lyrics page.
+    pub(crate) lyrics_sync_open: bool,
+    pub(crate) picking_playlist_icon: Option<usize>,
+    /// Loaded custom playlist cover images keyed by their disk path.
+    pub(crate) playlist_custom_covers: HashMap<PathBuf, Arc<gpui::Image>>,
+    /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
+    pub(crate) scrollbar_grab: f32,
+    /// The playlist name being typed while `active_input` is `PlaylistName`.
+    /// The playlist keeps its old name until the edit is committed.
+    pub(crate) rename_edit: Option<text_edit::TextEdit>,
+    /// What the name field measured when last drawn, for mouse clicks.
+    pub(crate) rename_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
+    /// Which decoded covers to keep; the rest are freed.
+    pub(crate) decoded_images: DecodedImages,
+    /// GPU-accelerated moving blurred album-art background for the Lyrics view.
+    pub(crate) lyrics_bg: LyricsBgState,
+
+    // ---- play order ----
+    pub(crate) queue_source: QueueSource,
+    pub(crate) shuffle: bool,
+    pub(crate) repeat: Repeat,
+    pub(crate) history: Vec<u64>,
+    pub(crate) forward: Vec<u64>,
+    /// Explicitly queued track IDs ("Play next" / "Add to queue"), played in
+    /// order before resuming normal or shuffled playback.
+    pub(crate) up_next_queue: Vec<u64>,
+    pub(crate) rng: Rng,
+
+    // ---- settings ----
+    pub(crate) settings: Settings,
+    pub(crate) saved_settings: Settings,
+    pub(crate) cli_session: bool,
+    pub(crate) show_settings: bool,
+    pub(crate) save_countdown: u8,
+}
+
+impl Drop for MusicPlayer {
+    fn drop(&mut self) {
+        self.flush_persistence();
+    }
+}
+
+impl MusicPlayer {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (engine, status) = match AudioEngine::new() {
+            Ok(engine) => (Some(engine), None),
+            Err(err) => (None, Some(format!("{err:#}").into())),
+        };
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let focus_handle = cx.focus_handle();
+        window.set_rem_size(px(BASE_REM));
+        window.focus(&focus_handle, cx);
+
+        let mut settings = Settings::load();
+        let had_library_file = LibraryStore::exists_on_disk();
+        let mut library_store = LibraryStore::load();
+
+        // First-run migration: carry over any tracks from the old playlist into
+        // the library, and auto-connect the user's OS Music folder if present.
+        let mut migrated = false;
+        if !settings.library_initialized {
+            settings.library_initialized = true;
+            if !had_library_file {
+                for p in &settings.playlist {
+                    if !library_store.standalone_files.contains(p) {
+                        library_store.standalone_files.push(p.clone());
+                        migrated = true;
+                    }
+                }
+                if library_store.folders.is_empty()
+                    && let Some(music_dir) = library::default_music_folder()
+                {
+                    library_store.folders.push(music_dir);
+                    migrated = true;
+                }
+            }
+        }
+
+        let playlist_scroll = UniformListScrollHandle::new();
+        let library_scroll = UniformListScrollHandle::new();
+        let grid_scroll = UniformListScrollHandle::new();
+        let lyrics_anim = LyricsAnim::new();
+        let lyrics_scroll = lyrics_anim.scroll.clone();
+        settings::set_accent(settings.accent);
+
+        let mut player = Self {
+            engine,
+            tracks: Vec::new(),
+            next_track_id: 0,
+            queue_scan_gen: 0,
+            library_scan_gen: 0,
+            current: None,
+            duration: None,
+            position: Duration::ZERO,
+            active: false,
+            meta: None,
+            status,
+            focus_handle,
+            volume_before_mute: 0.7,
+            nav: NavView::Songs,
+            last_non_lyrics_view: NavView::Songs,
+            nav_back_stack: Vec::new(),
+            nav_forward_stack: Vec::new(),
+            library_store,
+            library_dirty: migrated,
+            saving_library: false,
+            library_tracks: Vec::new(),
+            library_by_path: HashMap::new(),
+            view_cache: ViewCache::default(),
+            scanning_library: 0,
+            search_query: String::new(),
+            search_edit: text_edit::TextEdit::new_empty(80),
+            search_layout: Default::default(),
+            active_input: None,
+            external_drag_over: false,
+            restored_resume_pos: None,
+            dragging: None,
+            seek_preview: None,
+            seek_hover: None,
+            seek_bounds: Rc::default(),
+            volume_bounds: Rc::default(),
+            color_sv_bounds: Rc::default(),
+            color_hue_bounds: Rc::default(),
+            color_picker: None,
+            lyrics_anim,
+            window_title: String::new(),
+            media_keys: MediaKeys::new(window),
+            anim_origin: Instant::now(),
+            context_menu: None,
+            drag: None,
+            playlist_scroll: playlist_scroll.clone(),
+            library_scroll: library_scroll.clone(),
+            grid_scroll: grid_scroll.clone(),
+            playlist_smooth: SmoothScroll::new(playlist_scroll.0.borrow().base_handle.clone()),
+            library_smooth: SmoothScroll::new(library_scroll.0.borrow().base_handle.clone()),
+            grid_smooth: SmoothScroll::new(grid_scroll.0.borrow().base_handle.clone()),
+            lyrics_smooth: SmoothScroll::new(lyrics_scroll),
+            settings_smooth: SmoothScroll::new(ScrollHandle::new()),
+            info_smooth: SmoothScroll::new(ScrollHandle::new()),
+            sidebar_smooth: SmoothScroll::new(ScrollHandle::new()),
+            info_modal: None,
+            tag_editor: None,
+            tag_editor_id: 0,
+            editor_smooth: SmoothScroll::new(ScrollHandle::new()),
+            swapping_file: false,
+            lyrics_sync_open: false,
+            picking_playlist_icon: None,
+            playlist_custom_covers: HashMap::new(),
+            scrollbar_grab: 0.,
+            rename_edit: None,
+            rename_layout: Default::default(),
+            decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
+            lyrics_bg: LyricsBgState::new(palette().accent),
+            queue_source: QueueSource::None,
+            shuffle: settings.shuffle,
+            repeat: settings.repeat,
+            history: Vec::new(),
+            forward: Vec::new(),
+            up_next_queue: Vec::new(),
+            rng: Rng::from_time(),
+            saved_settings: settings.clone(),
+            settings: settings.clone(),
+            cli_session: false,
+            show_settings: false,
+            save_countdown: 10,
+        };
+        if let Some(engine) = &player.engine {
+            engine.set_volume(settings.volume);
+        }
+
+        // Command line arguments
+        let mut autoplay = false;
+        let mut open_lyrics = false;
+        let mut paths = Vec::new();
+        for arg in std::env::args_os().skip(1) {
+            match arg.to_str() {
+                Some("--play") => autoplay = true,
+                Some("--lyrics") => open_lyrics = true,
+                Some("--settings") => player.show_settings = true,
+                _ => paths.push(PathBuf::from(arg)),
+            }
+        }
+
+        // Kick off background library scan and custom playlist cover loading right away.
+        player.rescan_library(cx);
+        player.preload_playlist_custom_covers(cx);
+
+        if paths.is_empty() && settings.restore_playlist {
+            let saved: Vec<PathBuf> = settings
+                .playlist
+                .iter()
+                .filter(|p| p.exists())
+                .cloned()
+                .collect();
+            let mut audio = Vec::new();
+            for path in saved {
+                collect_audio_paths(&path, &mut audio, 0);
+            }
+            player.add_queue_paths(audio, false, cx);
+            player.current = settings
+                .last_track
+                .as_ref()
+                .and_then(|path| player.tracks.iter().position(|t| &t.path == path));
+            if let Some(cur) = player.current {
+                let path = &player.tracks[cur].path;
+                if let Some(cached) = player.library_store.tag_cache.get(path) {
+                    player.duration = cached.duration_ms.map(Duration::from_millis);
+                }
+                if settings.last_position_ms > 0 {
+                    let pos = Duration::from_millis(settings.last_position_ms);
+                    player.position = pos;
+                    player.restored_resume_pos = Some(pos);
+                }
+            }
+        } else if !paths.is_empty() {
+            player.cli_session = true;
+            player.nav = NavView::Queue;
+            player.last_non_lyrics_view = NavView::Queue;
+            let mut audio = Vec::new();
+            for path in paths {
+                collect_audio_paths(&path, &mut audio, 0);
+            }
+            player.add_queue_paths(audio, true, cx);
+        }
+
+        if open_lyrics {
+            player.nav = NavView::Lyrics;
+        }
+        if autoplay && !player.tracks.is_empty() {
+            player.play_index(player.current.unwrap_or(0), cx);
+        }
+        player
+    }
+}

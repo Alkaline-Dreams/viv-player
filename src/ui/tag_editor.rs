@@ -15,13 +15,18 @@ use gpui::{
 };
 
 use crate::{
-    ActiveInput, BG, DIM, ERROR, MUTED, MusicPlayer, PANEL, SliderKind, TEXT, TRACK_BG, file_title,
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, SliderKind},
+    },
+    files::file_title,
     library::{self, AlbumKey, CachedTags},
     settings::palette,
     tags::{
         metadata::{self, BasicTags},
         tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
     },
+    theme::{BG, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
@@ -29,7 +34,6 @@ use crate::{
         text_edit::{EditOutcome, FieldLayout, TextEdit},
         views::{NavView, action_btn, name_field, scaled},
     },
-    with_alpha,
 };
 
 /// One tag's text box.
@@ -42,7 +46,7 @@ struct TagBox {
 }
 
 impl TagBox {
-    fn new(key: TagKey, label: SharedString, value: String) -> Self {
+    pub(crate) fn new(key: TagKey, label: SharedString, value: String) -> Self {
         let mut edit = TextEdit::new_selected(
             &value,
             // Never so short that loading a value would cut it.
@@ -58,7 +62,7 @@ impl TagBox {
         }
     }
 
-    fn changed(&self) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         self.edit.text().trim() != self.original
     }
 }
@@ -102,7 +106,7 @@ impl TagEditor {
         !matches!(self.new_art, ArtEdit::Keep)
     }
 
-    fn changed(&self) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         self.art_changed() || self.boxes.iter().any(TagBox::changed)
     }
 
@@ -111,7 +115,7 @@ impl TagEditor {
     }
 
     /// The edits to write, or what's wrong with them.
-    fn edits(&self) -> Result<Vec<Edit>, String> {
+    pub(crate) fn edits(&self) -> Result<Vec<Edit>, String> {
         self.boxes
             .iter()
             .filter(|b| b.changed())
@@ -662,7 +666,7 @@ impl MusicPlayer {
 }
 
 impl TagEditor {
-    fn fill(&mut self, sheet: TagSheet) {
+    pub(crate) fn fill(&mut self, sheet: TagSheet) {
         self.hidden = sheet.hidden;
         self.addable = sheet.addable;
         self.boxes = sheet

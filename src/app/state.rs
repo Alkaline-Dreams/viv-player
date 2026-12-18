@@ -1,0 +1,231 @@
+//! The smaller pieces of state that [`super::MusicPlayer`] is made of.
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{Bounds, Pixels, Point, SharedString};
+
+use crate::{
+    files::file_title,
+    library::{self, LibraryTrack},
+    tags::metadata,
+};
+
+/// One entry in the active playback queue.
+pub(crate) struct Track {
+    pub(crate) id: u64,
+    pub(crate) path: PathBuf,
+    pub(crate) title: SharedString,
+    pub(crate) artist: Option<SharedString>,
+    pub(crate) album: Option<SharedString>,
+    pub(crate) duration: Option<Duration>,
+    pub(crate) thumb: Option<Arc<gpui::Image>>,
+    pub(crate) tags_loaded: bool,
+    pub(crate) played: bool,
+    /// True for one-off tracks inserted via "Play next" / "Add to queue" so they
+    /// are consumed after playing instead of replaying every Repeat All loop.
+    pub(crate) transient: bool,
+}
+
+impl Track {
+    pub(crate) fn new(id: u64, path: PathBuf) -> Self {
+        Self {
+            id,
+            title: file_title(&path).into(),
+            path,
+            artist: None,
+            album: None,
+            duration: None,
+            thumb: None,
+            tags_loaded: false,
+            played: false,
+            transient: false,
+        }
+    }
+
+    pub(crate) fn from_library(id: u64, lib: &LibraryTrack) -> Self {
+        Self {
+            id,
+            path: lib.path.clone(),
+            title: lib.title.clone(),
+            artist: lib.artist.clone(),
+            album: lib.album.clone(),
+            duration: lib.duration,
+            thumb: lib.thumb.clone(),
+            tags_loaded: lib.tags_loaded,
+            played: false,
+            transient: false,
+        }
+    }
+
+    pub(crate) fn apply_tags(&mut self, tags: &metadata::BasicTags) {
+        if let Some(title) = &tags.title {
+            self.title = title.clone().into();
+        }
+        self.artist = tags.artist.clone().map(Into::into);
+        self.album = tags.album.clone().map(Into::into);
+        self.duration = tags.duration;
+        if tags.thumb.is_some() {
+            self.thumb = tags.thumb.clone();
+        }
+        self.tags_loaded = true;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SliderKind {
+    Seek,
+    Volume,
+    ColorSv,
+    ColorHue,
+    /// Dragging the sidebar's right edge.
+    Sidebar,
+    /// Dragging a list's scrollbar thumb.
+    Scrollbar(ScrollTarget),
+    /// Drag-selecting text in the playlist name field.
+    TextSelect,
+    /// Drag-selecting text in the search field.
+    SearchSelect,
+    /// Drag-selecting text in a box of the song editor.
+    TagSelect(usize),
+}
+
+/// Which scrolling track list or grid a scrollbar drives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ScrollTarget {
+    /// Songs, Favorites, album/artist tracks and playlists (`library_scroll`).
+    Library,
+    /// Albums and Artists card grids (`grid_scroll`).
+    Grid,
+    /// The playback queue (`playlist_scroll`).
+    Queue,
+}
+
+/// Which text field is capturing typed keystrokes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveInput {
+    Search,
+    PlaylistName(usize),
+    ColorHex,
+    /// A box of the song editor.
+    Tag(usize),
+}
+
+/// What a right-click menu is acting upon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ContextTarget {
+    Queue(usize),
+    Library {
+        path: PathBuf,
+        /// `(playlist_index, track_index_in_playlist)` when opened inside a user playlist.
+        playlist_row: Option<(usize, usize)>,
+    },
+    SidebarPlaylist(usize),
+}
+
+pub(crate) struct ContextMenu {
+    pub(crate) target: ContextTarget,
+    pub(crate) position: Point<Pixels>,
+}
+
+/// One row inside a cached playlist view, pointing back to `library_tracks`
+/// without cloning `LibraryTrack` structs on every frame.
+pub(crate) struct PlaylistRowRef {
+    pub(crate) orig_ix: usize,
+    pub(crate) lib_ix: Option<usize>,
+    pub(crate) fallback_path: PathBuf,
+}
+
+/// Where the active playback queue was started from, so edits to Favorites
+/// or a playing Playlist stay live-synced in the Queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum QueueSource {
+    #[default]
+    None,
+    Favorites,
+    Playlist(usize),
+}
+
+/// Cached resolved & filtered view for the active playlist so 60–144 FPS
+/// playback frames never re-filter or clone tracks.
+pub(crate) struct PlaylistViewCache {
+    pub(crate) pl_ix: usize,
+    pub(crate) total_count: usize,
+    pub(crate) total_duration: Duration,
+    pub(crate) visible_paths: Vec<PathBuf>,
+    pub(crate) rows: Vec<PlaylistRowRef>,
+}
+
+/// Cached filtered/sorted/grouped library views so 60–144 FPS playback frames
+/// and search keystrokes only rebuild what the active view actually needs.
+pub(crate) struct ViewCache {
+    pub(crate) songs_dirty: bool,
+    pub(crate) albums_dirty: bool,
+    pub(crate) albums_filter_dirty: bool,
+    pub(crate) artists_dirty: bool,
+    pub(crate) artists_filter_dirty: bool,
+    pub(crate) playlist_dirty: bool,
+    pub(crate) playlist_grids_dirty: bool,
+
+    pub(crate) songs: Vec<usize>,
+    pub(crate) favorites: Vec<usize>,
+    pub(crate) filtered_albums: Option<Vec<library::AlbumSummary>>,
+    pub(crate) all_albums: Vec<library::AlbumSummary>,
+    pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
+    pub(crate) all_artists: Vec<library::ArtistSummary>,
+    pub(crate) playlist: Option<PlaylistViewCache>,
+    /// Up to 4 distinct album-art thumbnails per playlist (indexed by `pl_ix`)
+    /// for O(1) rendering of 2x2 collage covers in the sidebar and header.
+    pub(crate) playlist_grid_thumbs: Vec<Vec<Arc<gpui::Image>>>,
+}
+
+impl Default for ViewCache {
+    fn default() -> Self {
+        Self {
+            songs_dirty: true,
+            albums_dirty: true,
+            albums_filter_dirty: true,
+            artists_dirty: true,
+            artists_filter_dirty: true,
+            playlist_dirty: true,
+            playlist_grids_dirty: true,
+            songs: Vec::new(),
+            favorites: Vec::new(),
+            filtered_albums: None,
+            all_albums: Vec::new(),
+            filtered_artists: None,
+            all_artists: Vec::new(),
+            playlist: None,
+            playlist_grid_thumbs: Vec::new(),
+        }
+    }
+}
+
+impl ViewCache {
+    pub(crate) fn visible_albums(&self) -> &[library::AlbumSummary] {
+        self.filtered_albums.as_deref().unwrap_or(&self.all_albums)
+    }
+
+    pub(crate) fn visible_artists(&self) -> &[library::ArtistSummary] {
+        self.filtered_artists
+            .as_deref()
+            .unwrap_or(&self.all_artists)
+    }
+}
+
+/// State of the Track Info modal.
+pub(crate) enum InfoModalState {
+    Loading(PathBuf),
+    Ready(Box<metadata::TrackInfo>),
+}
+
+pub(crate) struct PlaylistDrag {
+    pub(crate) from: usize,
+    pub(crate) gap: Option<usize>,
+    pub(crate) pointer: Point<Pixels>,
+    pub(crate) list: Bounds<Pixels>,
+    pub(crate) last_frame: Option<Instant>,
+}

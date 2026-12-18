@@ -1,0 +1,368 @@
+//! The window: puts the views together and routes keys, clicks and drops.
+
+use std::sync::atomic::Ordering as AtomicOrdering;
+
+use gpui::{
+    Context, DragMoveEvent, ExternalPaths, Hsla, MouseButton, MouseMoveEvent, NavigationDirection,
+    Window, WindowBounds, div, prelude::*, px, rgb,
+};
+
+use crate::{
+    actions::{
+        CloseMenu, CycleRepeat, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings,
+        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, ToggleFavorite, ToggleLyrics,
+        ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
+    },
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, SliderKind},
+    },
+    settings::{self, palette},
+    theme::{
+        BASE_REM, BG, ERROR, PANEL, TEXT, UI_SCALE_BITS, ui_scale, ui_scale_for_width, with_alpha,
+    },
+    ui::{views::NavView, widgets::fraction_in},
+};
+
+impl Render for MusicPlayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.decoded_images.collect(cx);
+        // A text field opened without a window at hand (e.g. a new
+        // playlist's name) still needs the keyboard.
+        if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+        let scale = ui_scale_for_width(f32::from(window.viewport_size().width));
+        if (scale - ui_scale()).abs() > 0.005 {
+            UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
+            window.set_rem_size(px(BASE_REM * scale));
+        }
+        let wb = match window.window_bounds() {
+            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => {
+                settings::SavedWindowBounds {
+                    x: f32::from(b.origin.x),
+                    y: f32::from(b.origin.y),
+                    width: f32::from(b.size.width),
+                    height: f32::from(b.size.height),
+                    maximized: true,
+                }
+            }
+            WindowBounds::Windowed(b) => settings::SavedWindowBounds {
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                width: f32::from(b.size.width),
+                height: f32::from(b.size.height),
+                maximized: false,
+            },
+        };
+        if wb.width >= 640. && wb.height >= 460. {
+            self.settings.window_bounds = Some(wb);
+        }
+        self.ensure_view_cache();
+        self.step_lyrics(window);
+        self.step_smooth_scroll(window);
+        self.sync_window_title(window);
+        // Only drive per-frame redraws for the 3-bar playing indicator on views
+        // that actually display track rows (skip Albums/Artists grids & Lyrics).
+        let shows_playing_bars = !matches!(
+            self.nav,
+            NavView::Lyrics | NavView::Albums | NavView::Artists
+        );
+        if shows_playing_bars && self.is_playing() {
+            window.request_animation_frame();
+        }
+        if self.drag.is_some() && !cx.has_active_drag() {
+            self.drag = None;
+        }
+        if self.external_drag_over && !cx.has_active_drag() {
+            self.external_drag_over = false;
+        }
+        self.step_autoscroll(window);
+
+        let shortcuts_free =
+            !self.show_settings && !self.dialog_open() && self.active_input.is_none();
+
+        div()
+            .track_focus(&self.focus_handle)
+            // While a text field has the keyboard, switch context so the
+            // single-key shortcuts (space, S, F, arrows...) don't fire and
+            // the keys reach the field instead.
+            .key_context(if self.active_input.is_some() {
+                "MusicPlayerTyping"
+            } else {
+                "MusicPlayer"
+            })
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(move |this, _: &PlayPause, _, cx| {
+                if shortcuts_free {
+                    this.toggle_play(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &NextTrack, _, cx| {
+                if shortcuts_free {
+                    this.next(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &PrevTrack, _, cx| {
+                if shortcuts_free {
+                    this.prev(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &SeekForward, _, cx| {
+                if shortcuts_free {
+                    this.seek_relative(5, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &SeekBackward, _, cx| {
+                if shortcuts_free {
+                    this.seek_relative(-5, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleLyrics, _, cx| {
+                if shortcuts_free {
+                    this.toggle_lyrics(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleQueue, _, cx| {
+                if shortcuts_free {
+                    this.toggle_queue(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleMute, _, cx| {
+                if shortcuts_free {
+                    this.toggle_mute(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleFavorite, _, cx| {
+                if shortcuts_free {
+                    this.toggle_favorite_current(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
+                if !this.show_settings && this.tag_editor.is_none() && this.active_input.is_none() {
+                    this.toggle_track_info_current(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                if !this.show_settings && !this.dialog_open() {
+                    this.focus_search(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseMenu, _, cx| {
+                if let Some(ActiveInput::PlaylistName(ix)) = this.active_input {
+                    this.finish_playlist_rename(ix);
+                }
+                this.active_input = None;
+                if this.tag_editor.is_some() {
+                    this.request_close_tag_editor(cx);
+                    return;
+                }
+                if this.color_picker.is_some() {
+                    this.close_color_picker(cx);
+                    return;
+                }
+                this.picking_playlist_icon = None;
+                this.lyrics_sync_open = false;
+                this.close_context_menu(cx);
+                this.close_track_info(cx);
+                this.close_settings(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                if this.tag_editor.is_none() {
+                    this.toggle_settings(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleShuffle, _, cx| {
+                if shortcuts_free {
+                    this.toggle_shuffle(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &CycleRepeat, _, cx| {
+                if shortcuts_free {
+                    this.cycle_repeat(cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &VolumeUp, _, cx| {
+                if shortcuts_free {
+                    let v = this.volume();
+                    this.set_volume(v + 0.05, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &VolumeDown, _, cx| {
+                if shortcuts_free {
+                    let v = this.volume();
+                    this.set_volume(v - 0.05, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavBack, _, cx| {
+                if !this.show_settings && !this.dialog_open() {
+                    this.go_back(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavForward, _, cx| {
+                if !this.show_settings && !this.dialog_open() {
+                    this.go_forward(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.flush_persistence();
+                cx.quit();
+            }))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| {
+                    if !this.show_settings && !this.dialog_open() {
+                        this.go_back(cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| {
+                    if !this.show_settings && !this.dialog_open() {
+                        this.go_forward(cx);
+                    }
+                }),
+            )
+            // Unfocus active text inputs when clicking outside them.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if let Some(ActiveInput::PlaylistName(ix)) = this.active_input {
+                        this.finish_playlist_rename(ix);
+                        cx.notify();
+                    } else if this.active_input.is_some() {
+                        this.active_input = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            // Dragging external files/folders from Windows Explorer
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if !this.external_drag_over {
+                        this.external_drag_over = true;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+                this.external_drag_over = false;
+                if this.tag_editor.is_some() {
+                    if let Some(image) = dropped.paths().first() {
+                        this.use_cover_file(image.clone(), cx);
+                    }
+                } else {
+                    this.ingest_user_paths(dropped.paths().to_vec(), cx);
+                }
+            }))
+            // Slider drag + seek hover tracking
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.dragging.is_some() {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        this.update_drag(ev.position, cx);
+                    } else {
+                        this.end_drag(cx);
+                    }
+                } else {
+                    let sb = this.seek_bounds.get();
+                    let new_hover = if this.can_seek() && sb.contains(&ev.position) {
+                        Some(fraction_in(sb, ev.position))
+                    } else {
+                        None
+                    };
+                    if new_hover != this.seek_hover {
+                        this.seek_hover = new_hover;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.dragging.is_some() {
+                        this.end_drag(cx)
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.dragging.is_some() {
+                        this.end_drag(cx)
+                    }
+                }),
+            )
+            // Keep the resize cursor while the sidebar edge is being dragged,
+            // even when the pointer runs ahead of the thin handle.
+            .when(self.dragging == Some(SliderKind::Sidebar), |d| {
+                d.cursor_col_resize()
+            })
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_sidebar(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(self.render_topbar(cx))
+                            .child(self.render_main_view(window, cx)),
+                    ),
+            )
+            .when_some(self.status.clone(), |d, status| {
+                d.child(
+                    div()
+                        .px_4()
+                        .py_1()
+                        .bg(rgb(PANEL))
+                        .text_xs()
+                        .text_color(rgb(ERROR))
+                        .child(status),
+                )
+            })
+            .child(self.render_player_bar(cx))
+            .when(self.external_drag_over && self.tag_editor.is_none(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_2()
+                        .rounded_xl()
+                        .border_2()
+                        .border_color(Hsla::from(rgb(palette().accent)))
+                        .bg(with_alpha(palette().accent, 0.10))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_4()
+                                .py_2()
+                                .rounded_lg()
+                                .bg(rgb(PANEL))
+                                .shadow_lg()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(palette().accent))
+                                .child("Drop files or folders to add to your Library"),
+                        ),
+                )
+            })
+            .children(self.render_context_menu(cx))
+            .children(self.render_track_info(cx))
+            .children(self.render_tag_editor(cx))
+            .children(self.render_settings(cx))
+    }
+}

@@ -11,23 +11,31 @@ use gpui::{
 };
 
 use crate::{
-    ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
-    MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HOVER, SCROLLBAR_INSET, SIDEBAR_BG, ScrollTarget,
-    SliderKind, TEXT, TRACK_BG, file_title, format_duration_long, format_time, lerp,
+    app::{
+        MusicPlayer,
+        scrolling::SCROLLBAR_INSET,
+        state::{
+            ActiveInput, ContextTarget, InfoModalState, PlaylistDrag, ScrollTarget, SliderKind,
+        },
+    },
+    files::file_title,
+    format::{format_duration_long, format_time},
     library::{
         self, AlbumKey, AlbumSummary, ArtistSummary, PlaylistCoverMode, PlaylistGradient,
         PlaylistIcon, SongSort, UNKNOWN_ALBUM, UNKNOWN_ARTIST, UserPlaylist,
     },
-    row_height,
     settings::{self, palette},
-    thumb_size, thumbnail,
+    theme::{
+        BG, BUTTON, BUTTON_HOVER, DIM, ERROR, MUTED, PANEL, ROW_HOVER, SIDEBAR_BG, TEXT, TRACK_BG,
+        lerp, row_height, thumb_size, ui_scale, with_alpha,
+    },
     ui::{
         color_picker::{self, ColorPickerTarget},
         decoded_images::art,
         icons::{Icon, icon},
         text_edit::{FieldLayout, TextEdit, scroll_to_caret},
+        widgets::{DraggedTrack, thumbnail},
     },
-    ui_scale, with_alpha,
 };
 
 impl MusicPlayer {
@@ -340,7 +348,7 @@ impl MusicPlayer {
                 )
         };
 
-        let resizing = self.dragging == Some(crate::SliderKind::Sidebar);
+        let resizing = self.dragging == Some(crate::app::state::SliderKind::Sidebar);
         // Drag the right edge to resize; double-click it to reset.
         let resize_handle = div()
             .id("sidebar-resize")
@@ -369,7 +377,7 @@ impl MusicPlayer {
                         this.dragging = None;
                         this.settings.sidebar_width = settings::SIDEBAR_DEFAULT;
                     } else {
-                        this.dragging = Some(crate::SliderKind::Sidebar);
+                        this.dragging = Some(crate::app::state::SliderKind::Sidebar);
                     }
                     cx.stop_propagation();
                     cx.notify();
@@ -3614,7 +3622,7 @@ impl MusicPlayer {
                     .map(|&i| &self.library_tracks[i]);
                 let title = lib
                     .map(|l| l.title.clone())
-                    .unwrap_or_else(|| crate::file_title(path).into());
+                    .unwrap_or_else(|| crate::files::file_title(path).into());
                 let artist = lib.and_then(|l| l.artist.clone());
                 (
                     path.clone(),
@@ -4860,4 +4868,20 @@ fn empty_placeholder(glyph: Icon, title: &str, hint: &str) -> AnyElement {
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eq_bars_stay_in_range_and_animate() {
+        for i in 0..6 {
+            let a = eq_bar_level(0.1, i);
+            let b = eq_bar_level(0.35, i);
+            assert!((0.0..=1.0).contains(&a), "bar {i} out of range: {a}");
+            assert!((0.0..=1.0).contains(&b), "bar {i} out of range: {b}");
+            assert!((a - b).abs() > 1e-3, "bar {i} did not move");
+        }
+    }
 }
