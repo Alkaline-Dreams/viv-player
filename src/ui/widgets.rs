@@ -1,18 +1,33 @@
 //! Small building blocks shared by the views.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
-    Bounds, Context, Div, Hsla, ObjectFit, Pixels, Point, SharedString, Stateful, Window, canvas,
-    div, prelude::*, px, relative, rgb,
+    AnyElement, Bounds, ContentMask, Context, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit,
+    Pixels, Point, SharedString, Stateful, TextAlign, Window, canvas, div, fill, point, prelude::*,
+    px, relative, rgb, size,
 };
 
 use crate::{
+    app::{
+        MusicPlayer,
+        scrolling::SCROLLBAR_INSET,
+        state::{ScrollTarget, SliderKind},
+    },
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, PANEL, TEXT, THUMB, TRACK_BG},
+    theme::{
+        BUTTON, BUTTON_HOVER, DIM, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, lerp, scaled,
+        with_alpha,
+    },
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
+        text_edit::{FieldLayout, TextEdit, scroll_to_caret},
     },
 };
 
@@ -195,4 +210,345 @@ pub(crate) fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<D
                 .bg(rgb(palette().accent)),
         )
     })
+}
+
+/// Smooth, lively fake equalizer bar height (0..=1) at time `t` seconds.
+pub(crate) fn eq_bar_level(t: f32, index: usize) -> f32 {
+    // Distinct incommensurate frequencies per bar so it feels organic.
+    const PARAMS: [(f32, f32, f32, f32); 6] = [
+        (7.3, 13.1, 0.0, 1.1),
+        (9.4, 15.7, 1.6, 2.4),
+        (6.6, 12.3, 3.1, 0.7),
+        (8.3, 14.3, 0.9, 2.7),
+        (6.9, 16.1, 2.3, 0.4),
+        (9.1, 11.7, 3.8, 1.8),
+    ];
+    let (f1, f2, p1, p2) = PARAMS[index % PARAMS.len()];
+    let wave = 0.55 * (t * f1 + p1).sin() + 0.45 * (t * f2 + p2).sin();
+    let norm = (wave * 0.5 + 0.5).clamp(0., 1.);
+    norm * norm.sqrt()
+}
+
+/// Play icon framed by 3 small animated equalizer bars above and below it.
+pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
+    const BAR_MAX_H: f32 = 10.5;
+    const BAR_MIN_H: f32 = 2.5;
+    let bar_color = with_alpha(color, 0.85);
+    let bars = |offset: usize, grow_up: bool| {
+        div()
+            .flex()
+            .gap(px(3.))
+            .h(px(BAR_MAX_H))
+            .map(|d| {
+                if grow_up {
+                    d.items_end()
+                } else {
+                    d.items_start()
+                }
+            })
+            .children((0..3).map(|i| {
+                let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
+                div().w(px(3.)).h(px(h)).rounded_full().bg(bar_color)
+            }))
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(3.5))
+        .child(bars(0, true))
+        .child(icon(Icon::Play, 16., color))
+        .child(bars(3, false))
+}
+
+/// Draw a [`TextEdit`] as a one-line field `height` tall: the text with its
+/// selection and caret, scrolled sideways to keep the caret in view. Font
+/// size, weight and colour come from the parent. What it measures goes into
+/// `layout` so mouse clicks can be mapped back to characters. Without
+/// `focused` only the start of the text shows.
+pub(crate) fn name_field(
+    edit: &TextEdit,
+    layout: Rc<RefCell<FieldLayout>>,
+    accent: u32,
+    height: f32,
+    focused: bool,
+) -> Div {
+    let text: SharedString = edit.text().to_string().into();
+    let cursor = edit.cursor();
+    let sel = edit.selection_range();
+    div().w_full().min_w_0().h(px(height)).cursor_text().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let style = window.text_style();
+                let font_size = style.font_size.to_pixels(window.rem_size());
+                let run = style.to_run(text.len());
+                let line = window
+                    .text_system()
+                    .shape_line(text.clone(), font_size, &[run], None);
+                let caret_x = f32::from(line.x_for_index(cursor));
+                let mut l = layout.borrow_mut();
+                l.origin_x = f32::from(bounds.origin.x);
+                l.top = f32::from(bounds.top());
+                l.bottom = f32::from(bounds.bottom());
+                l.scroll = if !focused {
+                    0.
+                } else {
+                    scroll_to_caret(
+                        l.scroll,
+                        caret_x,
+                        f32::from(line.width),
+                        f32::from(bounds.size.width),
+                    )
+                };
+                let x0 = bounds.origin.x - px(l.scroll);
+                let glyph_h = font_size * 1.3;
+                let top = bounds.origin.y + (bounds.size.height - glyph_h) / 2.;
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    if focused && !sel.is_empty() {
+                        let a = line.x_for_index(sel.start);
+                        let b = line.x_for_index(sel.end);
+                        window.paint_quad(fill(
+                            Bounds::new(point(x0 + a, top), size(b - a, glyph_h)),
+                            with_alpha(accent, 0.38),
+                        ));
+                    }
+                    line.paint(
+                        point(x0, bounds.origin.y),
+                        bounds.size.height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .ok();
+                    if focused {
+                        window.paint_quad(fill(
+                            Bounds::new(point(x0 + px(caret_x - 1.), top), size(px(2.), glyph_h)),
+                            Hsla::from(rgb(accent)),
+                        ));
+                    }
+                });
+                l.line = Some(line);
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// A small hover tooltip with one line of text.
+pub(crate) struct TextTooltip(pub(crate) SharedString);
+
+impl Render for TextTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .shadow_md()
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(self.0.clone())
+    }
+}
+
+/// Square icon button with a hover tooltip naming what it does.
+pub(crate) fn icon_only_btn(id: &'static str, glyph: Icon, tip: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(scaled(40.)))
+        .min_w(px(scaled(40.)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .bg(rgb(BUTTON))
+        .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+        .cursor_pointer()
+        .child(icon(glyph, 19., MUTED))
+        .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
+}
+
+pub(crate) fn action_btn(
+    id: impl Into<gpui::ElementId>,
+    glyph: Icon,
+    label: &'static str,
+    primary: bool,
+) -> Stateful<Div> {
+    let p = palette();
+    let (bg, hover, fg, icon_fg) = if primary {
+        (p.accent, p.hover, 0xffffff, 0xffffff)
+    } else {
+        (BUTTON, BUTTON_HOVER, TEXT, MUTED)
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(42.))
+        .px_4()
+        .rounded_lg()
+        .bg(rgb(bg))
+        .hover(move |s| s.bg(rgb(hover)))
+        .cursor_pointer()
+        .text_sm()
+        .when(primary, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+        .text_color(rgb(fg))
+        .child(icon(glyph, 18., icon_fg))
+        .child(label)
+}
+
+pub(crate) fn menu_row_el(
+    id: impl Into<gpui::ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+    danger: bool,
+) -> Stateful<Div> {
+    let fg = if danger { ERROR } else { TEXT };
+    let icon_fg = if danger { ERROR } else { MUTED };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(34.))
+        .px_3()
+        .rounded_md()
+        .text_sm()
+        .text_color(rgb(fg))
+        .cursor_pointer()
+        .hover(move |s| {
+            s.bg(rgb(if danger {
+                0x3a2328
+            } else {
+                palette().row_active
+            }))
+        })
+        .child(icon(glyph, 17., icon_fg))
+        .child(label.into())
+}
+
+pub(crate) fn empty_placeholder(glyph: Icon, title: &str, hint: &str) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .px_8()
+        .text_color(rgb(MUTED))
+        .child(icon(glyph, 48., TRACK_BG))
+        .child(div().h(px(6.)))
+        .child(
+            div()
+                .text_base()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(TEXT))
+                .child(title.to_string()),
+        )
+        .when(!hint.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_center()
+                    .max_w(px(400.))
+                    .child(hint.to_string()),
+            )
+        })
+        .into_any_element()
+}
+
+impl MusicPlayer {
+    /// Overlay a draggable scrollbar on a scrolling track list. The thumb is
+    /// placed from the list's last laid-out bounds; clicking the bare track
+    /// jumps there, and dragging the thumb scrolls the list directly.
+    pub(crate) fn with_scrollbar(
+        &self,
+        list: AnyElement,
+        target: ScrollTarget,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = palette();
+        let geom = self.scrollbar_geom(target);
+        let dragging = self.dragging == Some(SliderKind::Scrollbar(target));
+        let group: SharedString = match target {
+            ScrollTarget::Library => "scrollbar-library".into(),
+            ScrollTarget::Grid => "scrollbar-grid".into(),
+            ScrollTarget::Queue => "scrollbar-queue".into(),
+        };
+
+        let bar = geom.map(|g| {
+            let thumb_group = group.clone();
+            div()
+                .id(match target {
+                    ScrollTarget::Library => "scrollbar-library-track",
+                    ScrollTarget::Grid => "scrollbar-grid-track",
+                    ScrollTarget::Queue => "scrollbar-queue-track",
+                })
+                .absolute()
+                .right(px(2.))
+                .top(px(SCROLLBAR_INSET))
+                .bottom(px(SCROLLBAR_INSET))
+                .w(px(12.))
+                .rounded_full()
+                .cursor_default()
+                .when(dragging, |d| d.bg(with_alpha(TEXT, 0.06)))
+                .hover(|s| s.bg(with_alpha(TEXT, 0.06)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        this.begin_scrollbar_drag(target, ev.position, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(g.thumb_top))
+                        .h(px(g.thumb_h))
+                        .right(px(2.))
+                        .w(px(if dragging { 8. } else { 6. }))
+                        .rounded_full()
+                        .when(dragging, |d| d.bg(rgb(p.accent)))
+                        .when(!dragging, |d| {
+                            d.bg(with_alpha(TEXT, 0.18))
+                                .group_hover(thumb_group, |s| s.bg(with_alpha(TEXT, 0.34)))
+                        }),
+                )
+        });
+
+        div()
+            .group(group)
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .children(bar)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eq_bars_stay_in_range_and_animate() {
+        for i in 0..6 {
+            let a = eq_bar_level(0.1, i);
+            let b = eq_bar_level(0.35, i);
+            assert!((0.0..=1.0).contains(&a), "bar {i} out of range: {a}");
+            assert!((0.0..=1.0).contains(&b), "bar {i} out of range: {b}");
+            assert!((a - b).abs() > 1e-3, "bar {i} did not move");
+        }
+    }
 }

@@ -11,13 +11,12 @@ use crate::{
     app::{
         MusicPlayer,
         scan::worker_count,
-        state::{QueueSource, Track},
+        state::{NavView, QueueSource, Track},
     },
     files::{collect_audio_paths, is_audio_file},
     lyrics::backdrop::LyricsBackdrop,
     settings::palette,
     tags::metadata,
-    ui::views::NavView,
 };
 
 pub(crate) fn shifted_index(ix: usize, from: usize, to: usize) -> usize {

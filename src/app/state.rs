@@ -10,7 +10,7 @@ use gpui::{Bounds, Pixels, Point, SharedString};
 
 use crate::{
     files::file_title,
-    library::{self, LibraryTrack},
+    library::{self, AlbumKey, LibraryTrack},
     tags::metadata,
 };
 
@@ -228,4 +228,18 @@ pub(crate) struct PlaylistDrag {
     pub(crate) pointer: Point<Pixels>,
     pub(crate) list: Bounds<Pixels>,
     pub(crate) last_frame: Option<Instant>,
+}
+
+/// Which view occupies the main content area.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NavView {
+    Songs,
+    Albums,
+    AlbumDetail(AlbumKey),
+    Artists,
+    ArtistDetail(String),
+    Favorites,
+    Playlist(usize),
+    Queue,
+    Lyrics,
 }

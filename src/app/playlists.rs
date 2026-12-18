@@ -8,10 +8,10 @@ use crate::{
     app::{
         MusicPlayer,
         queue::shifted_index,
-        state::{ActiveInput, QueueSource},
+        state::{ActiveInput, NavView, QueueSource},
     },
     library::{PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UserPlaylist},
-    ui::{color_picker::ColorPickerTarget, views::NavView},
+    ui::color_picker::ColorPickerTarget,
 };
 
 impl MusicPlayer {

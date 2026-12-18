@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::prelude::*;
-
 use crate::library::natural_cmp;
 
 const AUDIO_EXTENSIONS: &[&str] = &[

@@ -7,10 +7,10 @@ use gpui::{Context, Pixels, Point, point, px};
 use crate::{
     app::{
         MusicPlayer,
-        state::{ActiveInput, ContextMenu, ContextTarget, InfoModalState},
+        state::{ActiveInput, ContextMenu, ContextTarget, InfoModalState, NavView},
     },
     tags::metadata,
-    ui::{color_picker::ColorPickerTarget, views::NavView},
+    ui::color_picker::ColorPickerTarget,
 };
 
 impl MusicPlayer {

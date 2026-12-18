@@ -15,13 +15,13 @@ use crate::{
     },
     app::{
         MusicPlayer,
-        state::{ActiveInput, SliderKind},
+        state::{ActiveInput, NavView, SliderKind},
     },
     settings::{self, palette},
     theme::{
         BASE_REM, BG, ERROR, PANEL, TEXT, UI_SCALE_BITS, ui_scale, ui_scale_for_width, with_alpha,
     },
-    ui::{views::NavView, widgets::fraction_in},
+    ui::widgets::fraction_in,
 };
 
 impl Render for MusicPlayer {

@@ -6,17 +6,19 @@ use gpui::{
 };
 
 use crate::{
-    app::{MusicPlayer, state::SliderKind},
+    app::{
+        MusicPlayer,
+        state::{NavView, SliderKind},
+    },
     audio::playback::Repeat,
     format::format_time,
     library,
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, PANEL, TEXT, TRACK_BG, ui_scale},
+    theme::{BUTTON, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale},
     ui::{
-        decoded_images::{self},
+        decoded_images,
         icons::{Icon, icon},
-        views::{NavView, TextTooltip, scaled},
-        widgets::{mode_button, round_button, slider},
+        widgets::{TextTooltip, mode_button, round_button, slider},
     },
 };
 

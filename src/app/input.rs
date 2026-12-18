@@ -5,12 +5,11 @@ use gpui::{ClipboardItem, Context, KeyDownEvent, MouseDownEvent, Window};
 use crate::{
     app::{
         MusicPlayer,
-        state::{ActiveInput, SliderKind},
+        state::{ActiveInput, NavView, SliderKind},
     },
     ui::{
         color_picker,
         text_edit::{self, EditOutcome},
-        views::NavView,
     },
 };
 

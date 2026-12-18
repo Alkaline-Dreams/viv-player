@@ -5,10 +5,9 @@ use std::time::Duration;
 use gpui::{Context, Window};
 
 use crate::{
-    app::MusicPlayer,
+    app::{MusicPlayer, state::NavView},
     lyrics::{Lyrics, sweep},
     settings::palette,
-    ui::views::NavView,
 };
 
 pub(crate) fn shift(d: Duration, ms: i32) -> Duration {

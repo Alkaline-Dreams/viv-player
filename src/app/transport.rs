@@ -6,7 +6,11 @@ use gpui::{Context, Window};
 
 use crate::{
     APP_NAME,
-    app::{MusicPlayer, lyrics::shift, state::SliderKind},
+    app::{
+        MusicPlayer,
+        lyrics::shift,
+        state::{NavView, SliderKind},
+    },
     audio::{
         engine::AudioEngine,
         media_keys::{MediaKey, NowPlaying, PlayState},
@@ -15,7 +19,6 @@ use crate::{
     lyrics::backdrop::LyricsBackdrop,
     settings::palette,
     tags::metadata,
-    ui::views::NavView,
 };
 
 const HISTORY_LIMIT: usize = 500;

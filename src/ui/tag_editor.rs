@@ -17,7 +17,7 @@ use gpui::{
 use crate::{
     app::{
         MusicPlayer,
-        state::{ActiveInput, SliderKind},
+        state::{ActiveInput, NavView, SliderKind},
     },
     files::file_title,
     library::{self, AlbumKey, CachedTags},
@@ -26,13 +26,13 @@ use crate::{
         metadata::{self, BasicTags},
         tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
     },
-    theme::{BG, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
+    theme::{BG, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
         settings_view::{pill, section},
         text_edit::{EditOutcome, FieldLayout, TextEdit},
-        views::{NavView, action_btn, name_field, scaled},
+        widgets::{action_btn, name_field},
     },
 };
 

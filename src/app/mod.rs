@@ -32,8 +32,8 @@ use gpui::{
 
 use crate::{
     app::state::{
-        ActiveInput, ContextMenu, InfoModalState, PlaylistDrag, QueueSource, SliderKind, Track,
-        ViewCache,
+        ActiveInput, ContextMenu, InfoModalState, NavView, PlaylistDrag, QueueSource, SliderKind,
+        Track, ViewCache,
     },
     audio::{
         engine::AudioEngine,
@@ -51,7 +51,6 @@ use crate::{
         decoded_images::{self, DecodedImages},
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
-        views::NavView,
     },
 };
 

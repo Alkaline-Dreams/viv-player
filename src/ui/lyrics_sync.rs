@@ -9,11 +9,8 @@ use crate::{
     app::MusicPlayer,
     lyrics::{Lyrics, sync::LyricsSync},
     settings::{Settings, palette},
-    theme::{MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
-    ui::{
-        settings_view::{PACE_FACTOR, offset_label, pill},
-        views::scaled,
-    },
+    theme::{MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    ui::settings_view::{PACE_FACTOR, offset_label, pill},
 };
 
 impl MusicPlayer {

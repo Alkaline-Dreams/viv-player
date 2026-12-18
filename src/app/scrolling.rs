@@ -7,13 +7,12 @@ use gpui::{Context, Pixels, Point, ScrollHandle, UniformListScrollHandle, Window
 use crate::{
     app::{
         MusicPlayer,
-        state::{ScrollTarget, SliderKind},
+        state::{NavView, ScrollTarget, SliderKind},
     },
     settings,
     theme::{row_height, ui_scale},
     ui::{
         smooth_scroll::SmoothScroll,
-        views::NavView,
         widgets::{fraction_in, fraction_y_in},
     },
 };

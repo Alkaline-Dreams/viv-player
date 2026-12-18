@@ -7,10 +7,9 @@ use gpui::Context;
 use crate::{
     app::{
         MusicPlayer,
-        state::{PlaylistRowRef, PlaylistViewCache},
+        state::{NavView, PlaylistRowRef, PlaylistViewCache},
     },
     library::{self, LibraryTrack, PlaylistCoverMode, SongSort},
-    ui::views::NavView,
 };
 
 impl MusicPlayer {

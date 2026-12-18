@@ -76,6 +76,11 @@ pub(crate) fn with_alpha(color: u32, alpha: f32) -> Hsla {
     .into()
 }
 
+/// A fixed size scaled with the window.
+pub(crate) fn scaled(v: f32) -> f32 {
+    (v * ui_scale()).round()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
