@@ -6,8 +6,12 @@ use gpui::{
     prelude::*, px, relative, rgb,
 };
 
-use super::{BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette, with_alpha};
+use super::{
+    ActiveInput, BUTTON, BUTTON_HOVER, ERROR, MUTED, MusicPlayer, PANEL, TEXT, TRACK_BG, palette,
+    with_alpha,
+};
 use crate::{
+    color_picker::{self, ColorPickerTarget},
     library,
     settings::{
         self, Accent, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
@@ -34,6 +38,16 @@ impl MusicPlayer {
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self
+            .color_picker
+            .as_ref()
+            .is_some_and(|cp| cp.target == ColorPickerTarget::Accent)
+        {
+            self.color_picker = None;
+            if self.active_input == Some(ActiveInput::ColorHex) {
+                self.active_input = None;
+            }
+        }
         if self.show_settings {
             self.show_settings = false;
             cx.notify();
@@ -188,8 +202,25 @@ impl MusicPlayer {
         ));
 
         // ---- appearance ----
-        let swatches = div().flex().gap_2().children(Accent::ALL.into_iter().enumerate().map(
-            |(i, accent)| {
+        let custom_selected = matches!(s.accent, Accent::Custom(_));
+        let custom_rgb = match s.accent {
+            Accent::Custom(c) => c,
+            _ => s.custom_accent,
+        };
+        let accent_picker_open = self
+            .color_picker
+            .as_ref()
+            .is_some_and(|cp| cp.target == ColorPickerTarget::Accent);
+        let accent_hint = match s.accent {
+            Accent::Custom(c) => format!("Custom · {}", color_picker::format_hex(c)),
+            other => other.label().to_string(),
+        };
+
+        let swatches = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(Accent::ALL.into_iter().enumerate().map(|(i, accent)| {
                 let selected = accent == s.accent;
                 div()
                     .id(("accent", i))
@@ -204,11 +235,64 @@ impl MusicPlayer {
                         with_alpha(0xffffff, 0.)
                     })
                     .when(!selected, |d| d.hover(|st| st.border_color(with_alpha(0xffffff, 0.4))))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.change(|s| s.accent = accent, cx)),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this
+                            .color_picker
+                            .as_ref()
+                            .is_some_and(|cp| cp.target == ColorPickerTarget::Accent)
+                        {
+                            this.close_color_picker(cx);
+                        }
+                        this.change(|s| s.accent = accent, cx);
+                    }))
+            }))
+            .child(
+                div()
+                    .id("accent-custom")
+                    .h(px(26.))
+                    .px_2p5()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .bg(rgb(if custom_selected || accent_picker_open {
+                        palette().row_active
+                    } else {
+                        BUTTON
+                    }))
+                    .hover(|st| st.bg(rgb(BUTTON_HOVER)))
+                    .border_1()
+                    .border_color(if custom_selected || accent_picker_open {
+                        Hsla::from(rgb(palette().accent))
+                    } else {
+                        with_alpha(0xffffff, 0.12)
+                    })
+                    .text_color(rgb(if custom_selected || accent_picker_open {
+                        palette().accent
+                    } else {
+                        TEXT
+                    }))
+                    .child(
+                        div()
+                            .size(px(12.))
+                            .rounded_full()
+                            .bg(rgb(custom_rgb))
+                            .border_1()
+                            .border_color(with_alpha(0xffffff, 0.35)),
                     )
-            },
-        ));
+                    .child("Custom")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_color_picker(ColorPickerTarget::Accent, custom_rgb, cx);
+                    })),
+            );
+
+        let accent_picker = self.render_color_picker(
+            ColorPickerTarget::Accent,
+            "Custom accent colour",
+            cx,
+        );
 
         let footer = div().pt_3().text_xs().text_color(rgb(MUTED)).child(match Settings::path() {
             Some(path) => format!(
@@ -239,7 +323,16 @@ impl MusicPlayer {
             .shadow_lg()
             .text_color(rgb(TEXT))
             // Clicks inside the card mustn't reach the backdrop and close it.
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.active_input == Some(ActiveInput::ColorHex) {
+                        this.active_input = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .child(title_bar)
             .child(section("Music Library"))
             .child(row(
@@ -260,7 +353,8 @@ impl MusicPlayer {
             .child(row("Timing offset", "For lyric files that are early or late.", offset))
             .child(row("Text size", "", sizes))
             .child(section("Appearance"))
-            .child(row("Accent colour", s.accent.label(), swatches))
+            .child(row("Accent colour", accent_hint, swatches))
+            .children(accent_picker.map(|p| div().pt_1().child(p)))
             .child(footer);
 
         Some(

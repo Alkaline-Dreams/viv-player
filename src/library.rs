@@ -178,6 +178,8 @@ pub enum PlaylistGradient {
     Midnight,
     Gold,
     Forest,
+    /// User-picked 2-stop diagonal gradient (`0xRRGGBB` each).
+    Custom { start: u32, end: u32 },
 }
 
 impl PlaylistGradient {
@@ -205,6 +207,7 @@ impl PlaylistGradient {
             PlaylistGradient::Midnight => (0x475569, 0x1e1b4b),
             PlaylistGradient::Gold => (0xfacc15, 0xea580c),
             PlaylistGradient::Forest => (0x10b981, 0x0f766e),
+            PlaylistGradient::Custom { start, end } => (start & 0x00ff_ffff, end & 0x00ff_ffff),
         }
     }
 
@@ -219,6 +222,7 @@ impl PlaylistGradient {
             PlaylistGradient::Midnight => "Midnight",
             PlaylistGradient::Gold => "Gold",
             PlaylistGradient::Forest => "Forest",
+            PlaylistGradient::Custom { .. } => "Custom",
         }
     }
 }

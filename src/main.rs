@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod audio;
+mod color_picker;
 mod icons;
 mod library;
 mod lyric_sweep;
@@ -33,6 +34,7 @@ use gpui::{
 use gpui_platform::application;
 
 use audio::AudioEngine;
+use color_picker::{ColorPickerState, ColorPickerTarget};
 use icons::{Assets, Icon, icon, icon_tinted};
 use library::{
     CachedTags, LibraryStore, LibraryTrack, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
@@ -175,9 +177,11 @@ pub(crate) fn file_title(path: &Path) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SliderKind {
+pub(crate) enum SliderKind {
     Seek,
     Volume,
+    ColorSv,
+    ColorHue,
 }
 
 /// Which text field is capturing typed keystrokes.
@@ -185,6 +189,7 @@ enum SliderKind {
 pub(crate) enum ActiveInput {
     Search,
     PlaylistName(usize),
+    ColorHex,
 }
 
 /// What a right-click menu is acting upon.
@@ -332,6 +337,9 @@ pub(crate) struct MusicPlayer {
     seek_hover: Option<f32>,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_sv_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_hue_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) color_picker: Option<ColorPickerState>,
 
     // ---- lyrics & scrolling ----
     pub(crate) lyrics_anim: LyricsAnim,
@@ -583,6 +591,9 @@ impl MusicPlayer {
             seek_hover: None,
             seek_bounds: Rc::default(),
             volume_bounds: Rc::default(),
+            color_sv_bounds: Rc::default(),
+            color_hue_bounds: Rc::default(),
+            color_picker: None,
             lyrics_anim,
             window_title: String::new(),
             anim_origin: Instant::now(),
@@ -800,6 +811,19 @@ impl MusicPlayer {
         {
             self.picking_playlist_icon = None;
         }
+        if let Some(cp) = &self.color_picker
+            && matches!(
+                cp.target,
+                ColorPickerTarget::PlaylistGradientStart(ix)
+                    | ColorPickerTarget::PlaylistGradientEnd(ix)
+                    if target != NavView::Playlist(ix)
+            )
+        {
+            self.color_picker = None;
+            if self.active_input == Some(ActiveInput::ColorHex) {
+                self.active_input = None;
+            }
+        }
         if let ActiveInput::PlaylistName(ix) = &self.active_input.clone().unwrap_or(ActiveInput::Search)
             && self.active_input == Some(ActiveInput::PlaylistName(*ix))
             && target != NavView::Playlist(*ix)
@@ -946,6 +970,12 @@ impl MusicPlayer {
                     }
                 }
                 ActiveInput::PlaylistName(ix) => self.finish_playlist_rename(ix),
+                ActiveInput::ColorHex => {
+                    if let Some(cp) = self.color_picker.as_mut() {
+                        cp.hex_buf = color_picker::format_hex(cp.rgb());
+                    }
+                    self.active_input = None;
+                }
             }
             cx.stop_propagation();
             cx.notify();
@@ -968,6 +998,81 @@ impl MusicPlayer {
                     }
                 }
                 ActiveInput::PlaylistName(ix) => self.finish_playlist_rename(ix),
+                ActiveInput::ColorHex => {
+                    if let Some(raw) = self.color_picker.as_ref().map(|p| p.hex_buf.clone()) {
+                        if let Some(c) = color_picker::parse_hex(&raw) {
+                            self.apply_color_picker_rgb(c, cx);
+                        } else if let Some(cp) = self.color_picker.as_mut() {
+                            cp.hex_buf = color_picker::format_hex(cp.rgb());
+                        }
+                    }
+                    self.active_input = None;
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
+        if input == ActiveInput::ColorHex {
+            let mut updated_hex: Option<String> = None;
+            if let Some(cp) = self.color_picker.as_mut() {
+                if key == "backspace" {
+                    if ks.modifiers.control {
+                        cp.hex_buf.clear();
+                    } else {
+                        cp.hex_buf.pop();
+                    }
+                    updated_hex = Some(cp.hex_buf.clone());
+                } else if (ks.modifiers.control || ks.modifiers.platform)
+                    && key.eq_ignore_ascii_case("v")
+                {
+                    if let Some(pasted) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        let cleaned: String = pasted
+                            .trim()
+                            .chars()
+                            .filter(|c| *c == '#' || c.is_ascii_hexdigit())
+                            .take(7)
+                            .collect();
+                        if !cleaned.is_empty() {
+                            cp.hex_buf = cleaned.to_ascii_uppercase();
+                            updated_hex = Some(cp.hex_buf.clone());
+                        }
+                    }
+                } else if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
+                    let typed = ks.key_char.as_deref().or_else(|| {
+                        (key.chars().count() == 1).then_some(key)
+                    });
+                    if let Some(s) = typed {
+                        for ch in s.chars() {
+                            if (ch == '#' && cp.hex_buf.is_empty())
+                                || (ch.is_ascii_hexdigit() && cp.hex_buf.len() < 7)
+                            {
+                                cp.hex_buf.push(ch.to_ascii_uppercase());
+                            }
+                        }
+                        updated_hex = Some(cp.hex_buf.clone());
+                    }
+                }
+            } else {
+                self.active_input = None;
+                return;
+            }
+            if let Some(raw) = updated_hex {
+                let digits = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+                if digits.len() == 6
+                    && let Some(c) = color_picker::parse_hex(&raw)
+                    && let Some(cp) = self.color_picker.as_mut()
+                {
+                    let target = cp.target;
+                    let (h, s, v) = color_picker::rgb_to_hsv(c);
+                    if s > 0.001 && v > 0.001 {
+                        cp.h = h;
+                    }
+                    cp.s = s;
+                    cp.v = v;
+                    self.apply_color_to_target(target, c, cx);
+                }
             }
             cx.stop_propagation();
             cx.notify();
@@ -982,6 +1087,7 @@ impl MusicPlayer {
                 .playlists
                 .get_mut(ix)
                 .map(|p| &mut p.name),
+            ActiveInput::ColorHex => unreachable!(),
         };
         let Some(buf) = target else {
             self.active_input = None;
@@ -1857,6 +1963,16 @@ impl MusicPlayer {
     pub(crate) fn toggle_playlist_icon_picker(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
         if self.picking_playlist_icon == Some(pl_ix) {
             self.picking_playlist_icon = None;
+            if let Some(cp) = &self.color_picker
+                && matches!(
+                    cp.target,
+                    ColorPickerTarget::PlaylistGradientStart(_)
+                        | ColorPickerTarget::PlaylistGradientEnd(_)
+                )
+            {
+                self.close_color_picker(cx);
+                return;
+            }
         } else if pl_ix < self.library_store.playlists.len() {
             self.picking_playlist_icon = Some(pl_ix);
         }
@@ -1887,6 +2003,44 @@ impl MusicPlayer {
             pl.gradient = gradient;
             pl.cover_mode = PlaylistCoverMode::Icon;
             self.library_dirty = true;
+            let p = palette();
+            let (start, end) = gradient.stops(p.accent, p.row_active);
+            if let Some(cp) = self.color_picker.as_mut() {
+                match cp.target {
+                    ColorPickerTarget::PlaylistGradientStart(ix) if ix == pl_ix => {
+                        cp.set_rgb(start);
+                    }
+                    ColorPickerTarget::PlaylistGradientEnd(ix) if ix == pl_ix => {
+                        cp.set_rgb(end);
+                    }
+                    _ => {}
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn swap_playlist_gradient(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
+        if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
+            let p = palette();
+            let (start, end) = pl.gradient.stops(p.accent, p.row_active);
+            pl.gradient = PlaylistGradient::Custom {
+                start: end,
+                end: start,
+            };
+            pl.cover_mode = PlaylistCoverMode::Icon;
+            self.library_dirty = true;
+            if let Some(cp) = self.color_picker.as_mut() {
+                match cp.target {
+                    ColorPickerTarget::PlaylistGradientStart(ix) if ix == pl_ix => {
+                        cp.set_rgb(end);
+                    }
+                    ColorPickerTarget::PlaylistGradientEnd(ix) if ix == pl_ix => {
+                        cp.set_rgb(start);
+                    }
+                    _ => {}
+                }
+            }
             cx.notify();
         }
     }
@@ -1899,9 +2053,108 @@ impl MusicPlayer {
     ) {
         if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
             pl.cover_mode = mode;
+            if pl.cover_mode != PlaylistCoverMode::Icon
+                && let Some(cp) = &self.color_picker
+                && matches!(
+                    cp.target,
+                    ColorPickerTarget::PlaylistGradientStart(_)
+                        | ColorPickerTarget::PlaylistGradientEnd(_)
+                )
+            {
+                self.color_picker = None;
+                if self.active_input == Some(ActiveInput::ColorHex) {
+                    self.active_input = None;
+                }
+            }
             self.library_dirty = true;
             self.invalidate_playlist_cache();
             cx.notify();
+        }
+    }
+
+    // ---------- colour picker ----------
+
+    pub(crate) fn toggle_color_picker(
+        &mut self,
+        target: ColorPickerTarget,
+        initial_rgb: u32,
+        cx: &mut Context<Self>,
+    ) {
+        if self.color_picker.as_ref().is_some_and(|p| p.target == target) {
+            self.close_color_picker(cx);
+            return;
+        }
+        if self.active_input == Some(ActiveInput::ColorHex) {
+            self.active_input = None;
+        }
+        self.color_picker = Some(ColorPickerState::new(target, initial_rgb));
+        if target == ColorPickerTarget::Accent {
+            self.apply_color_to_target(target, initial_rgb, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn close_color_picker(&mut self, cx: &mut Context<Self>) {
+        if self.active_input == Some(ActiveInput::ColorHex) {
+            self.active_input = None;
+        }
+        if self.color_picker.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn focus_color_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.color_picker.is_some() {
+            self.active_input = Some(ActiveInput::ColorHex);
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn apply_color_picker_rgb(&mut self, color: u32, cx: &mut Context<Self>) {
+        if self.active_input == Some(ActiveInput::ColorHex) {
+            self.active_input = None;
+        }
+        let Some(target) = self.color_picker.as_mut().map(|cp| {
+            cp.set_rgb(color);
+            cp.target
+        }) else {
+            return;
+        };
+        self.apply_color_to_target(target, color, cx);
+    }
+
+    fn apply_color_to_target(
+        &mut self,
+        target: ColorPickerTarget,
+        color: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let c = color & 0x00ff_ffff;
+        match target {
+            ColorPickerTarget::Accent => {
+                self.settings.custom_accent = c;
+                self.settings.accent = settings::Accent::Custom(c);
+                settings::set_accent(self.settings.accent);
+                cx.notify();
+            }
+            ColorPickerTarget::PlaylistGradientStart(pl_ix)
+            | ColorPickerTarget::PlaylistGradientEnd(pl_ix) => {
+                if let Some(pl) = self.library_store.playlists.get_mut(pl_ix) {
+                    let p = palette();
+                    let (cur_start, cur_end) = pl.gradient.stops(p.accent, p.row_active);
+                    let (start, end) = match target {
+                        ColorPickerTarget::PlaylistGradientStart(_) => (c, cur_end),
+                        ColorPickerTarget::PlaylistGradientEnd(_) => (cur_start, c),
+                        ColorPickerTarget::Accent => unreachable!(),
+                    };
+                    pl.gradient = PlaylistGradient::Custom { start, end };
+                    pl.cover_mode = PlaylistCoverMode::Icon;
+                    self.library_dirty = true;
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -2005,6 +2258,23 @@ impl MusicPlayer {
             Some(cur) if cur == ix => self.picking_playlist_icon = None,
             Some(cur) if cur > ix => self.picking_playlist_icon = Some(cur - 1),
             _ => {}
+        }
+        if let Some(cp) = self.color_picker.as_mut() {
+            match cp.target {
+                ColorPickerTarget::PlaylistGradientStart(cur)
+                | ColorPickerTarget::PlaylistGradientEnd(cur)
+                    if cur == ix =>
+                {
+                    self.color_picker = None;
+                }
+                ColorPickerTarget::PlaylistGradientStart(cur) if cur > ix => {
+                    cp.target = ColorPickerTarget::PlaylistGradientStart(cur - 1);
+                }
+                ColorPickerTarget::PlaylistGradientEnd(cur) if cur > ix => {
+                    cp.target = ColorPickerTarget::PlaylistGradientEnd(cur - 1);
+                }
+                _ => {}
+            }
         }
         match self.active_input {
             Some(ActiveInput::PlaylistName(cur)) if cur == ix => self.active_input = None,
@@ -3184,7 +3454,12 @@ impl MusicPlayer {
 
     // ---------- slider dragging ----------
 
-    fn begin_drag(&mut self, kind: SliderKind, position: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn begin_drag(
+        &mut self,
+        kind: SliderKind,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if kind == SliderKind::Seek && !self.can_seek() {
             return;
         }
@@ -3201,6 +3476,27 @@ impl MusicPlayer {
             Some(SliderKind::Volume) => {
                 let v = fraction_in(self.volume_bounds.get(), position);
                 self.set_volume(v, cx);
+            }
+            Some(SliderKind::ColorSv) => {
+                let b = self.color_sv_bounds.get();
+                let s = fraction_in(b, position);
+                let v = 1.0 - fraction_y_in(b, position);
+                if let Some((target, c)) = self.color_picker.as_mut().map(|cp| {
+                    let c = cp.set_sv(s, v);
+                    (cp.target, c)
+                }) {
+                    self.apply_color_to_target(target, c, cx);
+                }
+            }
+            Some(SliderKind::ColorHue) => {
+                let h = (fraction_in(self.color_hue_bounds.get(), position) * 359.99)
+                    .clamp(0.0, 359.99);
+                if let Some((target, c)) = self.color_picker.as_mut().map(|cp| {
+                    let c = cp.set_hue(h);
+                    (cp.target, c)
+                }) {
+                    self.apply_color_to_target(target, c, cx);
+                }
             }
             None => {}
         }
@@ -3890,6 +4186,10 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                if this.color_picker.is_some() {
+                    this.close_color_picker(cx);
+                    return;
+                }
                 this.picking_playlist_icon = None;
                 this.close_context_menu(cx);
                 this.close_track_info(cx);
@@ -4118,6 +4418,14 @@ fn fraction_in(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
         return 0.;
     }
     (f32::from(point.x - bounds.origin.x) / width).clamp(0.0, 1.0)
+}
+
+fn fraction_y_in(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
+    let height = f32::from(bounds.size.height);
+    if height <= 0. {
+        return 0.;
+    }
+    (f32::from(point.y - bounds.origin.y) / height).clamp(0.0, 1.0)
 }
 
 fn round_button(

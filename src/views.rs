@@ -12,7 +12,9 @@ use gpui::{
 use crate::{
     ActiveInput, BG, BUTTON, BUTTON_HOVER, ContextTarget, DIM, DraggedTrack, ERROR, InfoModalState,
     MUTED, MusicPlayer, PANEL, PlaylistDrag, ROW_HEIGHT, ROW_HOVER, SIDEBAR_BG, TEXT, THUMB_SIZE,
-    TRACK_BG, file_title, format_duration_long, format_time,
+    TRACK_BG,
+    color_picker::{self, ColorPickerTarget},
+    file_title, format_duration_long, format_time,
     icons::{Icon, icon},
     library::{
         self, AlbumKey, AlbumSummary, ArtistSummary, PlaylistCoverMode, PlaylistGradient,
@@ -1722,6 +1724,123 @@ impl MusicPlayer {
                                 },
                             )),
                     )
+                    .child({
+                        let (grad_start, grad_end) = pl_gradient.stops(p.accent, p.row_active);
+                        let start_target = ColorPickerTarget::PlaylistGradientStart(pl_ix);
+                        let end_target = ColorPickerTarget::PlaylistGradientEnd(pl_ix);
+                        let editing_start = self
+                            .color_picker
+                            .as_ref()
+                            .is_some_and(|cp| cp.target == start_target);
+                        let editing_end = self
+                            .color_picker
+                            .as_ref()
+                            .is_some_and(|cp| cp.target == end_target);
+
+                        let stop_chip =
+                            |id: &'static str, label: &'static str, color: u32, active: bool| {
+                                div()
+                                    .id(id)
+                                    .h(px(28.))
+                                    .px_2()
+                                    .rounded_lg()
+                                    .bg(rgb(if active { p.row_active } else { PANEL }))
+                                    .border_1()
+                                    .border_color(if active {
+                                        Hsla::from(rgb(p.accent))
+                                    } else {
+                                        with_alpha(TRACK_BG, 0.85)
+                                    })
+                                    .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT))
+                                    .child(
+                                        div()
+                                            .size(px(14.))
+                                            .rounded(px(4.))
+                                            .bg(rgb(color))
+                                            .border_1()
+                                            .border_color(with_alpha(0xffffff, 0.25)),
+                                    )
+                                    .child(label)
+                                    .child(
+                                        div()
+                                            .text_color(rgb(MUTED))
+                                            .child(color_picker::format_hex(color)),
+                                    )
+                            };
+
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .w(px(110.))
+                                            .flex_none()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .child("Custom stops"),
+                                    )
+                                    .child(
+                                        stop_chip("pl-grad-start", "Start", grad_start, editing_start)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.toggle_color_picker(
+                                                    start_target,
+                                                    grad_start,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("pl-grad-swap")
+                                            .h(px(28.))
+                                            .px_2()
+                                            .rounded_lg()
+                                            .bg(rgb(PANEL))
+                                            .border_1()
+                                            .border_color(with_alpha(TRACK_BG, 0.85))
+                                            .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .text_color(rgb(MUTED))
+                                            .child("⇄")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.swap_playlist_gradient(pl_ix, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        stop_chip("pl-grad-end", "End", grad_end, editing_end)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.toggle_color_picker(end_target, grad_end, cx);
+                                            })),
+                                    ),
+                            )
+                            .children(self.render_color_picker(
+                                start_target,
+                                "Gradient start colour",
+                                cx,
+                            ))
+                            .children(self.render_color_picker(
+                                end_target,
+                                "Gradient end colour",
+                                cx,
+                            ))
+                    })
                 })
                 .when(is_grid_mode, |d| {
                     d.child(

@@ -49,6 +49,8 @@ pub struct Settings {
 
     // ---- appearance ----
     pub accent: Accent,
+    /// Remembered custom RGB accent colour (`0xRRGGBB`) when switching between presets and Custom.
+    pub custom_accent: u32,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             lyrics_offset_ms: 0,
             lyrics_size: LyricsSize::Medium,
             accent: Accent::Blue,
+            custom_accent: 0x5b8cff,
         }
     }
 }
@@ -139,6 +142,10 @@ impl Settings {
             PACE_DEFAULT
         };
         self.lyrics_offset_ms = self.lyrics_offset_ms.clamp(-OFFSET_LIMIT_MS, OFFSET_LIMIT_MS);
+        self.custom_accent &= 0x00ff_ffff;
+        if let Accent::Custom(c) = &mut self.accent {
+            *c &= 0x00ff_ffff;
+        }
         self
     }
 }
@@ -188,6 +195,8 @@ pub enum Accent {
     Green,
     Purple,
     Pink,
+    /// User-picked 24-bit RGB colour (`0xRRGGBB`).
+    Custom(u32),
 }
 
 /// The colours that follow the accent choice.
@@ -210,6 +219,7 @@ impl Accent {
             Accent::Green => "Green",
             Accent::Purple => "Purple",
             Accent::Pink => "Pink",
+            Accent::Custom(_) => "Custom",
         }
     }
 
@@ -220,6 +230,15 @@ impl Accent {
             Accent::Green => (0x3fbf7f, 0x5fd699, 0x26443a, 0x2f5546),
             Accent::Purple => (0x9a7bff, 0xb197ff, 0x3a3354, 0x473f68),
             Accent::Pink => (0xf06292, 0xf584a9, 0x4a2c3a, 0x5c3648),
+            Accent::Custom(raw) => {
+                let c = raw & 0x00ff_ffff;
+                (
+                    c,
+                    crate::color_picker::blend_rgb(c, 0xffffff, 0.22),
+                    crate::color_picker::blend_rgb(0x1e2128, c, 0.22),
+                    crate::color_picker::blend_rgb(0x1e2128, c, 0.34),
+                )
+            }
         };
         Palette { accent, hover, row_active, soft_hover }
     }
