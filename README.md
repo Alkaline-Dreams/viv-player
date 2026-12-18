@@ -42,6 +42,17 @@ Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the sa
 
 Settings and the library index are saved to `%APPDATA%\V.IV Player\`.
 
+## Finding your way around the code
+
+| Path | What's in it |
+| --- | --- |
+| `src/main.rs` | Opens the window and binds the keys |
+| `src/app/` | `MusicPlayer` and what it can do: playback, queue, playlists, library scan |
+| `src/ui/` | Everything drawn on screen, one file per page or dialog |
+| `src/audio/` | Decoding and output, shuffle and repeat, media keys |
+| `src/lyrics/` | Parsing lyrics, per-song timing, and their animation |
+| `src/tags/` | Reading tags and covers, and writing them back safely |
+| `src/library.rs`, `src/settings.rs` | What gets saved to disk |
 ## Building
 
 ```powershell

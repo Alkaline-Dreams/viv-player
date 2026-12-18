@@ -136,7 +136,7 @@ impl MusicPlayer {
             |id: &'static str, label: &'static str, factor: f32, cx: &mut Context<Self>| {
                 pill(id, label, false).when(karaoke_on, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx)
+                        this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx);
                     }))
                 })
             };

@@ -303,7 +303,9 @@ impl LibraryStore {
         static SAVE_LOCK: Mutex<()> = Mutex::new(());
         static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = SAVE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }

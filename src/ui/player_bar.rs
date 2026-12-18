@@ -129,7 +129,7 @@ impl MusicPlayer {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                this.begin_drag(SliderKind::Seek, ev.position, cx)
+                this.begin_drag(SliderKind::Seek, ev.position, cx);
             }),
         );
 
@@ -227,7 +227,7 @@ impl MusicPlayer {
                                             if is_fav { p.accent } else { MUTED },
                                         ))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_favorite_current(cx)
+                                            this.toggle_favorite_current(cx);
                                         })),
                                 )
                             }),
@@ -349,7 +349,7 @@ impl MusicPlayer {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                this.begin_drag(SliderKind::Volume, ev.position, cx)
+                this.begin_drag(SliderKind::Volume, ev.position, cx);
             }),
         );
 

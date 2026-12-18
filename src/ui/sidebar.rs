@@ -455,7 +455,7 @@ impl MusicPlayer {
                                             ))
                                             .child(icon(Icon::Plus, 17., MUTED))
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.create_playlist(None, cx)
+                                                this.create_playlist(None, cx);
                                             })),
                                     ),
                             )

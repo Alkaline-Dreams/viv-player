@@ -30,6 +30,12 @@ windows = { version = "0.62", features = [
 [build-dependencies]
 embed-resource = "3.0.12"
 
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+
 [profile.release]
 # Smaller, faster release builds.
 lto = "thin"

@@ -86,7 +86,7 @@ impl MusicPlayer {
         match self.queue_source {
             QueueSource::Playlist(cur) if cur == ix => self.queue_source = QueueSource::None,
             QueueSource::Playlist(cur) if cur > ix => {
-                self.queue_source = QueueSource::Playlist(cur - 1)
+                self.queue_source = QueueSource::Playlist(cur - 1);
             }
             _ => {}
         }

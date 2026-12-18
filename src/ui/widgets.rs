@@ -115,7 +115,7 @@ pub(crate) fn slider(
         .h(px(HIT_HEIGHT))
         .flex()
         .items_center()
-        .when(enabled, |d| d.cursor_pointer())
+        .when(enabled, gpui::Styled::cursor_pointer)
         .child(
             div()
                 .w_full()

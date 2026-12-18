@@ -211,7 +211,10 @@ impl MusicPlayer {
             Some(ix) => self.current == Some(ix) && self.active,
             None => self.playing_track_path().as_deref() == Some(path.as_path()) && self.active,
         };
-        let paused = self.engine.as_ref().is_some_and(|e| e.is_paused());
+        let paused = self
+            .engine
+            .as_ref()
+            .is_some_and(super::super::audio::engine::AudioEngine::is_paused);
         let (play_icon, play_label) = match (is_playing_this, paused) {
             (true, false) => (Icon::Pause, "Pause"),
             (true, true) => (Icon::Play, "Resume"),

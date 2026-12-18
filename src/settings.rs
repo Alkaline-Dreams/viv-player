@@ -137,7 +137,9 @@ impl Settings {
         let Some(path) = Self::path() else {
             return Ok(());
         };
-        let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = SAVE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -320,7 +322,7 @@ pub fn set_accent(accent: Accent) {
 }
 
 pub fn palette() -> Palette {
-    CURRENT_ACCENT.with(|c| c.get()).palette()
+    CURRENT_ACCENT.with(std::cell::Cell::get).palette()
 }
 
 #[cfg(test)]

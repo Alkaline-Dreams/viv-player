@@ -258,7 +258,7 @@ impl MusicPlayer {
                                                     .on_mouse_down(
                                                         MouseButton::Left,
                                                         cx.listener(|_, _, _, cx| {
-                                                            cx.stop_propagation()
+                                                            cx.stop_propagation();
                                                         }),
                                                     )
                                                     .on_click(cx.listener(move |this, _, _, cx| {

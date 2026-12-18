@@ -179,7 +179,7 @@ impl MusicPlayer {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                if this.update(cx, MusicPlayer::tick).is_err() {
                     break;
                 }
             }

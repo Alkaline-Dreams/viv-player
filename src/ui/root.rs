@@ -282,7 +282,7 @@ impl Render for MusicPlayer {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     if this.dragging.is_some() {
-                        this.end_drag(cx)
+                        this.end_drag(cx);
                     }
                 }),
             )
@@ -290,7 +290,7 @@ impl Render for MusicPlayer {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     if this.dragging.is_some() {
-                        this.end_drag(cx)
+                        this.end_drag(cx);
                     }
                 }),
             )

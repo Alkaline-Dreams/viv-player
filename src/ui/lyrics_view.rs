@@ -158,7 +158,7 @@ impl MusicPlayer {
                                                     sweep::paint_lit(
                                                         &text, progress, unlit, lit, bounds,
                                                         window, cx,
-                                                    )
+                                                    );
                                                 },
                                             )
                                             .absolute()

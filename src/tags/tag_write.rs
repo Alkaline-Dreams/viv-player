@@ -426,7 +426,7 @@ fn tag_sheet(tag: Option<&Tag>) -> TagSheet {
         sheet.values.push(field_value(field, one_line(&value)));
     }
     let mut seen: Vec<ItemKey> = Vec::new();
-    for item in tag.into_iter().flat_map(|t| t.items()) {
+    for item in tag.into_iter().flat_map(lofty::tag::Tag::items) {
         let key = item.key();
         let is_field = Field::ALL.iter().any(|f| f.item_keys().contains(&key));
         if is_field || seen.contains(&key) {
@@ -718,7 +718,7 @@ fn write_other(path: &Path, kind: FileType, edits: &[Edit], art: &ArtEdit) -> Re
         file.insert_tag(tag);
     }
     // Older tags in the same file (ID3v1) get the edits too, where they fit.
-    let kinds: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
+    let kinds: Vec<_> = file.tags().iter().map(lofty::tag::Tag::tag_type).collect();
     for kind in kinds {
         let Some(tag) = file.tag_mut(kind) else {
             continue;
@@ -839,7 +839,7 @@ fn check(
             covers(
                 file.tags()
                     .iter()
-                    .flat_map(|t| t.pictures())
+                    .flat_map(lofty::tag::Tag::pictures)
                     .map(|p| (p.pic_type(), p.data()))
                     .collect(),
             )
@@ -1098,7 +1098,7 @@ mod tests {
                 Ok(f) => f
                     .vorbis_comments()
                     .into_iter()
-                    .flat_map(|t| t.items())
+                    .flat_map(lofty::ogg::tag::VorbisComments::items)
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect(),
                 Err(_) => Vec::new(),

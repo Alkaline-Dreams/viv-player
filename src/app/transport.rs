@@ -525,7 +525,10 @@ impl MusicPlayer {
     }
 
     pub(crate) fn volume(&self) -> f32 {
-        self.engine.as_ref().map(|e| e.volume()).unwrap_or(0.0)
+        self.engine
+            .as_ref()
+            .map(super::super::audio::engine::AudioEngine::volume)
+            .unwrap_or(0.0)
     }
 
     pub(crate) fn toggle_mute(&mut self, cx: &mut Context<Self>) {

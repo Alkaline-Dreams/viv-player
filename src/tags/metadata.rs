@@ -178,7 +178,7 @@ pub fn read_info(path: &Path) -> TrackInfo {
         codec: path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_uppercase())
+            .map(str::to_ascii_uppercase)
             .unwrap_or_else(|| "Unknown".into()),
         file_size_bytes,
         ..Default::default()
@@ -263,7 +263,7 @@ fn codec_label(ft: FileType, path: &Path) -> String {
         _ => path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_uppercase())
+            .map(str::to_ascii_uppercase)
             .unwrap_or_else(|| format!("{ft:?}")),
     }
 }
@@ -337,7 +337,7 @@ fn extract_replay_gain(file: &lofty::file::TaggedFile) -> Option<f32> {
 
 /// The front cover if the file has one, else its first picture.
 fn best_picture(file: &lofty::file::TaggedFile) -> Option<&lofty::picture::Picture> {
-    let pictures = || file.tags().iter().flat_map(|t| t.pictures());
+    let pictures = || file.tags().iter().flat_map(lofty::tag::Tag::pictures);
     pictures()
         .find(|p| p.pic_type() == PictureType::CoverFront)
         .or_else(|| pictures().next())
@@ -718,11 +718,11 @@ fn folder_cover_path(track: &Path) -> Option<PathBuf> {
             let stem = p
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .map(|s| s.to_ascii_lowercase());
+                .map(str::to_ascii_lowercase);
             let ext = p
                 .extension()
                 .and_then(|s| s.to_str())
-                .map(|s| s.to_ascii_lowercase());
+                .map(str::to_ascii_lowercase);
             match (stem, ext) {
                 (Some(stem), Some(ext)) => {
                     EXTS.contains(&ext.as_str())

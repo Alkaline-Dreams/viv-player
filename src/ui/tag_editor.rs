@@ -1109,7 +1109,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .gap_3()
-            .when(ed.album_only, |d| d.items_center())
+            .when(ed.album_only, gpui::Styled::items_center)
             .child(
                 div()
                     .flex()

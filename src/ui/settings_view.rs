@@ -171,7 +171,7 @@ impl MusicPlayer {
         // ---- playback ----
         let restore =
             toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
-                this.change(|s| s.restore_playlist = !s.restore_playlist, cx)
+                this.change(|s| s.restore_playlist = !s.restore_playlist, cx);
             }));
         let replay_gain = toggle("replay-gain", s.replay_gain).on_click(
             cx.listener(|this, _, _, cx| this.change(|s| s.replay_gain = !s.replay_gain, cx)),
@@ -182,10 +182,10 @@ impl MusicPlayer {
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)));
         let pace = stepper(
             ("pace-slower", "Slower", |s: &mut Settings| {
-                s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX)
+                s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX);
             }),
             ("pace-faster", "Faster", |s: &mut Settings| {
-                s.karaoke_pace = (s.karaoke_pace / PACE_FACTOR).max(PACE_MIN)
+                s.karaoke_pace = (s.karaoke_pace / PACE_FACTOR).max(PACE_MIN);
             }),
             format!("{:.0} letters/s", 1. / s.karaoke_pace),
             s.karaoke,
@@ -193,10 +193,10 @@ impl MusicPlayer {
         );
         let offset = stepper(
             ("offset-later", "Later", |s: &mut Settings| {
-                s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS)
+                s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS);
             }),
             ("offset-earlier", "Earlier", |s: &mut Settings| {
-                s.lyrics_offset_ms = (s.lyrics_offset_ms + OFFSET_STEP_MS).min(OFFSET_LIMIT_MS)
+                s.lyrics_offset_ms = (s.lyrics_offset_ms + OFFSET_STEP_MS).min(OFFSET_LIMIT_MS);
             }),
             offset_label(s.lyrics_offset_ms),
             true,
