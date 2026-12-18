@@ -21,7 +21,7 @@ use std::{
 use gpui::{Image, SharedString};
 use serde::{Deserialize, Serialize};
 
-use crate::{icons::Icon, metadata::BasicTags};
+use crate::{icons::Icon, lyrics_sync::LyricsSync, metadata::BasicTags};
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
 pub const UNKNOWN_ALBUM: &str = "Unknown Album";
@@ -263,6 +263,10 @@ pub struct LibraryStore {
     pub playlists: Vec<UserPlaylist>,
     /// Cached tags keyed by file path so restarts don't re-parse unchanged files.
     pub tag_cache: BTreeMap<PathBuf, CachedTags>,
+    /// Songs whose lyrics need their own timing.
+    pub lyrics_sync: BTreeMap<PathBuf, LyricsSync>,
+    /// Songs given a cover of their own, so they don't share their album's.
+    pub own_art: BTreeSet<PathBuf>,
 }
 
 impl LibraryStore {
@@ -346,6 +350,8 @@ pub struct LibraryTrack {
     pub thumb: Option<Arc<Image>>,
     pub thumb_key: Option<u64>,
     pub no_art: bool,
+    /// The cover is this song's alone and doesn't stand for the album.
+    pub own_art: bool,
     pub tags_loaded: bool,
     pub added_order: usize,
 }
@@ -369,6 +375,7 @@ impl LibraryTrack {
             thumb: None,
             thumb_key: None,
             no_art: false,
+            own_art: false,
             tags_loaded: false,
             added_order,
         }
@@ -587,7 +594,7 @@ pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
             year: track.year,
             track_indices: Vec::new(),
             total_duration: Duration::ZERO,
-            thumb: track.thumb.clone(),
+            thumb: None,
         });
         entry.track_indices.push(ix);
         if let Some(d) = track.duration {
@@ -596,13 +603,16 @@ pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
         if entry.year.is_none() && track.year.is_some() {
             entry.year = track.year;
         }
-        if entry.thumb.is_none() && track.thumb.is_some() {
+        if entry.thumb.is_none() && !track.own_art {
             entry.thumb = track.thumb.clone();
         }
     }
 
     let mut albums: Vec<AlbumSummary> = map.into_values().collect();
     for album in &mut albums {
+        if album.thumb.is_none() {
+            album.thumb = album.track_indices.iter().find_map(|&ix| tracks[ix].thumb.clone());
+        }
         album
             .track_indices
             .sort_by(|&a, &b| album_track_cmp(&tracks[a], &tracks[b]));

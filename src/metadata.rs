@@ -125,7 +125,7 @@ pub fn read_thumb_with_key(path: &Path) -> Option<(u64, Arc<Image>)> {
     folder_thumb_with_key(path)
 }
 
-fn parse_year(raw: &str) -> Option<u32> {
+pub(crate) fn parse_year(raw: &str) -> Option<u32> {
     let bytes = raw.as_bytes();
     for window in bytes.windows(4) {
         if window.iter().all(u8::is_ascii_digit)
@@ -235,6 +235,18 @@ pub fn read_info(path: &Path) -> TrackInfo {
     });
 
     info
+}
+
+/// Blocking: the cover shown for a song: its own, or the one in its folder.
+pub fn current_cover(path: &Path) -> Option<Arc<Image>> {
+    let file = Probe::open(path)
+        .ok()
+        .map(|p| p.options(ParseOptions::new().read_properties(false)))
+        .and_then(|p| p.read().ok());
+    file.as_ref()
+        .and_then(best_picture)
+        .and_then(|p| cover_art(p.data()))
+        .or_else(|| cover_art(&std::fs::read(folder_cover_path(path)?).ok()?))
 }
 
 fn codec_label(ft: FileType, path: &Path) -> String {
@@ -579,7 +591,7 @@ fn cover_art_with_key(bytes: &[u8]) -> Option<(u64, Arc<Image>)> {
     Some((hash, img))
 }
 
-fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
+pub(crate) fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     cover_art_with_key(bytes).map(|(_, img)| img)
 }
 

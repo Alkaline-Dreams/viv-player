@@ -10,12 +10,15 @@ mod lyric_sweep;
 mod lyrics;
 mod lyrics_anim;
 mod lyrics_bg;
+mod lyrics_sync;
 mod media_keys;
 mod metadata;
 mod playback;
 mod settings;
 mod settings_view;
 mod smooth_scroll;
+mod tag_editor;
+mod tag_write;
 mod text_edit;
 mod views;
 
@@ -224,6 +227,8 @@ pub(crate) enum SliderKind {
     TextSelect,
     /// Drag-selecting text in the search field.
     SearchSelect,
+    /// Drag-selecting text in a box of the song editor.
+    TagSelect(usize),
 }
 
 /// Which scrolling track list or grid a scrollbar drives.
@@ -284,6 +289,8 @@ pub(crate) enum ActiveInput {
     Search,
     PlaylistName(usize),
     ColorHex,
+    /// A box of the song editor.
+    Tag(usize),
 }
 
 /// What a right-click menu is acting upon.
@@ -460,6 +467,13 @@ pub(crate) struct MusicPlayer {
     pub(crate) info_smooth: SmoothScroll,
     pub(crate) sidebar_smooth: SmoothScroll,
     pub(crate) info_modal: Option<InfoModalState>,
+    pub(crate) tag_editor: Option<tag_editor::TagEditor>,
+    tag_editor_id: u64,
+    pub(crate) editor_smooth: SmoothScroll,
+    /// The playing file is closed for a moment while a save replaces it.
+    swapping_file: bool,
+    /// The per-song lyrics timing panel is open on the Lyrics page.
+    lyrics_sync_open: bool,
     pub(crate) picking_playlist_icon: Option<usize>,
     /// Loaded custom playlist cover images keyed by their disk path.
     pub(crate) playlist_custom_covers: HashMap<PathBuf, Arc<gpui::Image>>,
@@ -736,6 +750,11 @@ impl MusicPlayer {
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
             sidebar_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_modal: None,
+            tag_editor: None,
+            tag_editor_id: 0,
+            editor_smooth: SmoothScroll::new(ScrollHandle::new()),
+            swapping_file: false,
+            lyrics_sync_open: false,
             picking_playlist_icon: None,
             playlist_custom_covers: HashMap::new(),
             scrollbar_grab: 0.,
@@ -977,7 +996,7 @@ impl MusicPlayer {
             }
             return;
         };
-        if !self.active {
+        if !self.active || self.swapping_file {
             if notify {
                 cx.notify();
             }
@@ -1266,6 +1285,12 @@ impl MusicPlayer {
         };
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
+
+        if let ActiveInput::Tag(ix) = input {
+            self.tag_key_down(ix, ks, cx);
+            cx.stop_propagation();
+            return;
+        }
 
         if let ActiveInput::PlaylistName(ix) = input {
             let Some(edit) = self.rename_edit.as_mut() else {
@@ -1591,6 +1616,7 @@ impl MusicPlayer {
                     .collect();
                 this.library_by_path.clear();
                 for (ix, mut track) in initial.into_iter().enumerate() {
+                    track.own_art = this.library_store.own_art.contains(&track.path);
                     if track.thumb.is_none() {
                         track.thumb = old_thumbs.remove(&track.path);
                     }
@@ -1743,7 +1769,7 @@ impl MusicPlayer {
                             continue;
                         }
                         match (track.path.parent(), track.album.as_ref()) {
-                            (Some(dir), Some(album)) => {
+                            (Some(dir), Some(album)) if !track.own_art => {
                                 groups
                                     .entry((dir.to_path_buf(), album.to_lowercase()))
                                     .or_default()
@@ -1936,6 +1962,10 @@ impl MusicPlayer {
         if let Some(&lib_ix) = self.library_by_path.get(path) {
             self.library_tracks[lib_ix].apply_tags(tags);
         }
+    }
+
+    pub(crate) fn mark_library_dirty(&mut self) {
+        self.library_dirty = true;
     }
 
     pub(crate) fn invalidate_view_cache(&mut self) {
@@ -2958,7 +2988,7 @@ impl MusicPlayer {
         }
     }
 
-    fn update_lyric_line(&mut self) {
+    pub(crate) fn update_lyric_line(&mut self) {
         let pos = self.lyrics_position();
         let (line, count) = match self.lyrics() {
             Some(l @ Lyrics::Synced(lines)) => (l.line_at(pos), lines.len()),
@@ -2975,11 +3005,12 @@ impl MusicPlayer {
     }
 
     fn lyrics_position(&self) -> Duration {
-        shift(self.live_position(), self.settings.lyrics_offset_ms)
+        shift(self.live_position(), self.lyrics_sync().offset(&self.settings))
     }
 
     fn current_sweep(&self) -> Option<f32> {
-        if !self.settings.karaoke {
+        let sync = self.lyrics_sync();
+        if !sync.karaoke(&self.settings) {
             return None;
         }
         let Some(Lyrics::Synced(lines)) = self.lyrics() else {
@@ -2994,7 +3025,7 @@ impl MusicPlayer {
             line.time,
             next,
             chars,
-            self.settings.karaoke_pace,
+            sync.pace(&self.settings),
         ))
     }
 
@@ -3026,6 +3057,9 @@ impl MusicPlayer {
         }
         if self.info_modal.is_some() {
             moving |= self.info_smooth.step();
+        }
+        if self.tag_editor.is_some() {
+            moving |= self.editor_smooth.step();
         }
         if moving {
             window.request_animation_frame();
@@ -3066,7 +3100,7 @@ impl MusicPlayer {
                 return;
             }
         }
-        self.seek_to(shift(time, -self.settings.lyrics_offset_ms), cx);
+        self.seek_to(shift(time, -self.lyrics_sync().offset(&self.settings)), cx);
         if let Some(engine) = &self.engine
             && engine.is_paused()
         {
@@ -3565,7 +3599,7 @@ impl MusicPlayer {
         engine.set_track_gain(gain);
     }
 
-    fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move { metadata::read(&path) }
@@ -3922,6 +3956,9 @@ impl MusicPlayer {
                     cx.notify();
                 }
             }
+            Some(SliderKind::TagSelect(ix)) => {
+                self.tag_drag_select(ix, f32::from(position.x), cx);
+            }
             Some(SliderKind::SearchSelect) => {
                 let at = self.search_layout.borrow().index_at(f32::from(position.x));
                 if let Some(i) = at {
@@ -4187,14 +4224,18 @@ impl MusicPlayer {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .justify_end()
+                    .gap_3()
                     .px_4()
                     .pt_2()
                     .text_xs()
                     .text_color(with_alpha(TEXT, 0.55))
-                    .child(label),
+                    .child(label)
+                    .children(self.render_lyrics_sync_button(cx)),
             )
             .child(div().flex_1().min_h_0().child(list))
+            .children(self.render_lyrics_sync_panel(cx))
             .into_any_element();
 
         wrap(content)
@@ -4721,7 +4762,7 @@ impl Render for MusicPlayer {
         self.step_autoscroll(window);
 
         let shortcuts_free =
-            !self.show_settings && self.info_modal.is_none() && self.active_input.is_none();
+            !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
         div()
             .track_focus(&self.focus_handle)
@@ -4780,12 +4821,13 @@ impl Render for MusicPlayer {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
-                if !this.show_settings && this.active_input.is_none() {
+                if !this.show_settings && this.tag_editor.is_none() && this.active_input.is_none()
+                {
                     this.toggle_track_info_current(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if !this.show_settings && this.info_modal.is_none() {
+                if !this.show_settings && !this.dialog_open() {
                     this.focus_search(window, cx);
                 }
             }))
@@ -4794,17 +4836,26 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                if this.tag_editor.is_some() {
+                    this.request_close_tag_editor(cx);
+                    return;
+                }
                 if this.color_picker.is_some() {
                     this.close_color_picker(cx);
                     return;
                 }
                 this.picking_playlist_icon = None;
+                this.lyrics_sync_open = false;
                 this.close_context_menu(cx);
                 this.close_track_info(cx);
                 this.close_settings(cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.toggle_settings(cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                if this.tag_editor.is_none() {
+                    this.toggle_settings(cx);
+                }
+            }))
             .on_action(cx.listener(move |this, _: &ToggleShuffle, _, cx| {
                 if shortcuts_free {
                     this.toggle_shuffle(cx);
@@ -4828,12 +4879,12 @@ impl Render for MusicPlayer {
                 }
             }))
             .on_action(cx.listener(|this, _: &NavBack, _, cx| {
-                if !this.show_settings && this.info_modal.is_none() {
+                if !this.show_settings && !this.dialog_open() {
                     this.go_back(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NavForward, _, cx| {
-                if !this.show_settings && this.info_modal.is_none() {
+                if !this.show_settings && !this.dialog_open() {
                     this.go_forward(cx);
                 }
             }))
@@ -4844,7 +4895,7 @@ impl Render for MusicPlayer {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, _, cx| {
-                    if !this.show_settings && this.info_modal.is_none() {
+                    if !this.show_settings && !this.dialog_open() {
                         this.go_back(cx);
                     }
                 }),
@@ -4852,7 +4903,7 @@ impl Render for MusicPlayer {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|this, _, _, cx| {
-                    if !this.show_settings && this.info_modal.is_none() {
+                    if !this.show_settings && !this.dialog_open() {
                         this.go_forward(cx);
                     }
                 }),
@@ -4879,7 +4930,13 @@ impl Render for MusicPlayer {
             }))
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
                 this.external_drag_over = false;
-                this.ingest_user_paths(dropped.paths().to_vec(), cx);
+                if this.tag_editor.is_some() {
+                    if let Some(image) = dropped.paths().first() {
+                        this.use_cover_file(image.clone(), cx);
+                    }
+                } else {
+                    this.ingest_user_paths(dropped.paths().to_vec(), cx);
+                }
             }))
             // Slider drag + seek hover tracking
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -4958,7 +5015,7 @@ impl Render for MusicPlayer {
                 )
             })
             .child(self.render_player_bar(cx))
-            .when(self.external_drag_over, |d| {
+            .when(self.external_drag_over && self.tag_editor.is_none(), |d| {
                 d.child(
                     div()
                         .absolute()
@@ -4986,6 +5043,7 @@ impl Render for MusicPlayer {
             })
             .children(self.render_context_menu(cx))
             .children(self.render_track_info(cx))
+            .children(self.render_tag_editor(cx))
             .children(self.render_settings(cx))
     }
 }

@@ -14,6 +14,7 @@ pub struct AudioEngine {
     ui_volume: Cell<f32>,
     /// Linear ReplayGain multiplier for the active track (`1.0` when disabled or untagged).
     track_gain: Cell<f32>,
+    muted: Cell<bool>,
 }
 
 impl AudioEngine {
@@ -27,6 +28,7 @@ impl AudioEngine {
             player,
             ui_volume: Cell::new(0.7),
             track_gain: Cell::new(1.0),
+            muted: Cell::new(false),
         };
         engine.sync_output_gain();
         Ok(engine)
@@ -35,7 +37,11 @@ impl AudioEngine {
     fn sync_output_gain(&self) {
         let v = self.ui_volume.get().clamp(0.0, 1.0);
         let perceptual = v * v;
-        let gain = (perceptual * self.track_gain.get()).clamp(0.0, 2.0);
+        let gain = if self.muted.get() {
+            0.0
+        } else {
+            (perceptual * self.track_gain.get()).clamp(0.0, 2.0)
+        };
         self.player.set_volume(gain as _);
     }
 
@@ -90,6 +96,12 @@ impl AudioEngine {
 
     pub fn set_volume(&self, volume: f32) {
         self.ui_volume.set(volume.clamp(0.0, 1.0));
+        self.sync_output_gain();
+    }
+
+    /// Silence the output without touching the volume setting.
+    pub fn mute(&self, muted: bool) {
+        self.muted.set(muted);
         self.sync_output_gain();
     }
 

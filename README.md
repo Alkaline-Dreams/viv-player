@@ -11,7 +11,8 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 - Drag and drop folders or audio files straight from Windows Explorer
 - Shuffle and repeat (all / one), hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
 - Keyboard and headset media keys, with the song and cover shown in Windows' media controls
-- Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it
+- Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it. The **Sync** button sets timing and wipe for one song
+- **Edit tags and cover art**: right-click a song to change any of its tags, add new ones, or set a cover for that song or its whole album. Changes are written to the music files; each is made on a copy and checked before it replaces the original
 - Settings: watched library folders, remembered queue, lyrics timing and text size, accent colours
 
 ## Using it

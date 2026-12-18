@@ -41,7 +41,7 @@ impl MusicPlayer {
 }
 
 /// A fixed size scaled with the window.
-fn scaled(v: f32) -> f32 {
+pub(crate) fn scaled(v: f32) -> f32 {
     (v * ui_scale()).round()
 }
 /// Playlist page cover art (square, logical px).
@@ -293,6 +293,7 @@ impl MusicPlayer {
                                                 self.rename_layout.clone(),
                                                 p.accent,
                                                 scaled(26.),
+                                                true,
                                             )
                                             .id(("nav-playlist-edit", ix))
                                             .on_mouse_down(
@@ -670,7 +671,7 @@ impl MusicPlayer {
         };
 
         let search_inner: AnyElement = if search_focused {
-            name_field(&self.search_edit, self.search_layout.clone(), p.accent, 36.)
+            name_field(&self.search_edit, self.search_layout.clone(), p.accent, 36., true)
                 .text_sm()
                 .text_color(rgb(TEXT))
                 .into_any_element()
@@ -1459,6 +1460,7 @@ impl MusicPlayer {
 
         let play_all = album.track_indices.clone();
         let queue_all = album.track_indices.clone();
+        let cover_key = key.clone();
 
         let hero = div()
             .flex()
@@ -1576,6 +1578,25 @@ impl MusicPlayer {
                                     .child("Add to queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.enqueue_library_indices(&queue_all, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("album-cover-edit")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED))
+                                    .hover(|s| s.bg(rgb(BUTTON)).text_color(rgb(TEXT)))
+                                    .child(icon(Icon::Edit, 13., MUTED))
+                                    .child("Change cover")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_album_cover_editor(&cover_key, cx);
                                     })),
                             ),
                     ),
@@ -2336,6 +2357,7 @@ impl MusicPlayer {
                                         self.rename_layout.clone(),
                                         p.accent,
                                         scaled(46.),
+                                        true,
                                     ))
                                     .into_any_element(),
                                 // Hover shows it's editable; click to rename.
@@ -3486,6 +3508,7 @@ impl MusicPlayer {
         let enqueue_path = path.clone();
         let fav_path = path.clone();
         let info_path = path.clone();
+        let edit_path = path.clone();
         let reveal_path = path.clone();
         let copy_path = path.clone();
         let new_pl_path = path.clone();
@@ -3657,6 +3680,13 @@ impl MusicPlayer {
 
         body = body
             .child(separator())
+            .child(
+                menu_row_el("menu-edit", Icon::Edit, "Edit tags and cover…", false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_tag_editor(edit_path.clone(), cx);
+                    }),
+                ),
+            )
             .child(
                 menu_row_el("menu-info", Icon::Info, "Track info…", false).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -3844,6 +3874,7 @@ impl MusicPlayer {
 
                 let reveal_path = info.path.clone();
                 let copy_path = info.path.clone();
+                let edit_path = info.path.clone();
 
                 let spec_card = |label: &'static str, value: String| {
                     div()
@@ -4000,6 +4031,13 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(
+                                action_btn("info-edit", Icon::Edit, "Edit", false).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.open_tag_editor(edit_path.clone(), cx);
+                                    }),
+                                ),
+                            )
                             .child(
                                 action_btn("info-reveal", Icon::Folder, "Show in folder", false)
                                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -4457,12 +4495,14 @@ impl MusicPlayer {
 /// Draw a [`TextEdit`] as a one-line field `height` tall: the text with its
 /// selection and caret, scrolled sideways to keep the caret in view. Font
 /// size, weight and colour come from the parent. What it measures goes into
-/// `layout` so mouse clicks can be mapped back to characters.
-fn name_field(
+/// `layout` so mouse clicks can be mapped back to characters. Without
+/// `focused` only the start of the text shows.
+pub(crate) fn name_field(
     edit: &TextEdit,
     layout: Rc<RefCell<FieldLayout>>,
     accent: u32,
     height: f32,
+    focused: bool,
 ) -> Div {
     let text: SharedString = edit.text().to_string().into();
     let cursor = edit.cursor();
@@ -4480,17 +4520,19 @@ fn name_field(
                 let caret_x = f32::from(line.x_for_index(cursor));
                 let mut l = layout.borrow_mut();
                 l.origin_x = f32::from(bounds.origin.x);
-                l.scroll = scroll_to_caret(
+                l.top = f32::from(bounds.top());
+                l.bottom = f32::from(bounds.bottom());
+                l.scroll = if !focused { 0. } else { scroll_to_caret(
                     l.scroll,
                     caret_x,
                     f32::from(line.width),
                     f32::from(bounds.size.width),
-                );
+                ) };
                 let x0 = bounds.origin.x - px(l.scroll);
                 let glyph_h = font_size * 1.3;
                 let top = bounds.origin.y + (bounds.size.height - glyph_h) / 2.;
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    if !sel.is_empty() {
+                    if focused && !sel.is_empty() {
                         let a = line.x_for_index(sel.start);
                         let b = line.x_for_index(sel.end);
                         window.paint_quad(fill(
@@ -4507,10 +4549,12 @@ fn name_field(
                         cx,
                     )
                     .ok();
-                    window.paint_quad(fill(
-                        Bounds::new(point(x0 + px(caret_x - 1.), top), size(px(2.), glyph_h)),
-                        Hsla::from(rgb(accent)),
-                    ));
+                    if focused {
+                        window.paint_quad(fill(
+                            Bounds::new(point(x0 + px(caret_x - 1.), top), size(px(2.), glyph_h)),
+                            Hsla::from(rgb(accent)),
+                        ));
+                    }
                 });
                 l.line = Some(line);
             },
@@ -4555,7 +4599,7 @@ fn icon_only_btn(id: &'static str, glyph: Icon, tip: &'static str) -> Stateful<D
         .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
 }
 
-fn action_btn(
+pub(crate) fn action_btn(
     id: impl Into<gpui::ElementId>,
     glyph: Icon,
     label: &'static str,

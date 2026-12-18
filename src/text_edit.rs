@@ -309,6 +309,9 @@ pub struct FieldLayout {
     pub origin_x: f32,
     /// How far the text is scrolled left, in pixels.
     pub scroll: f32,
+    /// Window y of the field's top and bottom edges.
+    pub top: f32,
+    pub bottom: f32,
     pub line: Option<ShapedLine>,
 }
 

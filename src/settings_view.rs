@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
-const PACE_FACTOR: f32 = 1.12;
+pub(crate) const PACE_FACTOR: f32 = 1.12;
 
 impl MusicPlayer {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -394,7 +394,7 @@ impl MusicPlayer {
     }
 }
 
-fn offset_label(ms: i32) -> String {
+pub(crate) fn offset_label(ms: i32) -> String {
     match ms {
         0 => "In sync".to_string(),
         ms if ms > 0 => format!("{:.1}s earlier", ms as f32 / 1000.),
@@ -402,7 +402,7 @@ fn offset_label(ms: i32) -> String {
     }
 }
 
-fn section(title: &'static str) -> Div {
+pub(crate) fn section(title: &'static str) -> Div {
     div()
         .pt_3()
         .text_xs()
@@ -459,7 +459,7 @@ fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
 }
 
 /// A small text button; `selected` marks the active choice in a group.
-fn pill(id: impl Into<gpui::ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
+pub(crate) fn pill(id: impl Into<gpui::ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
     let p = palette();
     div()
         .id(id)
