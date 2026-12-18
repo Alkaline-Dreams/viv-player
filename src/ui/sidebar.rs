@@ -78,7 +78,7 @@ impl MusicPlayer {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(30.))
+                        .h(px(scaled(30.)))
                         .px_2p5()
                         .rounded(px(CORNER))
                         .cursor_pointer()
@@ -225,7 +225,7 @@ impl MusicPlayer {
         };
 
         let utility = |id: &'static str, glyph: Icon, tip: &'static str| {
-            icon_button(id, glyph, scaled(38.), 19., MUTED)
+            icon_button(id, glyph, 38., 19., MUTED)
                 .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
         };
 
@@ -382,7 +382,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id("new-playlist-btn")
-                                            .size(px(28.))
+                                            .size(px(scaled(28.)))
                                             .flex()
                                             .items_center()
                                             .justify_center()

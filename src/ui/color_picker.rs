@@ -14,7 +14,7 @@ use crate::{
         state::{ActiveInput, SliderKind},
     },
     settings::palette,
-    theme::{BG, BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, with_alpha},
+    theme::{BG, BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::icons::{Icon, icon},
 };
 
@@ -314,7 +314,7 @@ impl MusicPlayer {
                 let active = swatch == current_rgb;
                 div()
                     .id(("cp-swatch", i))
-                    .size(px(22.))
+                    .size(px(scaled(22.)))
                     .rounded(px(CORNER))
                     .cursor_pointer()
                     .bg(rgb(swatch))
@@ -362,7 +362,7 @@ impl MusicPlayer {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .size(px(18.))
+                                        .size(px(scaled(18.)))
                                         .rounded(px(CORNER))
                                         .bg(rgb(current_rgb))
                                         .border_1()
@@ -384,8 +384,8 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("color-hex-input")
-                                        .h(px(28.))
-                                        .w(px(96.))
+                                        .h(px(scaled(28.)))
+                                        .w(px(scaled(96.)))
                                         .px_2()
                                         .rounded(px(CORNER))
                                         .bg(rgb(BG))
@@ -412,7 +412,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("color-picker-close")
-                                        .size(px(24.))
+                                        .size(px(scaled(24.)))
                                         .rounded(px(CORNER))
                                         .flex()
                                         .items_center()

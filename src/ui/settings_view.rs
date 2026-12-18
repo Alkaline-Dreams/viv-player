@@ -15,7 +15,8 @@ use crate::{
         PACE_MIN, Settings, palette,
     },
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled,
+        with_alpha,
     },
     ui::color_picker::{self, ColorPickerTarget},
 };
@@ -109,69 +110,64 @@ impl MusicPlayer {
                 pill("lib-add-folder", "Add folder", false)
                     .on_click(cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx))),
             )
-            .when_some(default_music, |d, music_dir| {
-                d.child(
-                    pill("lib-add-default-music", "Use Music folder", false).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.add_library_folder(music_dir.clone(), cx);
-                        },
-                    )),
-                )
-            })
             .child(
                 pill("lib-rescan", "Rescan", false)
                     .on_click(cx.listener(|this, _, _, cx| this.manual_rescan_library(cx))),
             );
 
-        let folder_list = if self.library_store.folders.is_empty() {
+        let folder_row = |path: String, color: u32, button: Stateful<Div>| {
             div()
-                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .py_0p5()
                 .text_xs()
-                .text_color(rgb(MUTED))
-                .child("None yet. Add a folder and its songs show up here.")
-        } else {
-            div().flex().flex_col().children(
-                self.library_store
-                    .folders
-                    .iter()
-                    .cloned()
-                    .enumerate()
-                    .map(|(i, folder)| {
-                        let display = folder.display().to_string();
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .py_0p5()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT))
-                                    .child(display),
-                            )
-                            .child(
-                                div()
-                                    .id(("remove-lib-folder", i))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(CORNER))
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .cursor_pointer()
-                                    .hover(|st| st.text_color(rgb(ERROR)))
-                                    .child("Remove")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_library_folder(&folder, cx);
-                                    })),
-                            )
-                    }),
-            )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(color))
+                        .child(path),
+                )
+                .child(button)
         };
-
+        let folder_button = |id: gpui::ElementId, label: &'static str, hover: u32| {
+            div()
+                .id(id)
+                .flex_none()
+                .py_0p5()
+                .text_color(rgb(MUTED))
+                .cursor_pointer()
+                .hover(move |st| st.text_color(rgb(hover)))
+                .child(label)
+        };
+        let folder_list =
+            div()
+                .flex()
+                .flex_col()
+                .children(self.library_store.folders.iter().cloned().enumerate().map(
+                    |(i, folder)| {
+                        let path = folder.display().to_string();
+                        let remove =
+                            folder_button(("remove-lib-folder", i).into(), "Remove", ERROR)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_library_folder(&folder, cx);
+                                }));
+                        folder_row(path, TEXT, remove)
+                    },
+                ))
+                // The usual Music folder is one click away until it's added.
+                .children(default_music.map(|folder| {
+                    let path = format!("{} isn't included", folder.display());
+                    let add = folder_button("lib-add-default-music".into(), "Add", TEXT).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.add_library_folder(folder.clone(), cx);
+                        }),
+                    );
+                    folder_row(path, MUTED, add)
+                }));
         // ---- playback ----
         let restore =
             toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
@@ -187,10 +183,10 @@ impl MusicPlayer {
             "Play every song at about the same loudness.".into()
         };
         let crossfade = stepper(
-            ("crossfade-shorter", "\u{2212}", |s: &mut Settings| {
+            ("crossfade-shorter", |s: &mut Settings| {
                 s.crossfade_secs = s.crossfade_secs.saturating_sub(1);
             }),
-            ("crossfade-longer", "+", |s: &mut Settings| {
+            ("crossfade-longer", |s: &mut Settings| {
                 s.crossfade_secs = (s.crossfade_secs + 1).min(CROSSFADE_MAX);
             }),
             match s.crossfade_secs {
@@ -205,10 +201,10 @@ impl MusicPlayer {
         let karaoke = toggle("karaoke", s.karaoke)
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)));
         let pace = stepper(
-            ("pace-slower", "Slower", |s: &mut Settings| {
+            ("pace-slower", |s: &mut Settings| {
                 s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX);
             }),
-            ("pace-faster", "Faster", |s: &mut Settings| {
+            ("pace-faster", |s: &mut Settings| {
                 s.karaoke_pace = (s.karaoke_pace / PACE_FACTOR).max(PACE_MIN);
             }),
             format!("{:.0} letters/s", 1. / s.karaoke_pace),
@@ -216,10 +212,10 @@ impl MusicPlayer {
             cx,
         );
         let offset = stepper(
-            ("offset-later", "Later", |s: &mut Settings| {
+            ("offset-later", |s: &mut Settings| {
                 s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS);
             }),
-            ("offset-earlier", "Earlier", |s: &mut Settings| {
+            ("offset-earlier", |s: &mut Settings| {
                 s.lyrics_offset_ms = (s.lyrics_offset_ms + OFFSET_STEP_MS).min(OFFSET_LIMIT_MS);
             }),
             offset_label(s.lyrics_offset_ms),
@@ -258,7 +254,7 @@ impl MusicPlayer {
                 let selected = accent == s.accent;
                 div()
                     .id(("accent", i))
-                    .size(px(30.))
+                    .size(px(scaled(30.)))
                     .rounded(px(CORNER))
                     .cursor_pointer()
                     .bg(rgb(accent.palette().accent))
@@ -285,7 +281,7 @@ impl MusicPlayer {
             .child(
                 div()
                     .id("accent-custom")
-                    .h(px(30.))
+                    .h(px(scaled(30.)))
                     .px_2p5()
                     .rounded(px(CORNER))
                     .cursor_pointer()
@@ -302,14 +298,19 @@ impl MusicPlayer {
                     } else {
                         with_alpha(0xffffff, 0.)
                     })
-                    .child(div().size(px(12.)).rounded(px(CORNER)).bg(rgb(custom_rgb)))
+                    .child(
+                        div()
+                            .size(px(scaled(12.)))
+                            .rounded(px(CORNER))
+                            .bg(rgb(custom_rgb)),
+                    )
                     .child("Custom")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_color_picker(ColorPickerTarget::Accent, custom_rgb, cx);
                     })),
             );
 
-        let accent_picker = self.render_color_picker(ColorPickerTarget::Accent, "Accent color", cx);
+        let accent_picker = self.render_color_picker(ColorPickerTarget::Accent, "Custom color", cx);
 
         let cant_save = Settings::path().is_none().then(|| {
             div()
@@ -321,7 +322,8 @@ impl MusicPlayer {
         let card = div()
             .id("settings-card")
             .occlude()
-            .w(px(580.))
+            .w(px(scaled(620.)))
+            .max_w(relative(0.94))
             .max_h(relative(0.9))
             .overflow_y_scroll()
             .track_scroll(&self.settings_smooth.handle)
@@ -456,17 +458,17 @@ fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
-        .w(px(44.))
-        .h(px(24.))
+        .w(px(scaled(44.)))
+        .h(px(scaled(24.)))
         .rounded(px(CORNER))
         .cursor_pointer()
         .bg(rgb(if on { palette().accent } else { BUTTON_HOVER }))
         .child(
             div()
                 .absolute()
-                .top(px(3.))
-                .left(px(if on { 23. } else { 3. }))
-                .size(px(18.))
+                .top(px(scaled(3.)))
+                .left(px(scaled(if on { 23. } else { 3. })))
+                .size(px(scaled(18.)))
                 .rounded(px(CORNER))
                 .bg(rgb(if on { palette().on_accent } else { MUTED })),
         )
@@ -480,9 +482,12 @@ pub(crate) fn pill(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .flex_none()
         .flex()
         .items_center()
-        .h(px(32.))
+        .justify_center()
+        .whitespace_nowrap()
+        .h(px(scaled(32.)))
         .px_3()
         .rounded(px(CORNER))
         .text_sm()
@@ -497,9 +502,10 @@ pub(crate) fn pill(
         .child(label.into())
 }
 
-type Step = (&'static str, &'static str, fn(&mut Settings));
+type Step = (&'static str, fn(&mut Settings));
 
-/// `[less] value [more]`, greyed out and inert when not `enabled`.
+/// [−] value [+], greyed out and inert when not enabled. Every one is the same
+/// width, so they line up down the dialog.
 fn stepper(
     less: Step,
     more: Step,
@@ -507,27 +513,30 @@ fn stepper(
     enabled: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Div {
-    let button = |(id, label, apply): Step, cx: &mut Context<MusicPlayer>| {
-        pill(id, label, false).when(enabled, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| this.change(apply, cx)))
-        })
+    let button = |(id, apply): Step, label: &'static str, cx: &mut Context<MusicPlayer>| {
+        pill(id, label, false)
+            .w(px(scaled(44.)))
+            .when(enabled, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| this.change(apply, cx)))
+            })
     };
     div()
         .flex()
         .items_center()
         .gap_1()
         .when(!enabled, |d| d.opacity(0.4))
-        .child(button(less, cx))
+        .child(button(less, "\u{2212}", cx))
         .child(
             div()
-                .w(px(92.))
+                .w(px(scaled(116.)))
+                .whitespace_nowrap()
                 .flex()
                 .justify_center()
                 .text_sm()
                 .text_color(rgb(MUTED))
                 .child(value),
         )
-        .child(button(more, cx))
+        .child(button(more, "+", cx))
 }
 
 #[cfg(test)]

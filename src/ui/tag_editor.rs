@@ -158,6 +158,9 @@ struct Saved {
     thumb: Option<Option<(u64, Arc<Image>)>>,
 }
 
+/// The cover is as tall as the three fields beside it.
+const COVER_SIZE: f32 = 215.;
+
 impl MusicPlayer {
     /// A dialog that takes over the keyboard shortcuts is open.
     pub(crate) fn dialog_open(&self) -> bool {
@@ -872,7 +875,12 @@ impl MusicPlayer {
         } else if let Some(problem) = &ed.problem {
             (problem.clone(), ERROR)
         } else {
-            ("Saving changes the music file itself.".into(), MUTED)
+            let text = if ed.album_only {
+                "Saving changes the music files themselves."
+            } else {
+                "Saving changes the music file itself."
+            };
+            (text.into(), MUTED)
         };
         let ready = matches!(ed.stage, Stage::Ready);
         div()
@@ -898,7 +906,7 @@ impl MusicPlayer {
                     "Cancel"
                 };
                 d.child(
-                    pill("tag-cancel", label, false)
+                    action_btn("tag-cancel", None, label, false)
                         .flex_none()
                         .on_click(cx.listener(|this, _, _, cx| this.request_close_tag_editor(cx))),
                 )
@@ -968,18 +976,17 @@ impl MusicPlayer {
             .child(field(Field::Comment, cx))
             .when(!extras.is_empty(), |d| {
                 d.child(section("Other tags"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_3()
-                            .children(extras.into_iter().map(|ix| {
+                    .children(extras.chunks(2).map(|pair| {
+                        row()
+                            .children(pair.iter().map(|&ix| {
                                 div()
-                                    .w(relative(0.48))
+                                    .flex_1()
                                     .min_w_0()
                                     .child(self.render_tag_box(ed, ix, cx))
-                            })),
-                    )
+                            }))
+                            // A lone last one keeps to its column.
+                            .when(pair.len() == 1, |d| d.child(div().flex_1()))
+                    }))
             })
             .when(!ed.addable.is_empty(), |d| {
                 d.child(section("Add a tag"))
@@ -1021,7 +1028,7 @@ impl MusicPlayer {
         let has_cover = shown.is_some();
         let tile = div()
             .id("tag-cover")
-            .size(px(scaled(196.)))
+            .size(px(scaled(COVER_SIZE)))
             .flex_none()
             .rounded(px(CORNER))
             .overflow_hidden()
@@ -1084,7 +1091,7 @@ impl MusicPlayer {
             controls = controls.child(div().text_xs().text_color(rgb(MUTED)).child(count));
         } else if songs > 1 {
             let scope =
-                |id: &'static str, label: SharedString, album: bool, cx: &mut Context<Self>| {
+                |id: &'static str, label: &'static str, album: bool, cx: &mut Context<Self>| {
                     pill(id, label, ed.whole_album == album).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if let Some(ed) = this.tag_editor.as_mut().filter(|ed| !ed.saving()) {
@@ -1094,21 +1101,24 @@ impl MusicPlayer {
                         },
                     ))
                 };
-            controls = controls
-                .child(
-                    div()
-                        .pl_3()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child("Use cover for"),
-                )
-                .child(scope("tag-cover-song", "This song".into(), false, cx))
-                .child(scope(
-                    "tag-cover-album",
-                    format!("All {songs} on the album").into(),
-                    true,
-                    cx,
-                ));
+            // One group, so a narrow window moves it down whole.
+            controls = controls.child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .text_color(rgb(MUTED))
+                            .child("Use cover for"),
+                    )
+                    .child(scope("tag-cover-song", "This song", false, cx))
+                    .child(scope("tag-cover-album", "Whole album", true, cx)),
+            );
         }
 
         div()

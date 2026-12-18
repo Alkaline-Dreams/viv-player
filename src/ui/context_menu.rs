@@ -35,7 +35,7 @@ impl MusicPlayer {
                 div()
                     .id("context-menu")
                     .occlude()
-                    .min_w(px(215.))
+                    .min_w(px(scaled(215.)))
                     .p_1()
                     .flex()
                     .flex_col()
@@ -180,7 +180,7 @@ impl MusicPlayer {
             div()
                 .id("context-menu")
                 .occlude()
-                .min_w(px(230.))
+                .min_w(px(scaled(230.)))
                 .p_1()
                 .flex()
                 .flex_col()
@@ -269,7 +269,7 @@ impl MusicPlayer {
             let p_acc = palette().accent;
             let mut pl_scroll = div()
                 .id("menu-playlists-scroll")
-                .max_h(px(184.))
+                .max_h(px(scaled(184.)))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col();

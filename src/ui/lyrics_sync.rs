@@ -134,18 +134,20 @@ impl MusicPlayer {
 
         let speed_step =
             |id: &'static str, label: &'static str, factor: f32, cx: &mut Context<Self>| {
-                pill(id, label, false).when(karaoke_on, |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx);
-                    }))
-                })
+                pill(id, label, false)
+                    .w(px(scaled(44.)))
+                    .when(karaoke_on, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx);
+                        }))
+                    })
             };
         let speed = div()
             .flex()
             .items_center()
             .gap_1()
             .when(!karaoke_on, |d| d.opacity(0.4))
-            .child(speed_step("sync-slower", "Slower", PACE_FACTOR, cx))
+            .child(speed_step("sync-slower", "\u{2212}", PACE_FACTOR, cx))
             .child(
                 div()
                     .flex_1()
@@ -154,7 +156,7 @@ impl MusicPlayer {
                     .text_color(rgb(MUTED))
                     .child(format!("{:.0} letters/s", 1. / sync.pace(s))),
             )
-            .child(speed_step("sync-faster", "Faster", 1. / PACE_FACTOR, cx));
+            .child(speed_step("sync-faster", "+", 1. / PACE_FACTOR, cx));
 
         let footer = div()
             .flex()
@@ -186,7 +188,7 @@ impl MusicPlayer {
                 .occlude()
                 .absolute()
                 .top(px(scaled(44.)))
-                .right(px(16.))
+                .right(px(scaled(16.)))
                 .w(px(scaled(400.)))
                 .p_4()
                 .flex()

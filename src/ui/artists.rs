@@ -122,7 +122,12 @@ impl MusicPlayer {
         self.with_scrollbar(grid.into_any_element(), ScrollTarget::Grid, cx)
     }
 
-    pub(crate) fn render_artist_detail(&self, key: String, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_artist_detail(
+        &self,
+        key: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(artist) = self
             .view_cache
             .all_artists
@@ -180,43 +185,42 @@ impl MusicPlayer {
 
         let albums = div()
             .id("artist-albums-strip")
+            .flex_none()
+            // However many albums there are, leave room for the songs.
+            .max_h(window.viewport_size().height * 0.24)
+            .overflow_y_scroll()
             .px_4()
-            .pb_3()
+            .mb_3()
             .flex()
             .flex_wrap()
-            .children(
-                artist_albums
-                    .into_iter()
-                    .take(12)
-                    .enumerate()
-                    .map(|(i, alb)| {
-                        let ak = alb.key.clone();
+            .children(artist_albums.into_iter().enumerate().map(|(i, alb)| {
+                let ak = alb.key.clone();
+                div()
+                    .id(("artist-album", i))
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .w(px(scaled(224.)))
+                    .p_2()
+                    .rounded(px(CORNER))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(ROW_HOVER)))
+                    .child(thumbnail(alb.thumb.clone(), scaled(44.)))
+                    .child(
                         div()
-                            .id(("artist-album", i))
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .w(px(scaled(224.)))
-                            .p_2()
-                            .rounded(px(CORNER))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(ROW_HOVER)))
-                            .child(thumbnail(alb.thumb.clone(), scaled(44.)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .child(div().truncate().child(alb.title))
-                                    .children(alb.year.map(|y| {
-                                        div().text_color(rgb(MUTED)).child(y.to_string())
-                                    })),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                            }))
-                    }),
-            );
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .child(div().truncate().child(alb.title))
+                            .children(
+                                alb.year
+                                    .map(|y| div().text_color(rgb(MUTED)).child(y.to_string())),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate(NavView::AlbumDetail(ak.clone()), cx);
+                    }))
+            }));
 
         div()
             .flex_1()

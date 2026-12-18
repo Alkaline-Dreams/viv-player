@@ -87,7 +87,7 @@ impl MusicPlayer {
             .gap_3()
             .pl_3()
             .pr_7()
-            .h(px(36.))
+            .h(px(scaled(36.)))
             .border_b_1()
             .border_color(with_alpha(TRACK_BG, 0.7))
             .bg(rgb(BG))
@@ -112,13 +112,13 @@ impl MusicPlayer {
                     .child(col_btn("sort-artist", "Artist", SongSort::Artist, cx))
                     .child(col_btn("sort-added", "Added", SongSort::Added, cx)),
             )
-            .child(div().w(px(ALBUM_WIDTH)).min_w_0().child(col_btn(
+            .child(div().w(px(scaled(ALBUM_WIDTH))).min_w_0().child(col_btn(
                 "sort-album",
                 "Album",
                 SongSort::Album,
                 cx,
             )))
-            .child(div().w(px(64.)).flex_none())
+            .child(div().w(px(scaled(64.))).flex_none())
             .child(
                 div()
                     .w(px(scaled(54.)))
@@ -258,7 +258,7 @@ impl MusicPlayer {
                                     .id(("lib-num-play", row_ix))
                                     .relative()
                                     .w(px(num_width))
-                                    .h(px(32.))
+                                    .h(px(scaled(32.)))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -378,7 +378,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id(("row-album", row_ix))
-                                        .w(px(ALBUM_WIDTH))
+                                        .w(px(scaled(ALBUM_WIDTH)))
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
@@ -404,7 +404,7 @@ impl MusicPlayer {
                             })
                             .child(
                                 div()
-                                    .w(px(64.))
+                                    .w(px(scaled(64.)))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -413,7 +413,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id(("fav-lib", row_ix))
-                                            .size(px(30.))
+                                            .size(px(scaled(30.)))
                                             .flex_none()
                                             .flex()
                                             .items_center()
@@ -446,7 +446,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id(("more-lib", row_ix))
-                                            .size(px(30.))
+                                            .size(px(scaled(30.)))
                                             .flex_none()
                                             .flex()
                                             .items_center()

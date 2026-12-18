@@ -15,11 +15,11 @@ use crate::{
     format::{format_count, format_duration_long},
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{CORNER, DIM, MUTED, TEXT, TRACK_BG, scaled},
+    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
     ui::{
         decoded_images::art,
         icons::{Icon, icon},
-        widgets::{action_btn, empty_placeholder, text_btn},
+        widgets::{TextTooltip, action_btn, empty_placeholder, text_btn},
     },
 };
 
@@ -59,7 +59,12 @@ pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Ic
 }
 
 /// Top of an album's or artist's page: cover, title, facts and buttons.
-pub(super) fn page_header(cover: Div, title: SharedString, facts: Div, buttons: Div) -> Div {
+pub(super) fn page_header(
+    cover: impl IntoElement,
+    title: SharedString,
+    facts: Div,
+    buttons: Div,
+) -> Div {
     div()
         .flex()
         .items_end()
@@ -272,22 +277,37 @@ impl MusicPlayer {
             )
             .child(text_btn("album-enqueue", "Add to queue").on_click(
                 cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
-            ))
-            .child(text_btn("album-cover-edit", "Change cover").on_click(
-                cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)),
             ));
+
+        // Like a playlist's: point at the cover to change it.
+        let cover = cover_tile(album.thumb, scaled(176.), Icon::Disc)
+            .id("album-cover-edit")
+            .group("album-cover")
+            .cursor_pointer()
+            .tooltip(|_, cx| cx.new(|_| TextTooltip("Change cover".into())).into())
+            .on_click(cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)))
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(scaled(8.)))
+                    .right(px(scaled(8.)))
+                    .size(px(scaled(36.)))
+                    .rounded(px(CORNER))
+                    .bg(rgb(PANEL))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.)
+                    .group_hover("album-cover", |s| s.opacity(1.))
+                    .child(icon(Icon::Edit, scaled(17.), TEXT)),
+            );
 
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(page_header(
-                cover_tile(album.thumb, scaled(176.), Icon::Disc),
-                album.title,
-                facts,
-                buttons,
-            ))
+            .child(page_header(cover, album.title, facts, buttons))
             .child(self.render_library_track_list(filtered, true, false, None, cx))
             .into_any_element()
     }

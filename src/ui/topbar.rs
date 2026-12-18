@@ -33,7 +33,7 @@ impl MusicPlayer {
         let hist_btn = |id: &'static str, glyph: Icon, enabled: bool, tip: &'static str| {
             div()
                 .id(id)
-                .size(px(34.))
+                .size(px(scaled(34.)))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -126,7 +126,14 @@ impl MusicPlayer {
                 )
             });
 
+        // In a small window the buttons and the search box have to share.
+        let roomy = f32::from(window.viewport_size().width) - self.sidebar_width() > scaled(800.);
+        let has_buttons = matches!(
+            self.nav,
+            NavView::Songs | NavView::Favorites | NavView::Queue
+        );
         let placeholder = match &self.nav {
+            _ if has_buttons && !roomy => "Search",
             NavView::Queue => "Search queue",
             NavView::Playlist(_) => "Search playlist",
             NavView::Favorites => "Search favorites",
@@ -167,7 +174,7 @@ impl MusicPlayer {
         let search_box = div()
             .id("search-box")
             .w(px(scaled(260.)))
-            .min_w(px(120.))
+            .min_w(px(scaled(104.)))
             .h(px(scaled(36.)))
             .px_3()
             .flex()
@@ -209,7 +216,7 @@ impl MusicPlayer {
                 d.child(
                     div()
                         .id("clear-search")
-                        .size(px(20.))
+                        .size(px(scaled(20.)))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -228,8 +235,6 @@ impl MusicPlayer {
                 )
             });
 
-        // The queue's buttons and the search box don't all fit in a small window.
-        let roomy = f32::from(window.viewport_size().width) - self.sidebar_width() > scaled(800.);
         let right_actions = match &self.nav {
             NavView::Queue => {
                 div()
@@ -289,7 +294,7 @@ impl MusicPlayer {
             .justify_between()
             .gap_3()
             .px_4()
-            .h(px(60.))
+            .h(px(scaled(60.)))
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
@@ -297,7 +302,7 @@ impl MusicPlayer {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(scaled(256.)))
+                    .min_w(px(scaled(244.)))
                     .flex()
                     .items_center()
                     .child(left),

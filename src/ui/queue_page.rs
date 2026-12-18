@@ -157,7 +157,7 @@ impl MusicPlayer {
                                     .id(("q-num-play", ix))
                                     .relative()
                                     .w(px(num_width))
-                                    .h(px(32.))
+                                    .h(px(scaled(32.)))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -278,7 +278,7 @@ impl MusicPlayer {
                             .child(
                                 div()
                                     .id(("q-album", ix))
-                                    .w(px(ALBUM_WIDTH))
+                                    .w(px(scaled(ALBUM_WIDTH)))
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
@@ -298,7 +298,7 @@ impl MusicPlayer {
                             )
                             .child(
                                 div()
-                                    .w(px(64.))
+                                    .w(px(scaled(64.)))
                                     .flex_none()
                                     .flex()
                                     .items_center()
@@ -307,7 +307,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id(("fav-queue", ix))
-                                            .size(px(30.))
+                                            .size(px(scaled(30.)))
                                             .flex_none()
                                             .flex()
                                             .items_center()
@@ -340,7 +340,7 @@ impl MusicPlayer {
                                     .child(
                                         div()
                                             .id(("more-queue", ix))
-                                            .size(px(30.))
+                                            .size(px(scaled(30.)))
                                             .flex_none()
                                             .flex()
                                             .items_center()
@@ -385,7 +385,7 @@ impl MusicPlayer {
                                     div()
                                         .absolute()
                                         .left(px(12.))
-                                        .right(px(12.))
+                                        .right(px(scaled(12.)))
                                         .h(px(2.))
                                         .rounded(px(CORNER))
                                         .bg(rgb(palette().accent))

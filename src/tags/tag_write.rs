@@ -388,7 +388,7 @@ fn vorbis_sheet(tag: Option<&VorbisComments>) -> TagSheet {
             add_extra(
                 &mut sheet,
                 TagKey::Vorbis(key.to_string()),
-                key.to_string(),
+                readable(key),
                 &values_of(key),
             );
         }
@@ -452,6 +452,20 @@ fn tag_sheet(tag: Option<&Tag>) -> TagSheet {
         }
     }
     sheet
+}
+
+/// "ENCODER" -> "Encoder", "TRACK_MOOD" -> "Track mood". Short ones like
+/// "BPM" and "ISRC" are left alone, as are names with their own capitals.
+fn readable(key: &str) -> String {
+    if key.len() < 5 || key.chars().any(char::is_lowercase) {
+        return key.to_string();
+    }
+    let words = key.replace('_', " ").to_lowercase();
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// "ReplayGainTrackGain" -> "Replay Gain Track Gain".
@@ -936,6 +950,14 @@ mod tests {
             .find(|v| v.key == *key)
             .map(|v| v.value.clone())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn shouted_tag_names_are_calmed_down() {
+        assert_eq!(readable("ENCODER"), "Encoder");
+        assert_eq!(readable("TRACK_MOOD"), "Track mood");
+        assert_eq!(readable("ISRC"), "ISRC");
+        assert_eq!(readable("MusicBrainz Id"), "MusicBrainz Id");
     }
 
     #[test]

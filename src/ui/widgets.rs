@@ -175,14 +175,14 @@ pub(crate) fn icon_button(
     div()
         .id(id)
         .flex_none()
-        .size(px(size))
+        .size(px(scaled(size)))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(CORNER))
         .hover(|s| s.bg(rgb(BUTTON)))
         .cursor_pointer()
-        .child(icon(glyph, icon_size, color))
+        .child(icon(glyph, scaled(icon_size), color))
 }
 
 /// Shuffle or repeat: lit while it's on.
@@ -195,6 +195,7 @@ pub(crate) fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<D
         if on { palette().accent } else { MUTED },
     )
 }
+
 /// Height (0..=1) of one of the bars beside the playing song at `t` seconds.
 pub(crate) fn eq_bar_level(t: f32, index: usize) -> f32 {
     // Distinct incommensurate frequencies per bar so it feels organic.

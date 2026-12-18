@@ -16,7 +16,7 @@ impl MusicPlayer {
             NavView::Albums => self.render_albums_grid(window, cx),
             NavView::AlbumDetail(key) => self.render_album_detail(key.clone(), cx),
             NavView::Artists => self.render_artists_grid(window, cx),
-            NavView::ArtistDetail(key) => self.render_artist_detail(key.clone(), cx),
+            NavView::ArtistDetail(key) => self.render_artist_detail(key.clone(), window, cx),
             NavView::Playlist(ix) => self.render_user_playlist(*ix, cx),
             NavView::Queue => self.render_queue(cx),
             NavView::Lyrics => self.render_lyrics(cx),

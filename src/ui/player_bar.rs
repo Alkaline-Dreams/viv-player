@@ -185,7 +185,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id("now-playing-fav")
-                                        .size(px(22.))
+                                        .size(px(scaled(22.)))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -322,7 +322,7 @@ impl MusicPlayer {
             self.dragging == Some(SliderKind::Volume),
             self.volume_bounds.clone(),
         )
-        .w(px(110.))
+        .w(px(scaled(110.)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {

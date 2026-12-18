@@ -236,9 +236,9 @@ impl MusicPlayer {
                     .child(
                         div()
                             .absolute()
-                            .bottom(px(10.))
-                            .right(px(10.))
-                            .size(px(40.))
+                            .bottom(px(scaled(10.)))
+                            .right(px(scaled(10.)))
+                            .size(px(scaled(40.)))
                             .rounded(px(CORNER))
                             .flex()
                             .items_center()
@@ -267,7 +267,7 @@ impl MusicPlayer {
             .px_6()
             .py_5()
             .child(
-                div().flex().items_end().gap_7().child(cover_tile).child(
+                div().flex().items_end().gap_5().child(cover_tile).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -460,7 +460,7 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id("pl-cover-picker-close")
-                            .size(px(24.))
+                            .size(px(scaled(24.)))
                             .rounded(px(CORNER))
                             .flex()
                             .items_center()
@@ -497,7 +497,7 @@ impl MusicPlayer {
                                     let active = choice == pl_icon;
                                     div()
                                         .id(("pick-pl-icon", i))
-                                        .size(px(34.))
+                                        .size(px(scaled(34.)))
                                         .rounded(px(CORNER))
                                         .flex()
                                         .items_center()
@@ -536,7 +536,7 @@ impl MusicPlayer {
                                 let active = grad == pl_gradient;
                                 div()
                                     .id(("pick-pl-grad", i))
-                                    .size(px(28.))
+                                    .size(px(scaled(28.)))
                                     .rounded(px(CORNER))
                                     .cursor_pointer()
                                     .bg(gradient_bg(grad))
@@ -569,7 +569,7 @@ impl MusicPlayer {
                         |id: &'static str, label: &'static str, color: u32, active: bool| {
                             div()
                                 .id(id)
-                                .h(px(32.))
+                                .h(px(scaled(32.)))
                                 .px_2()
                                 .rounded(px(CORNER))
                                 .bg(rgb(if active { BUTTON_HOVER } else { BUTTON }))
@@ -580,7 +580,12 @@ impl MusicPlayer {
                                 .gap_1p5()
                                 .text_xs()
                                 .text_color(rgb(TEXT))
-                                .child(div().size(px(14.)).rounded(px(CORNER)).bg(rgb(color)))
+                                .child(
+                                    div()
+                                        .size(px(scaled(14.)))
+                                        .rounded(px(CORNER))
+                                        .bg(rgb(color)),
+                                )
                                 .child(label)
                                 .child(
                                     div()
@@ -617,7 +622,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("pl-grad-swap")
-                                        .h(px(32.))
+                                        .h(px(scaled(32.)))
                                         .px_2()
                                         .rounded(px(CORNER))
                                         .bg(rgb(BUTTON))
@@ -762,7 +767,7 @@ impl MusicPlayer {
                     .id(("upl-num-play", vis_ix))
                     .relative()
                     .w(px(num_width))
-                    .h(px(32.))
+                    .h(px(scaled(32.)))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -863,7 +868,7 @@ impl MusicPlayer {
             .child(
                 div()
                     .id(("upl-album", vis_ix))
-                    .w(px(ALBUM_WIDTH))
+                    .w(px(scaled(ALBUM_WIDTH)))
                     .min_w_0()
                     .truncate()
                     .text_sm()
@@ -883,7 +888,7 @@ impl MusicPlayer {
             )
             .child(
                 div()
-                    .w(px(64.))
+                    .w(px(scaled(64.)))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -892,7 +897,7 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id(("fav-upl", vis_ix))
-                            .size(px(30.))
+                            .size(px(scaled(30.)))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -924,7 +929,7 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id(("more-upl", vis_ix))
-                            .size(px(30.))
+                            .size(px(scaled(30.)))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -977,7 +982,7 @@ impl MusicPlayer {
                     div()
                         .absolute()
                         .left(px(12.))
-                        .right(px(12.))
+                        .right(px(scaled(12.)))
                         .h(px(2.))
                         .rounded(px(CORNER))
                         .bg(rgb(palette().accent))
