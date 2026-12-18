@@ -5,7 +5,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     Bounds, ContentMask, TextAlign, canvas, fill, point, size, AnyElement, ClipboardItem, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent,
-    ObjectFit, Point, ScrollEvent, SharedString, Stateful, Window, anchored, deferred, div, img,
+    ObjectFit, Point, ScrollEvent, SharedString, Stateful, Window, anchored, deferred, div, 
     linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, uniform_list,
 };
 
@@ -15,6 +15,7 @@ use crate::{
     SliderKind, TEXT, row_height, thumb_size, ui_scale,
     TRACK_BG,
     color_picker::{self, ColorPickerTarget},
+    decoded_images::art,
     file_title, format_duration_long, format_time,
     icons::{Icon, icon},
     library::{
@@ -48,7 +49,13 @@ const PLAYLIST_HERO_ART: f32 = 216.;
 /// Album grid cover art and card padding.
 const ALBUM_COVER: f32 = 196.;
 const ALBUM_CARD_PAD: f32 = 12.;
-const CARD_W_ALBUM: f32 = ALBUM_COVER + 2. * ALBUM_CARD_PAD + 2.;
+
+/// Album card width at the current UI scale: cover, padding and border.
+fn album_card_w() -> f32 {
+    scaled(ALBUM_COVER) + 2. * scaled(ALBUM_CARD_PAD) + 2.
+}
+/// Artist card width (unscaled).
+const ARTIST_CARD_W: f32 = 300.;
 
 /// Which view occupies the main content area.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1236,11 +1243,12 @@ impl MusicPlayer {
             );
         }
 
-        const CARD_W: f32 = CARD_W_ALBUM;
-        const GAP: f32 = 18.;
-        const PAD_X: f32 = 24.;
+        let card_w = album_card_w();
+        let gap = scaled(18.);
+        let pad_x = scaled(24.);
+        let row_h = scaled(ALBUM_COVER + 132.);
         let usable = (f32::from(window.viewport_size().width) - self.sidebar_width()).max(200.);
-        let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
+        let cols = (((usable - pad_x * 2. + gap) / (card_w + gap)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
 
         uniform_list(
@@ -1255,12 +1263,12 @@ impl MusicPlayer {
                         div()
                             .id(("album-row", row))
                             .w_full()
-                            .h(px(ALBUM_COVER + 132.))
-                            .px(px(PAD_X))
-                            .pt(px(16.))
+                            .h(px(row_h))
+                            .px(px(pad_x))
+                            .pt(px(scaled(16.)))
                             .flex()
                             .items_start()
-                            .gap(px(GAP))
+                            .gap(px(gap))
                             .children((start..end).map(|ix| render_album_card(ix, &albums[ix], cx)))
                     })
                     .collect()
@@ -1329,7 +1337,7 @@ impl MusicPlayer {
                     .overflow_hidden()
                     .shadow_md()
                     .map(|d| match album.thumb {
-                        Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+                        Some(t) => d.child(art(t).size_full().object_fit(ObjectFit::Cover)),
                         None => d
                             .bg(rgb(TRACK_BG))
                             .flex()
@@ -1422,11 +1430,12 @@ impl MusicPlayer {
             );
         }
 
-        const CARD_W: f32 = 300.;
-        const GAP: f32 = 16.;
-        const PAD_X: f32 = 24.;
+        let card_w = scaled(ARTIST_CARD_W);
+        let gap = scaled(16.);
+        let pad_x = scaled(24.);
+        let row_h = scaled(128.);
         let usable = (f32::from(window.viewport_size().width) - self.sidebar_width()).max(200.);
-        let cols = (((usable - PAD_X * 2. + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
+        let cols = (((usable - pad_x * 2. + gap) / (card_w + gap)).floor() as usize).max(1);
         let row_count = total.div_ceil(cols);
 
         uniform_list(
@@ -1441,12 +1450,12 @@ impl MusicPlayer {
                         div()
                             .id(("artist-row", row))
                             .w_full()
-                            .h(px(128.))
-                            .px(px(PAD_X))
-                            .pt(px(14.))
+                            .h(px(row_h))
+                            .px(px(pad_x))
+                            .pt(px(scaled(14.)))
                             .flex()
                             .items_start()
-                            .gap(px(GAP))
+                            .gap(px(gap))
                             .children((start..end).map(|ix| render_artist_card(ix, &artists[ix], cx)))
                     })
                     .collect()
@@ -1510,7 +1519,7 @@ impl MusicPlayer {
                     .overflow_hidden()
                     .shadow_md()
                     .map(|d| match artist.thumb {
-                        Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+                        Some(t) => d.child(art(t).size_full().object_fit(ObjectFit::Cover)),
                         None => d
                             .bg(rgb(TRACK_BG))
                             .flex()
@@ -3267,7 +3276,7 @@ impl MusicPlayer {
                             .rounded_lg()
                             .overflow_hidden()
                             .map(|d| match info.art.clone() {
-                                Some(art) => d.child(img(art).size_full().object_fit(ObjectFit::Cover)),
+                                Some(cover) => d.child(art(cover).size_full().object_fit(ObjectFit::Cover)),
                                 None => d
                                     .bg(rgb(TRACK_BG))
                                     .flex()
@@ -3474,12 +3483,12 @@ fn render_playlist_cover_box(
     match &pl.cover_mode {
         PlaylistCoverMode::Image(_) => {
             if let Some(img_arc) = custom_img {
-                return base.child(img(img_arc).size_full().object_fit(ObjectFit::Cover));
+                return base.child(art(img_arc).size_full().object_fit(ObjectFit::Cover));
             }
         }
         PlaylistCoverMode::Grid => {
             if grid_thumbs.len() == 1 {
-                return base.child(img(grid_thumbs[0].clone()).size_full().object_fit(ObjectFit::Cover));
+                return base.child(art(grid_thumbs[0].clone()).size_full().object_fit(ObjectFit::Cover));
             } else if grid_thumbs.len() >= 2 {
                 let cells: [Arc<gpui::Image>; 4] = match grid_thumbs.len() {
                     2 => [
@@ -3507,7 +3516,7 @@ fn render_playlist_cover_box(
                         .size(px(half))
                         .flex_none()
                         .overflow_hidden()
-                        .child(img(t).size_full().object_fit(ObjectFit::Cover))
+                        .child(art(t).size_full().object_fit(ObjectFit::Cover))
                 };
                 return base
                     .flex()
@@ -3552,25 +3561,25 @@ fn render_album_card(
 
     let cover = div()
         .relative()
-        .size(px(ALBUM_COVER))
+        .size(px(scaled(ALBUM_COVER)))
         .rounded_lg()
         .overflow_hidden()
         .map(|d| match album.thumb.clone() {
-            Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+            Some(t) => d.child(art(t).size_full().object_fit(ObjectFit::Cover)),
             None => d
                 .bg(rgb(TRACK_BG))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Disc, 56., DIM)),
+                .child(icon(Icon::Disc, scaled(56.), DIM)),
         })
         .child(
             div()
                 .id(("album-quick-play", ix))
                 .absolute()
-                .bottom(px(8.))
-                .right(px(8.))
-                .size(px(42.))
+                .bottom(px(scaled(8.)))
+                .right(px(scaled(8.)))
+                .size(px(scaled(42.)))
                 .rounded_full()
                 .bg(rgb(palette().accent))
                 .hover(|s| s.bg(rgb(palette().hover)))
@@ -3578,7 +3587,7 @@ fn render_album_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Play, 18., 0xffffff))
+                .child(icon(Icon::Play, scaled(18.), 0xffffff))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -3591,9 +3600,9 @@ fn render_album_card(
 
     div()
         .id(("album-card", ix))
-        .w(px(CARD_W_ALBUM))
+        .w(px(album_card_w()))
         .flex_none()
-        .p(px(ALBUM_CARD_PAD))
+        .p(px(scaled(ALBUM_CARD_PAD)))
         .rounded_xl()
         .bg(rgb(PANEL))
         .border_1()
@@ -3634,7 +3643,7 @@ fn render_artist_card(
 
     div()
         .id(("artist-card", ix))
-        .w(px(300.))
+        .w(px(scaled(ARTIST_CARD_W)))
         .p_3()
         .rounded_xl()
         .bg(rgb(PANEL))
@@ -3647,18 +3656,18 @@ fn render_artist_card(
         .gap_3()
         .child(
             div()
-                .size(px(68.))
+                .size(px(scaled(68.)))
                 .flex_none()
                 .rounded_full()
                 .overflow_hidden()
                 .map(|d| match artist.thumb.clone() {
-                    Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
+                    Some(t) => d.child(art(t).size_full().object_fit(ObjectFit::Cover)),
                     None => d
                         .bg(rgb(TRACK_BG))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(Icon::Users, 30., DIM)),
+                        .child(icon(Icon::Users, scaled(30.), DIM)),
                 }),
         )
         .child(

@@ -3,6 +3,7 @@
 
 mod audio;
 mod color_picker;
+mod decoded_images;
 mod icons;
 mod library;
 mod lyric_sweep;
@@ -32,7 +33,7 @@ use gpui::{
     ClipboardItem, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, Hsla,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
     PathPromptOptions, Pixels, Point, Rgba, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, canvas, div, img,
+    UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, canvas, div, 
     linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
 };
 use gpui_platform::application;
@@ -44,6 +45,7 @@ use library::{
     CachedTags, LibraryStore, LibraryTrack, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
     SongSort, UserPlaylist, natural_cmp,
 };
+use decoded_images::{DecodedImages, art};
 use lyrics::Lyrics;
 use text_edit::EditOutcome;
 use lyrics_anim::LyricsAnim;
@@ -458,6 +460,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) rename_edit: Option<text_edit::TextEdit>,
     /// What the name field measured when last drawn, for mouse clicks.
     pub(crate) rename_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
+    /// Which decoded covers to keep; the rest are freed.
+    decoded_images: DecodedImages,
 
     // ---- play order ----
     pub(crate) queue_source: QueueSource,
@@ -575,7 +579,7 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
         .rounded(px(5.))
         .overflow_hidden();
     match thumb {
-        Some(thumb) => tile.child(img(thumb).size_full().object_fit(ObjectFit::Cover)),
+        Some(thumb) => tile.child(art(thumb).size_full().object_fit(ObjectFit::Cover)),
         None => tile
             .bg(rgb(TRACK_BG))
             .flex()
@@ -712,6 +716,7 @@ impl MusicPlayer {
             scrollbar_grab: 0.,
             rename_edit: None,
             rename_layout: Default::default(),
+            decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             queue_source: QueueSource::None,
             shuffle: settings.shuffle,
             repeat: settings.repeat,
@@ -4039,7 +4044,7 @@ impl MusicPlayer {
             });
 
         match art {
-            Some(art) => frame.child(img(art).size_full().object_fit(ObjectFit::Cover)),
+            Some(cover) => frame.child(decoded_images::art(cover).size_full().object_fit(ObjectFit::Cover)),
             None => frame
                 .bg(rgb(TRACK_BG))
                 .flex()
@@ -4338,12 +4343,13 @@ impl MusicPlayer {
 
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.decoded_images.collect(cx);
         // A text field opened without a window at hand (e.g. a new
         // playlist's name) still needs the keyboard.
         if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }
-        let scale =ui_scale_for_width(f32::from(window.viewport_size().width));
+        let scale = ui_scale_for_width(f32::from(window.viewport_size().width));
         if (scale - ui_scale()).abs() > 0.005 {
             UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
             window.set_rem_size(px(BASE_REM * scale));
