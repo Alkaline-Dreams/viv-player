@@ -14,7 +14,8 @@ use crate::{
     library::{self, SongSort, UNKNOWN_ALBUM},
     settings::palette,
     theme::{
-        BG, BUTTON, DIM, MUTED, ROW_HOVER, TEXT, TRACK_BG, row_height, thumb_size, with_alpha,
+        BG, BUTTON, DIM, MUTED, ROW_HOVER, TEXT, TRACK_BG, row_height, scaled, thumb_size,
+        with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -129,7 +130,8 @@ impl MusicPlayer {
             .child(div().w(px(64.)).flex_none())
             .child(
                 div()
-                    .w(px(54.))
+                    .w(px(scaled(54.)))
+                    .whitespace_nowrap()
                     .flex_none()
                     .flex()
                     .justify_end()
@@ -488,7 +490,8 @@ impl MusicPlayer {
                             )
                             .child(
                                 div()
-                                    .w(px(54.))
+                                    .w(px(scaled(54.)))
+                                    .whitespace_nowrap()
                                     .flex_none()
                                     .text_right()
                                     .text_sm()

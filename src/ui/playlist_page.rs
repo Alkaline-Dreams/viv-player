@@ -1025,7 +1025,8 @@ impl MusicPlayer {
             )
             .child(
                 div()
-                    .w(px(54.))
+                    .w(px(scaled(54.)))
+                    .whitespace_nowrap()
                     .flex_none()
                     .text_right()
                     .text_sm()

@@ -13,7 +13,7 @@ use crate::{
     format::format_time,
     library::{self, UNKNOWN_ALBUM, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{BUTTON, DIM, MUTED, ROW_HOVER, TEXT, row_height, thumb_size},
+    theme::{BUTTON, DIM, MUTED, ROW_HOVER, TEXT, row_height, scaled, thumb_size},
     ui::{
         icons::{Icon, icon},
         widgets::{DraggedTrack, empty_placeholder, playing_marker, thumbnail},
@@ -378,7 +378,8 @@ impl MusicPlayer {
                             )
                             .child(
                                 div()
-                                    .w(px(54.))
+                                    .w(px(scaled(54.)))
+                                    .whitespace_nowrap()
                                     .flex_none()
                                     .text_right()
                                     .text_sm()

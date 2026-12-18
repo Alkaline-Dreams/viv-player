@@ -300,7 +300,8 @@ impl MusicPlayer {
                     .gap_2p5()
                     .child(
                         div()
-                            .w(px(46.))
+                            .w(px(scaled(46.)))
+                            .whitespace_nowrap()
                             .flex_none()
                             .text_right()
                             .text_xs()
@@ -311,7 +312,8 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id("toggle-remaining-time")
-                            .w(px(46.))
+                            .w(px(scaled(46.)))
+                            .whitespace_nowrap()
                             .flex_none()
                             .text_xs()
                             .text_color(rgb(MUTED))
