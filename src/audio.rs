@@ -1,6 +1,6 @@
 //! Thin wrapper around rodio that owns the output device and a single player.
 
-use std::{fs::File, path::Path, time::Duration};
+use std::{cell::Cell, fs::File, path::Path, time::Duration};
 
 use anyhow::{Context as _, Result};
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -9,6 +9,11 @@ pub struct AudioEngine {
     // The device sink must stay alive for as long as we want sound.
     _sink: MixerDeviceSink,
     player: Player,
+    /// User-facing slider volume in `[0.0, 1.0]`, mapped through a perceptual
+    /// quadratic curve so 10%–70% feels natural to human hearing.
+    ui_volume: Cell<f32>,
+    /// Linear ReplayGain multiplier for the active track (`1.0` when disabled or untagged).
+    track_gain: Cell<f32>,
 }
 
 impl AudioEngine {
@@ -17,11 +22,21 @@ impl AudioEngine {
             DeviceSinkBuilder::open_default_sink().context("could not open audio output device")?;
         sink.log_on_drop(false);
         let player = Player::connect_new(sink.mixer());
-        player.set_volume(0.7);
-        Ok(Self {
+        let engine = Self {
             _sink: sink,
             player,
-        })
+            ui_volume: Cell::new(0.7),
+            track_gain: Cell::new(1.0),
+        };
+        engine.sync_output_gain();
+        Ok(engine)
+    }
+
+    fn sync_output_gain(&self) {
+        let v = self.ui_volume.get().clamp(0.0, 1.0);
+        let perceptual = v * v;
+        let gain = (perceptual * self.track_gain.get()).clamp(0.0, 2.0);
+        self.player.set_volume(gain as _);
     }
 
     /// Replace whatever is playing with `path` and start playback.
@@ -70,10 +85,21 @@ impl AudioEngine {
     }
 
     pub fn volume(&self) -> f32 {
-        self.player.volume()
+        self.ui_volume.get()
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.player.set_volume(volume.clamp(0.0, 1.0) as _);
+        self.ui_volume.set(volume.clamp(0.0, 1.0));
+        self.sync_output_gain();
+    }
+
+    pub fn set_track_gain(&self, linear_gain: f32) {
+        let g = if linear_gain.is_finite() && linear_gain > 0.0 {
+            linear_gain.clamp(0.1, 2.5)
+        } else {
+            1.0
+        };
+        self.track_gain.set(g);
+        self.sync_output_gain();
     }
 }

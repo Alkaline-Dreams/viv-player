@@ -31,6 +31,10 @@ pub struct Settings {
     pub playlist: Vec<PathBuf>,
     /// The selected song, by path so it survives missing files.
     pub last_track: Option<PathBuf>,
+    /// Playback position in milliseconds inside `last_track` when last closed.
+    pub last_position_ms: u64,
+    /// Apply ReplayGain loudness tags when present so tracks play at even volume.
+    pub replay_gain: bool,
     pub song_sort: SongSort,
     pub song_sort_asc: bool,
     pub show_remaining_time: bool,
@@ -54,6 +58,18 @@ pub struct Settings {
     /// Sidebar width set by dragging its edge, in unscaled logical pixels
     /// (the window-size UI scale is applied on top).
     pub sidebar_width: f32,
+    /// Remembered window position, size, and maximized state.
+    pub window_bounds: Option<SavedWindowBounds>,
+}
+
+/// Serializable window geometry remembered across launches.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindowBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
 }
 
 /// Sidebar width limits and default, in unscaled logical pixels.
@@ -70,6 +86,8 @@ impl Default for Settings {
             restore_playlist: true,
             playlist: Vec::new(),
             last_track: None,
+            last_position_ms: 0,
+            replay_gain: false,
             song_sort: SongSort::Title,
             song_sort_asc: true,
             show_remaining_time: false,
@@ -81,6 +99,7 @@ impl Default for Settings {
             accent: Accent::Blue,
             custom_accent: 0x5b8cff,
             sidebar_width: SIDEBAR_DEFAULT,
+            window_bounds: None,
         }
     }
 }
@@ -154,6 +173,24 @@ impl Settings {
         self.custom_accent &= 0x00ff_ffff;
         if let Accent::Custom(c) = &mut self.accent {
             *c &= 0x00ff_ffff;
+        }
+        self.sidebar_width = if self.sidebar_width.is_finite() {
+            self.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+        } else {
+            SIDEBAR_DEFAULT
+        };
+        if let Some(wb) = self.window_bounds {
+            let valid = wb.x.is_finite()
+                && wb.y.is_finite()
+                && wb.width.is_finite()
+                && wb.height.is_finite()
+                && wb.width >= 640.
+                && wb.height >= 460.
+                && wb.x > -16_000.
+                && wb.y > -16_000.;
+            if !valid {
+                self.window_bounds = None;
+            }
         }
         self
     }
@@ -302,5 +339,39 @@ mod tests {
         assert_eq!(s.volume, 1.);
         assert_eq!(s.karaoke_pace, PACE_MAX);
         assert_eq!(s.lyrics_offset_ms, -OFFSET_LIMIT_MS);
+    }
+
+    #[test]
+    fn sanitizes_sidebar_width_and_invalid_window_bounds() {
+        let bad = Settings {
+            sidebar_width: f32::NAN,
+            window_bounds: Some(SavedWindowBounds {
+                x: 0.,
+                y: 0.,
+                width: 120.,
+                height: 80.,
+                maximized: false,
+            }),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(bad.sidebar_width, SIDEBAR_DEFAULT);
+        assert!(bad.window_bounds.is_none());
+
+        let good_wb = SavedWindowBounds {
+            x: 100.,
+            y: 80.,
+            width: 1400.,
+            height: 900.,
+            maximized: true,
+        };
+        let good = Settings {
+            sidebar_width: 9999.,
+            window_bounds: Some(good_wb),
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(good.sidebar_width, SIDEBAR_MAX);
+        assert_eq!(good.window_bounds, Some(good_wb));
     }
 }

@@ -58,6 +58,7 @@ impl MusicPlayer {
     fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let old_size = self.settings.lyrics_size;
         let old_offset = self.settings.lyrics_offset_ms;
+        let old_rg = self.settings.replay_gain;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -65,6 +66,9 @@ impl MusicPlayer {
         }
         if self.settings.lyrics_offset_ms != old_offset {
             self.update_lyric_line();
+        }
+        if self.settings.replay_gain != old_rg {
+            self.sync_replay_gain();
         }
         cx.notify();
     }
@@ -166,6 +170,9 @@ impl MusicPlayer {
         let restore = toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
             this.change(|s| s.restore_playlist = !s.restore_playlist, cx)
         }));
+        let replay_gain = toggle("replay-gain", s.replay_gain).on_click(
+            cx.listener(|this, _, _, cx| this.change(|s| s.replay_gain = !s.replay_gain, cx)),
+        );
 
         // ---- lyrics ----
         let karaoke = toggle("karaoke", s.karaoke).on_click(
@@ -344,8 +351,13 @@ impl MusicPlayer {
             .child(section("Playback"))
             .child(row(
                 "Reopen last queue",
-                "Restore your playback queue and current track next time.",
+                "Restore your playback queue, track, and position next time.",
                 restore,
+            ))
+            .child(row(
+                "Normalize loudness",
+                "Apply ReplayGain tags so loud and quiet masters play evenly.",
+                replay_gain,
             ))
             .child(section("Lyrics"))
             .child(row("Karaoke wipe", "Light up the current line as it's sung.", karaoke))

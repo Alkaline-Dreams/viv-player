@@ -25,7 +25,10 @@ use lofty::{
     tag::ItemKey,
 };
 
-use crate::lyrics::{self, LoadedLyrics};
+use crate::{
+    lyrics::{self, LoadedLyrics},
+    lyrics_bg::LyricsBackdrop,
+};
 
 /// Playlist/library thumbnails are this many pixels square. Big enough for the
 /// 2x2 playlist cover quadrants and album cards to stay sharp at 125–150%
@@ -256,11 +259,14 @@ fn codec_label(ft: FileType, path: &Path) -> String {
     }
 }
 
-/// Cover art and lyrics, loaded for the track that is playing.
+/// Cover art, lyrics, ReplayGain, and blurred ambient backdrop for the playing track.
 #[derive(Default)]
 pub struct TrackMeta {
     pub art: Option<Arc<Image>>,
     pub lyrics: Option<LoadedLyrics>,
+    pub backdrop: Option<LyricsBackdrop>,
+    /// Linear amplitude multiplier parsed from ReplayGain tags (`None` if untagged).
+    pub replay_gain: Option<f32>,
 }
 
 /// Blocking: read this on a background thread.
@@ -270,14 +276,54 @@ pub fn read(path: &Path) -> TrackMeta {
     meta.lyrics = lyrics::load(path, tagged.as_ref());
 
     if let Some(file) = &tagged {
-        meta.art = best_picture(file).and_then(|p| cover_art(p.data()));
+        meta.replay_gain = extract_replay_gain(file);
     }
-    if meta.art.is_none() {
-        meta.art = folder_cover_path(path)
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|bytes| cover_art(&bytes));
+
+    if let Some(file) = &tagged
+        && let Some(pic) = best_picture(file)
+        && let Some((hash, art)) = cover_art_with_key(pic.data())
+    {
+        meta.backdrop = lyrics_backdrop_for(hash, &art);
+        meta.art = Some(art);
+    }
+    if meta.art.is_none()
+        && let Some(bytes) = folder_cover_path(path).and_then(|p| std::fs::read(p).ok())
+        && let Some((hash, art)) = cover_art_with_key(&bytes)
+    {
+        meta.backdrop = lyrics_backdrop_for(hash, &art);
+        meta.art = Some(art);
     }
     meta
+}
+
+/// Parse `REPLAYGAIN_TRACK_GAIN` (or `REPLAYGAIN_ALBUM_GAIN` fallback), e.g. `"-6.42 dB"`,
+/// into a linear amplitude multiplier.
+pub fn parse_replay_gain_db(raw: &str) -> Option<f32> {
+    let cleaned = raw.trim();
+    let num_part = cleaned
+        .strip_suffix("dB")
+        .or_else(|| cleaned.strip_suffix("db"))
+        .or_else(|| cleaned.strip_suffix("DB"))
+        .unwrap_or(cleaned)
+        .trim();
+    let db: f32 = num_part.parse().ok()?;
+    if !db.is_finite() {
+        return None;
+    }
+    Some(10.0_f32.powf(db / 20.0).clamp(0.1, 2.5))
+}
+
+fn extract_replay_gain(file: &lofty::file::TaggedFile) -> Option<f32> {
+    for tag in file.tags() {
+        if let Some(raw) = tag
+            .get_string(ItemKey::ReplayGainTrackGain)
+            .or_else(|| tag.get_string(ItemKey::ReplayGainAlbumGain))
+            && let Some(gain) = parse_replay_gain_db(raw)
+        {
+            return Some(gain);
+        }
+    }
+    None
 }
 
 /// The front cover if the file has one, else its first picture.
@@ -332,14 +378,48 @@ impl ThumbCache {
     }
 }
 
+#[derive(Default)]
+struct BackdropCache {
+    map: HashMap<u64, LyricsBackdrop>,
+    order: VecDeque<u64>,
+}
+
+impl BackdropCache {
+    fn get(&self, key: u64) -> Option<LyricsBackdrop> {
+        self.map.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, value: LyricsBackdrop, max: usize) {
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        while self.map.len() >= max {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&oldest);
+        }
+        self.order.push_back(key);
+        self.map.insert(key, value);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+}
+
 static THUMBS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
 static COVERS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
+static BACKDROPS: LazyLock<Mutex<BackdropCache>> = LazyLock::new(Default::default);
 
 /// Drop cached thumbnails (e.g. on manual rescan) so memory is reclaimed
 /// and newly added folder covers are picked up.
 pub fn clear_thumb_cache() {
     THUMBS.lock().unwrap().clear();
     COVERS.lock().unwrap().clear();
+    BACKDROPS.lock().unwrap().clear();
 }
 
 fn cached(
@@ -481,11 +561,11 @@ fn thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
 /// Downscaled Now Playing / Track Info cover art (256x256), shared by content
 /// hash so switching between songs of an album reuses one GPU texture instead
 /// of decoding a 30–60 MB full-res image every time.
-fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
+fn cover_art_with_key(bytes: &[u8]) -> Option<(u64, Arc<Image>)> {
     let hash = hash_bytes(bytes);
     let key = ThumbKey::Picture(hash);
     if let Some(hit) = COVERS.lock().unwrap().get(&key) {
-        return hit.map(|(_, img)| img);
+        return hit;
     }
     let img = if is_small_animated_gif(bytes) {
         Arc::new(Image::from_bytes(ImageFormat::Gif, bytes.to_vec()))
@@ -496,7 +576,27 @@ fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
         .lock()
         .unwrap()
         .insert(key, Some((hash, img.clone())), MAX_COVERS);
-    Some(img)
+    Some((hash, img))
+}
+
+fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
+    cover_art_with_key(bytes).map(|(_, img)| img)
+}
+
+/// Build or reuse the blurred Lyrics background palette + tiny GPU washes for
+/// a 256×256 cover image. Cached by content hash so consecutive tracks from
+/// the same album share one backdrop without triggering a crossfade.
+fn lyrics_backdrop_for(hash: u64, cover: &Image) -> Option<LyricsBackdrop> {
+    if let Some(hit) = BACKDROPS.lock().unwrap().get(hash) {
+        return Some(hit);
+    }
+    let decoded = image::load_from_memory(&cover.bytes).ok()?;
+    let backdrop = LyricsBackdrop::from_image(&decoded, hash);
+    BACKDROPS
+        .lock()
+        .unwrap()
+        .insert(hash, backdrop.clone(), MAX_COVERS);
+    Some(backdrop)
 }
 
 /// Blocking: load a user-selected custom playlist cover image from disk,
@@ -760,5 +860,15 @@ mod tests {
         assert_eq!(decoded.get_pixel(0, 0).0[3], 128);
         assert_eq!(hash_bytes(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(hash_bytes(b"foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn parses_replay_gain_db_strings_cleanly() {
+        let g = parse_replay_gain_db("-6.02 dB").unwrap();
+        assert!((g - 0.5).abs() < 0.01);
+        let boost = parse_replay_gain_db("+3.0 db").unwrap();
+        assert!((boost - 1.4125).abs() < 0.01);
+        assert_eq!(parse_replay_gain_db("0 dB"), Some(1.0));
+        assert!(parse_replay_gain_db("not a gain").is_none());
     }
 }

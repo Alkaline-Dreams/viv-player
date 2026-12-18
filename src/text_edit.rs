@@ -44,6 +44,21 @@ impl TextEdit {
         }
     }
 
+    pub fn new_empty(max_chars: usize) -> Self {
+        Self {
+            text: String::new(),
+            cursor: 0,
+            anchor: 0,
+            max_chars,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+        self.anchor = 0;
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
