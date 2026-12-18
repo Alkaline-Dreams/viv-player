@@ -2378,7 +2378,28 @@ impl MusicPlayer {
                                     }))
                                     .into_any_element(),
                             })
-                            .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line)),
+                            .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
+                            .when(row_count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .pt_3()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            action_btn("pl-play", Icon::Play, "Play", true)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.play_open_playlist(pl_ix, false, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            action_btn("pl-shuffle", Icon::Shuffle, "Shuffle", false)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.play_open_playlist(pl_ix, true, cx);
+                                                })),
+                                        ),
+                                )
+                            }),
                     ),
             )
             .children(cover_picker_panel);

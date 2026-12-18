@@ -10,6 +10,7 @@ mod lyric_sweep;
 mod lyrics;
 mod lyrics_anim;
 mod lyrics_bg;
+mod media_keys;
 mod metadata;
 mod playback;
 mod settings;
@@ -51,6 +52,7 @@ use lyrics::Lyrics;
 use text_edit::EditOutcome;
 use lyrics_anim::LyricsAnim;
 use lyrics_bg::{LyricsBackdrop, LyricsBgState};
+use media_keys::{MediaKey, MediaKeys, NowPlaying, PlayState};
 use metadata::TrackMeta;
 use playback::{Repeat, Rng, ShufflePick};
 use settings::{Settings, palette};
@@ -442,6 +444,8 @@ pub(crate) struct MusicPlayer {
     // ---- lyrics & scrolling ----
     pub(crate) lyrics_anim: LyricsAnim,
     window_title: String,
+    /// Media keys and the system's now-playing display.
+    media_keys: Option<MediaKeys>,
     pub(crate) anim_origin: Instant,
     pub(crate) context_menu: Option<ContextMenu>,
     pub(crate) drag: Option<PlaylistDrag>,
@@ -717,6 +721,7 @@ impl MusicPlayer {
             color_picker: None,
             lyrics_anim,
             window_title: String::new(),
+            media_keys: MediaKeys::new(window),
             anim_origin: Instant::now(),
             context_menu: None,
             drag: None,
@@ -921,7 +926,44 @@ impl MusicPlayer {
         status_changed
     }
 
+    /// Act on media keys pressed since the last tick, then tell the system
+    /// what's playing. Runs from the timer rather than rendering so it keeps
+    /// working while the window is minimized.
+    fn sync_media_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(keys) = &self.media_keys else { return };
+        for key in keys.take_pressed() {
+            match key {
+                MediaKey::Play if !self.is_playing() => self.toggle_play(cx),
+                MediaKey::Pause if self.is_playing() => self.toggle_play(cx),
+                MediaKey::Play | MediaKey::Pause => {}
+                MediaKey::Next => self.next(cx),
+                MediaKey::Previous => self.prev(cx),
+                MediaKey::Stop => self.stop(cx),
+            }
+        }
+        let state = if self.is_playing() {
+            PlayState::Playing
+        } else if self.active {
+            PlayState::Paused
+        } else {
+            PlayState::Stopped
+        };
+        let song = self
+            .current
+            .and_then(|ix| self.tracks.get(ix))
+            .map(|t| NowPlaying {
+                title: t.title.clone(),
+                artist: t.artist.clone().unwrap_or_default(),
+                album: t.album.clone().unwrap_or_default(),
+                cover: t.thumb.clone(),
+            });
+        if let Some(keys) = &mut self.media_keys {
+            keys.update(state, song);
+        }
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
+        self.sync_media_keys(cx);
         let mut notify = false;
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
@@ -2741,6 +2783,25 @@ impl MusicPlayer {
             QueueSource::Playlist(pl_ix),
             cx,
         );
+    }
+
+    /// Play the playlist page's songs from the top, or shuffled. Like its
+    /// rows, this follows the filter typed in the search box.
+    pub(crate) fn play_open_playlist(
+        &mut self,
+        pl_ix: usize,
+        shuffle: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(paths) = self
+            .view_cache
+            .playlist
+            .as_ref()
+            .filter(|c| c.pl_ix == pl_ix)
+            .map(|c| c.visible_paths.clone())
+        {
+            self.play_playlist(pl_ix, &paths, 0, shuffle, cx);
+        }
     }
 
     pub(crate) fn play_single_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {

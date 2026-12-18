@@ -10,6 +10,7 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 - **User Playlists** (customizable icons with gradients, 2×2 album-art collage grids, or custom cover images) & separate **Playback Queue** with live Favorites/Playlist queue sync, drag-and-drop reordering, auto-scroll, and right-click context menus
 - Drag and drop folders or audio files straight from Windows Explorer
 - Shuffle and repeat (all / one), hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
+- Keyboard and headset media keys, with the song and cover shown in Windows' media controls
 - Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it
 - Settings: watched library folders, remembered queue, lyrics timing and text size, accent colours
 
@@ -21,6 +22,7 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | Key | Action |
 | --- | --- |
 | Space | Play / pause |
+| Media keys | Play / pause, next, previous, stop (also in the background) |
 | Left / Right | Previous / next track |
 | Shift+Left / Shift+Right | Seek −5s / +5s |
 | Up / Down | Volume |
