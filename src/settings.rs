@@ -51,7 +51,15 @@ pub struct Settings {
     pub accent: Accent,
     /// Remembered custom RGB accent colour (`0xRRGGBB`) when switching between presets and Custom.
     pub custom_accent: u32,
+    /// Sidebar width set by dragging its edge, in unscaled logical pixels
+    /// (the window-size UI scale is applied on top).
+    pub sidebar_width: f32,
 }
+
+/// Sidebar width limits and default, in unscaled logical pixels.
+pub const SIDEBAR_MIN: f32 = 220.;
+pub const SIDEBAR_MAX: f32 = 480.;
+pub const SIDEBAR_DEFAULT: f32 = 284.;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -72,6 +80,7 @@ impl Default for Settings {
             lyrics_size: LyricsSize::Medium,
             accent: Accent::Blue,
             custom_accent: 0x5b8cff,
+            sidebar_width: SIDEBAR_DEFAULT,
         }
     }
 }
@@ -163,17 +172,17 @@ impl LyricsSize {
 
     pub fn px(self) -> f32 {
         match self {
-            LyricsSize::Small => 20.,
-            LyricsSize::Medium => 24.,
-            LyricsSize::Large => 30.,
+            LyricsSize::Small => 26.,
+            LyricsSize::Medium => 32.,
+            LyricsSize::Large => 40.,
         }
     }
 
     pub fn plain_px(self) -> f32 {
         match self {
-            LyricsSize::Small => 16.,
-            LyricsSize::Medium => 19.,
-            LyricsSize::Large => 24.,
+            LyricsSize::Small => 20.,
+            LyricsSize::Medium => 24.,
+            LyricsSize::Large => 30.,
         }
     }
 

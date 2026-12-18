@@ -27,9 +27,15 @@ use lofty::{
 
 use crate::lyrics::{self, LoadedLyrics};
 
-/// Playlist/library thumbnails are this many pixels square (2x their on-screen
-/// size, so they stay sharp on high-DPI screens).
-pub const THUMB_PX: u32 = 96;
+/// Playlist/library thumbnails are this many pixels square. Big enough for the
+/// 2x2 playlist cover quadrants and album cards to stay sharp at 125–150%
+/// display scaling; GPUI keeps decoded images resident, so don't go higher.
+pub const THUMB_PX: u32 = 192;
+/// Bump when thumbnail size or encoding changes so stale disk thumbnails are
+/// regenerated instead of reused (the disk cache is keyed by source hash only).
+const THUMB_CACHE_DIR: &str = "thumbs-192";
+/// Earlier thumbnail cache folders, deleted on the next prune.
+const LEGACY_THUMB_DIRS: &[&str] = &["thumbs"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
 /// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
 const COVER_PX: u32 = 256;
@@ -348,13 +354,17 @@ fn cached(
     thumb
 }
 
-/// Directory holding persisted 96x96 thumbnails (`%APPDATA%\V.IV Player\thumbs\`).
-fn thumbs_dir() -> Option<PathBuf> {
+fn app_data_dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
-    Some(base.join("V.IV Player").join("thumbs"))
+    Some(base.join("V.IV Player"))
+}
+
+/// Directory holding persisted thumbnails (`%APPDATA%\V.IV Player\thumbs-192\`).
+fn thumbs_dir() -> Option<PathBuf> {
+    Some(app_data_dir()?.join(THUMB_CACHE_DIR))
 }
 
 fn disk_thumb_path(hash: u64, ext: &str) -> Option<PathBuf> {
@@ -410,6 +420,11 @@ fn save_disk_thumb(hash: u64, img: &Image) {
 
 /// Remove orphaned thumbnail files on disk that no library track references.
 pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
+    if let Some(base) = app_data_dir() {
+        for legacy in LEGACY_THUMB_DIRS {
+            let _ = std::fs::remove_dir_all(base.join(legacy));
+        }
+    }
     let Some(dir) = thumbs_dir() else { return };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -475,7 +490,7 @@ fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     let img = if is_small_animated_gif(bytes) {
         Arc::new(Image::from_bytes(ImageFormat::Gif, bytes.to_vec()))
     } else {
-        make_square_image(bytes, COVER_PX, 88)?
+        make_square_image(bytes, COVER_PX, 92)?
     };
     COVERS
         .lock()
@@ -502,7 +517,7 @@ fn is_small_animated_gif(bytes: &[u8]) -> bool {
 }
 
 fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
-    make_square_image(bytes, THUMB_PX, 85)
+    make_square_image(bytes, THUMB_PX, 90)
 }
 
 fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<Arc<Image>> {
@@ -519,7 +534,14 @@ fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<A
     };
     let out_px = side.min(target_px);
     let resized = if side > out_px {
-        cropped.thumbnail_exact(out_px, out_px)
+        // Area-average huge covers down to 2x first (fast, alias-free), then
+        // finish with Lanczos3 so the final pixels stay crisp.
+        let pre = if side > out_px * 2 {
+            cropped.thumbnail_exact(out_px * 2, out_px * 2)
+        } else {
+            cropped
+        };
+        pre.resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
     } else {
         cropped
     };

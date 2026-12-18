@@ -13,6 +13,7 @@ mod playback;
 mod settings;
 mod settings_view;
 mod smooth_scroll;
+mod text_edit;
 mod views;
 
 use std::{
@@ -20,12 +21,15 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering as AtomicOrdering},
+    },
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, Hsla,
+    ClipboardItem, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ExternalPaths, FocusHandle, Hsla,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
     PathPromptOptions, Pixels, Point, Rgba, ScrollEvent, ScrollHandle, SharedString, Stateful,
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, canvas, div, img,
@@ -41,6 +45,7 @@ use library::{
     SongSort, UserPlaylist, natural_cmp,
 };
 use lyrics::Lyrics;
+use text_edit::EditOutcome;
 use lyrics_anim::LyricsAnim;
 use metadata::TrackMeta;
 use playback::{Repeat, Rng, ShufflePick};
@@ -74,11 +79,40 @@ actions!(
 
 pub(crate) const APP_NAME: &str = "V.IV Player";
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "ogg", "oga", "m4a", "mp4", "aac"];
-const ART_SIZE: f32 = 84.;
+const ART_SIZE: f32 = 104.;
 /// Song rows hold two lines: title and artist.
-pub(crate) const ROW_HEIGHT: f32 = 58.;
+pub(crate) const ROW_HEIGHT: f32 = 68.;
 /// Album-art thumbnails in track rows.
-pub(crate) const THUMB_SIZE: f32 = 44.;
+pub(crate) const THUMB_SIZE: f32 = 52.;
+
+// ---------- window-size scaling ----------
+/// Base rem (all text and rem-based spacing) at the reference window width.
+const BASE_REM: f32 = 20.;
+/// Window width the fixed sizes above were tuned for.
+const REFERENCE_WIDTH: f32 = 1320.;
+/// `f32::to_bits` of the current UI scale (1.0 at `REFERENCE_WIDTH`).
+static UI_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// Gentle UI scale for a window width: grows half as fast as the width and is
+/// clamped so small windows stay usable and very wide ones don't get cartoonish.
+pub(crate) fn ui_scale_for_width(width: f32) -> f32 {
+    (1. + (width / REFERENCE_WIDTH - 1.) * 0.5).clamp(0.92, 1.15)
+}
+
+/// Current UI scale, updated from the window width at the start of each render.
+pub(crate) fn ui_scale() -> f32 {
+    f32::from_bits(UI_SCALE_BITS.load(AtomicOrdering::Relaxed))
+}
+
+/// Song-row height at the current scale (rows hold two lines of rem text).
+pub(crate) fn row_height() -> f32 {
+    (ROW_HEIGHT * ui_scale()).round()
+}
+
+/// Row thumbnail size at the current scale.
+pub(crate) fn thumb_size() -> f32 {
+    (THUMB_SIZE * ui_scale()).round()
+}
 
 // ---------- synced lyrics look ----------
 const LYRIC_ALPHA_UPCOMING: f32 = 0.40;
@@ -182,6 +216,62 @@ pub(crate) enum SliderKind {
     Volume,
     ColorSv,
     ColorHue,
+    /// Dragging the sidebar's right edge.
+    Sidebar,
+    /// Dragging a list's scrollbar thumb.
+    Scrollbar(ScrollTarget),
+    /// Drag-selecting text in the playlist name field.
+    TextSelect,
+}
+
+/// Which scrolling track list a scrollbar drives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ScrollTarget {
+    /// Songs, Favorites, album/artist tracks and playlists (`library_scroll`).
+    Library,
+    /// The playback queue (`playlist_scroll`).
+    Queue,
+}
+
+/// Where a scrollbar's thumb sits, in window pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollbarGeom {
+    /// Top of the track the thumb runs in (window y).
+    pub(crate) track_top: f32,
+    pub(crate) track_h: f32,
+    /// Thumb top relative to `track_top`.
+    pub(crate) thumb_top: f32,
+    pub(crate) thumb_h: f32,
+    /// Largest scroll distance.
+    pub(crate) max: f32,
+}
+
+/// Inset of the scrollbar track from the list's top and bottom edges.
+pub(crate) const SCROLLBAR_INSET: f32 = 4.;
+const SCROLLBAR_MIN_THUMB: f32 = 36.;
+
+/// Lay out a scrollbar for a list `view_h` tall starting at window y `top`,
+/// scrolled `scroll` of `max`. None when there's nothing to scroll.
+pub(crate) fn scrollbar_layout(top: f32, view_h: f32, max: f32, scroll: f32) -> Option<ScrollbarGeom> {
+    let track_h = view_h - 2. * SCROLLBAR_INSET;
+    if max <= 1. || track_h <= SCROLLBAR_MIN_THUMB {
+        return None;
+    }
+    let thumb_h = (track_h * view_h / (view_h + max)).clamp(SCROLLBAR_MIN_THUMB, track_h);
+    let thumb_top = scroll.clamp(0., max) / max * (track_h - thumb_h);
+    Some(ScrollbarGeom {
+        track_top: top + SCROLLBAR_INSET,
+        track_h,
+        thumb_top,
+        thumb_h,
+        max,
+    })
+}
+
+/// Scroll distance that puts the thumb's top at `thumb_top` (relative to the track).
+pub(crate) fn scroll_for_thumb(geom: &ScrollbarGeom, thumb_top: f32) -> f32 {
+    let room = (geom.track_h - geom.thumb_h).max(1.);
+    (thumb_top / room).clamp(0., 1.) * geom.max
 }
 
 /// Which text field is capturing typed keystrokes.
@@ -356,10 +446,18 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_smooth: SmoothScroll,
     pub(crate) settings_smooth: SmoothScroll,
     pub(crate) info_smooth: SmoothScroll,
+    pub(crate) sidebar_smooth: SmoothScroll,
     pub(crate) info_modal: Option<InfoModalState>,
     pub(crate) picking_playlist_icon: Option<usize>,
     /// Loaded custom playlist cover images keyed by their disk path.
     pub(crate) playlist_custom_covers: HashMap<PathBuf, Arc<gpui::Image>>,
+    /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
+    scrollbar_grab: f32,
+    /// The playlist name being typed while `active_input` is `PlaylistName`.
+    /// The playlist keeps its old name until the edit is committed.
+    pub(crate) rename_edit: Option<text_edit::TextEdit>,
+    /// What the name field measured when last drawn, for mouse clicks.
+    pub(crate) rename_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
 
     // ---- play order ----
     pub(crate) queue_source: QueueSource,
@@ -524,7 +622,7 @@ impl MusicPlayer {
         .detach();
 
         let focus_handle = cx.focus_handle();
-        window.set_rem_size(px(18.));
+        window.set_rem_size(px(BASE_REM));
         window.focus(&focus_handle, cx);
 
         let mut settings = Settings::load();
@@ -607,9 +705,13 @@ impl MusicPlayer {
             lyrics_smooth: SmoothScroll::new(lyrics_scroll),
             settings_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
+            sidebar_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_modal: None,
             picking_playlist_icon: None,
             playlist_custom_covers: HashMap::new(),
+            scrollbar_grab: 0.,
+            rename_edit: None,
+            rename_layout: Default::default(),
             queue_source: QueueSource::None,
             shuffle: settings.shuffle,
             repeat: settings.repeat,
@@ -935,17 +1037,62 @@ impl MusicPlayer {
         cx.notify();
     }
 
+    /// Open the name editor for playlist ix, with the whole name selected.
+    fn begin_playlist_rename(&mut self, ix: usize) {
+        if let Some(ActiveInput::PlaylistName(cur)) = self.active_input
+            && cur != ix
+        {
+            self.finish_playlist_rename(cur);
+        }
+        let Some(pl) = self.library_store.playlists.get(ix) else {
+            return;
+        };
+        self.rename_edit = Some(text_edit::TextEdit::new_selected(&pl.name, 80));
+        self.active_input = Some(ActiveInput::PlaylistName(ix));
+    }
+
+    /// Accept the typed name. A blank name keeps the old one.
     fn finish_playlist_rename(&mut self, ix: usize) {
-        if let Some(pl) = self.library_store.playlists.get_mut(ix) {
-            let trimmed = pl.name.trim().to_string();
-            pl.name = if trimmed.is_empty() {
-                format!("Playlist {}", ix + 1)
-            } else {
-                trimmed
-            };
-            self.library_dirty = true;
+        if let Some(edit) = self.rename_edit.take()
+            && let Some(pl) = self.library_store.playlists.get_mut(ix)
+        {
+            let name = edit.text().trim();
+            if !name.is_empty() && name != pl.name {
+                pl.name = name.to_string();
+                self.library_dirty = true;
+            }
         }
         if self.active_input == Some(ActiveInput::PlaylistName(ix)) {
+            self.active_input = None;
+        }
+    }
+
+    /// Mouse press in the name field: place the caret (shift extends the
+    /// selection) and start drag-selecting; double-click selects a word,
+    /// triple-click everything.
+    pub(crate) fn rename_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let at = self.rename_layout.borrow().index_at(f32::from(ev.position.x));
+        let (Some(i), Some(edit)) = (at, self.rename_edit.as_mut()) else {
+            return;
+        };
+        match ev.click_count {
+            0 | 1 => {
+                edit.set_cursor(i, ev.modifiers.shift);
+                self.dragging = Some(SliderKind::TextSelect);
+            }
+            2 => edit.select_word_at(i),
+            _ => edit.select_all(),
+        }
+        cx.notify();
+    }
+
+    /// Throw the typed name away.
+    fn cancel_playlist_rename(&mut self) {
+        self.rename_edit = None;
+        if self.dragging == Some(SliderKind::TextSelect) {
+            self.dragging = None;
+        }
+        if matches!(self.active_input, Some(ActiveInput::PlaylistName(_))) {
             self.active_input = None;
         }
     }
@@ -956,6 +1103,27 @@ impl MusicPlayer {
         };
         let ks = &ev.keystroke;
         let key = ks.key.as_str();
+
+        if let ActiveInput::PlaylistName(ix) = input {
+            let Some(edit) = self.rename_edit.as_mut() else {
+                self.active_input = None;
+                return;
+            };
+            match edit.handle_key(ks) {
+                EditOutcome::Commit => self.finish_playlist_rename(ix),
+                EditOutcome::Cancel => self.cancel_playlist_rename(),
+                EditOutcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                EditOutcome::Paste => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        edit.insert(text.trim());
+                    }
+                }
+                EditOutcome::Changed | EditOutcome::Moved | EditOutcome::Ignored => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
 
         if key == "escape" {
             match input {
@@ -968,7 +1136,7 @@ impl MusicPlayer {
                         self.active_input = None;
                     }
                 }
-                ActiveInput::PlaylistName(ix) => self.finish_playlist_rename(ix),
+                ActiveInput::PlaylistName(_) => unreachable!(),
                 ActiveInput::ColorHex => {
                     if let Some(cp) = self.color_picker.as_mut() {
                         cp.hex_buf = color_picker::format_hex(cp.rgb());
@@ -996,7 +1164,7 @@ impl MusicPlayer {
                         }
                     }
                 }
-                ActiveInput::PlaylistName(ix) => self.finish_playlist_rename(ix),
+                ActiveInput::PlaylistName(_) => unreachable!(),
                 ActiveInput::ColorHex => {
                     if let Some(raw) = self.color_picker.as_ref().map(|p| p.hex_buf.clone()) {
                         if let Some(c) = color_picker::parse_hex(&raw) {
@@ -1081,12 +1249,8 @@ impl MusicPlayer {
         let is_search = input == ActiveInput::Search;
         let target: Option<&mut String> = match input {
             ActiveInput::Search => Some(&mut self.search_query),
-            ActiveInput::PlaylistName(ix) => self
-                .library_store
-                .playlists
-                .get_mut(ix)
-                .map(|p| &mut p.name),
-            ActiveInput::ColorHex => unreachable!(),
+            ActiveInput::PlaylistName(_) | ActiveInput::ColorHex => unreachable!(),
+
         };
         let Some(buf) = target else {
             self.active_input = None;
@@ -1955,7 +2119,7 @@ impl MusicPlayer {
         self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(ix);
         self.last_non_lyrics_view = NavView::Playlist(ix);
-        self.active_input = Some(ActiveInput::PlaylistName(ix));
+        self.begin_playlist_rename(ix);
         cx.notify();
     }
 
@@ -2210,7 +2374,7 @@ impl MusicPlayer {
         cx: &mut Context<Self>,
     ) {
         if ix < self.library_store.playlists.len() {
-            self.active_input = Some(ActiveInput::PlaylistName(ix));
+            self.begin_playlist_rename(ix);
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -2276,7 +2440,7 @@ impl MusicPlayer {
             }
         }
         match self.active_input {
-            Some(ActiveInput::PlaylistName(cur)) if cur == ix => self.active_input = None,
+            Some(ActiveInput::PlaylistName(cur)) if cur == ix => self.cancel_playlist_rename(),
             Some(ActiveInput::PlaylistName(cur)) if cur > ix => {
                 self.active_input = Some(ActiveInput::PlaylistName(cur - 1));
             }
@@ -2712,6 +2876,7 @@ impl MusicPlayer {
             NavView::Albums | NavView::Artists => self.grid_smooth.step(),
             _ => self.library_smooth.step(),
         };
+        moving |= self.sidebar_smooth.step();
         if self.show_settings {
             moving |= self.settings_smooth.step();
         }
@@ -3026,7 +3191,7 @@ impl MusicPlayer {
         let Some(drag) = &mut self.drag else { return };
         drag.gap = drag.list.contains(&drag.pointer).then(|| {
             let content_y = drag.pointer.y - drag.list.top() + scroll_y;
-            gap_at(f32::from(content_y), ROW_HEIGHT, len)
+            gap_at(f32::from(content_y), row_height(), len)
         });
     }
 
@@ -3497,8 +3662,86 @@ impl MusicPlayer {
                     self.apply_color_to_target(target, c, cx);
                 }
             }
+            Some(SliderKind::Scrollbar(target)) => {
+                let handle = self.scroll_handle_for(target);
+                if let Some(geom) = self.scrollbar_geom(target) {
+                    let thumb_top = f32::from(position.y) - geom.track_top - self.scrollbar_grab;
+                    let scroll = scroll_for_thumb(&geom, thumb_top);
+                    handle.set_offset(point(handle.offset().x, px(-scroll)));
+                    self.smooth_for(target).sync();
+                    cx.notify();
+                }
+            }
+            Some(SliderKind::TextSelect) => {
+                let at = self.rename_layout.borrow().index_at(f32::from(position.x));
+                if let (Some(i), Some(edit)) = (at, self.rename_edit.as_mut()) {
+                    edit.set_cursor(i, true);
+                    cx.notify();
+                }
+            }
+            Some(SliderKind::Sidebar) => {
+                // The sidebar starts at the window's left edge, so the pointer's
+                // x is the new width; store it unscaled.
+                let base = (f32::from(position.x) / ui_scale())
+                    .clamp(settings::SIDEBAR_MIN, settings::SIDEBAR_MAX)
+                    .round();
+                if base != self.settings.sidebar_width {
+                    self.settings.sidebar_width = base;
+                    cx.notify();
+                }
+            }
             None => {}
         }
+    }
+
+    pub(crate) fn scroll_handle_for(&self, target: ScrollTarget) -> ScrollHandle {
+        let list = match target {
+            ScrollTarget::Library => &self.library_scroll,
+            ScrollTarget::Queue => &self.playlist_scroll,
+        };
+        list.0.borrow().base_handle.clone()
+    }
+
+    fn smooth_for(&mut self, target: ScrollTarget) -> &mut SmoothScroll {
+        match target {
+            ScrollTarget::Library => &mut self.library_smooth,
+            ScrollTarget::Queue => &mut self.playlist_smooth,
+        }
+    }
+
+    /// Current scrollbar layout for a list, from its last laid-out bounds.
+    pub(crate) fn scrollbar_geom(&self, target: ScrollTarget) -> Option<ScrollbarGeom> {
+        let handle = self.scroll_handle_for(target);
+        let bounds = handle.bounds();
+        scrollbar_layout(
+            f32::from(bounds.top()),
+            f32::from(bounds.size.height),
+            f32::from(handle.max_offset().y),
+            -f32::from(handle.offset().y),
+        )
+    }
+
+    /// Press on a scrollbar: grab the thumb where it was pressed, or, on the
+    /// bare track, jump so the thumb centres under the pointer.
+    pub(crate) fn begin_scrollbar_drag(
+        &mut self,
+        target: ScrollTarget,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(geom) = self.scrollbar_geom(target) else {
+            return;
+        };
+        let y = f32::from(position.y);
+        let thumb_abs = geom.track_top + geom.thumb_top;
+        self.scrollbar_grab = if (thumb_abs..=thumb_abs + geom.thumb_h).contains(&y) {
+            y - thumb_abs
+        } else {
+            geom.thumb_h / 2.
+        };
+        self.context_menu = None;
+        self.dragging = Some(SliderKind::Scrollbar(target));
+        self.update_drag(position, cx);
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
@@ -3570,7 +3813,7 @@ impl MusicPlayer {
                 let view_h = anim.scroll.bounds().size.height;
                 let current = anim.current();
                 let sweep = self.current_sweep();
-                let lyric_size = self.settings.lyrics_size.px();
+                let lyric_size = (self.settings.lyrics_size.px() * ui_scale()).round();
 
                 list.pt(view_h * lyrics_anim::ANCHOR)
                     .pb(view_h * (1. - lyrics_anim::ANCHOR))
@@ -3594,7 +3837,7 @@ impl MusicPlayer {
                         div()
                             .id(("lyric", i))
                             .w_full()
-                            .py(px(10.))
+                            .py(px((lyric_size * 0.4).round()))
                             .text_size(px(lyric_size))
                             .line_height(relative(1.3))
                             .font_weight(gpui::FontWeight::BOLD)
@@ -3641,7 +3884,7 @@ impl MusicPlayer {
                     }))
             }
             Lyrics::Plain(lines) => {
-                let plain_size = self.settings.lyrics_size.plain_px();
+                let plain_size = (self.settings.lyrics_size.plain_px() * ui_scale()).round();
                 list.py(px(LYRIC_EDGE_FADE)).children(
                     lines.iter().enumerate().map(move |(i, line)| {
                         div()
@@ -3713,8 +3956,8 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .h(px(34.))
-                .px_3p5()
+                .h(px(40.))
+                .px_4()
                 .rounded_full()
                 .bg(rgb(bg))
                 .hover(move |s| s.bg(rgb(hover)))
@@ -3722,7 +3965,7 @@ impl MusicPlayer {
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(fg))
-                .child(icon(glyph, 16., fg))
+                .child(icon(glyph, 18., fg))
                 .child(label)
                 .when(dot && !on, |d| {
                     d.child(
@@ -3785,7 +4028,7 @@ impl MusicPlayer {
         let frame = div()
             .id("now-playing-art")
             .flex_none()
-            .size(px(ART_SIZE))
+            .size(px((ART_SIZE * ui_scale()).round()))
             .rounded_lg()
             .overflow_hidden()
             .when_some(jump_album, |d, ak| {
@@ -3802,7 +4045,7 @@ impl MusicPlayer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::Music, 32., MUTED)),
+                .child(icon(Icon::Music, 38., MUTED)),
         }
     }
 
@@ -3895,7 +4138,7 @@ impl MusicPlayer {
                                 d.child(
                                     div()
                                         .id("now-playing-fav")
-                                        .size(px(28.))
+                                        .size(px(32.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -3905,7 +4148,7 @@ impl MusicPlayer {
                                         .hover(|s| s.bg(rgb(BUTTON)))
                                         .child(icon(
                                             if is_fav { Icon::HeartFilled } else { Icon::Heart },
-                                            16.,
+                                            19.,
                                             if is_fav { palette().accent } else { MUTED },
                                         ))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3915,7 +4158,7 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("now-playing-info")
-                                        .size(px(28.))
+                                        .size(px(32.))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -3925,7 +4168,7 @@ impl MusicPlayer {
                                         .hover(|s| s.bg(rgb(BUTTON)))
                                         .child(icon(
                                             Icon::Info,
-                                            16.,
+                                            19.,
                                             if self.info_modal.is_some() {
                                                 palette().accent
                                             } else {
@@ -3984,12 +4227,12 @@ impl MusicPlayer {
         let volume_bar = slider(
             "volume",
             volume,
-            5.,
+            6.,
             self.engine.is_some(),
             self.dragging == Some(SliderKind::Volume),
             self.volume_bounds.clone(),
         )
-        .w(px(140.))
+        .w(px(160.))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -4026,19 +4269,19 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_shuffle(cx))),
                     )
                     .child(
-                        round_button("stop", Icon::Stop, 40., 17., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("stop", Icon::Stop, 46., 19., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                     )
                     .child(
-                        round_button("prev", Icon::Prev, 40., 19., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("prev", Icon::Prev, 46., 21., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
                     )
                     .child(
                         round_button(
                             "play",
                             play_icon,
-                            50.,
-                            22.,
+                            58.,
+                            25.,
                             palette().accent,
                             palette().hover,
                             0xffffff,
@@ -4046,7 +4289,7 @@ impl MusicPlayer {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                     )
                     .child(
-                        round_button("next", Icon::Next, 40., 19., BUTTON, BUTTON_HOVER, TEXT)
+                        round_button("next", Icon::Next, 46., 21., BUTTON, BUTTON_HOVER, TEXT)
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
                     )
                     .child(
@@ -4078,13 +4321,13 @@ impl MusicPlayer {
                         }
                     }))
                     .child(
-                        round_button("mute", volume_icon, 34., 19., PANEL, BUTTON, MUTED)
+                        round_button("mute", volume_icon, 38., 21., PANEL, BUTTON, MUTED)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                     )
                     .child(volume_bar)
                     .child(
                         div()
-                            .w(px(42.))
+                            .w(px(48.))
                             .text_xs()
                             .text_color(rgb(MUTED))
                             .child(format!("{}%", (volume * 100.).round() as u32)),
@@ -4095,6 +4338,16 @@ impl MusicPlayer {
 
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A text field opened without a window at hand (e.g. a new
+        // playlist's name) still needs the keyboard.
+        if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+        let scale =ui_scale_for_width(f32::from(window.viewport_size().width));
+        if (scale - ui_scale()).abs() > 0.005 {
+            UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
+            window.set_rem_size(px(BASE_REM * scale));
+        }
         self.ensure_view_cache();
         self.step_lyrics(window);
         self.step_smooth_scroll(window);
@@ -4121,7 +4374,14 @@ impl Render for MusicPlayer {
 
         div()
             .track_focus(&self.focus_handle)
-            .key_context("MusicPlayer")
+            // While a text field has the keyboard, switch context so the
+            // single-key shortcuts (space, S, F, arrows...) don't fire and
+            // the keys reach the field instead.
+            .key_context(if self.active_input.is_some() {
+                "MusicPlayerTyping"
+            } else {
+                "MusicPlayer"
+            })
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(move |this, _: &PlayPause, _, cx| {
                 if shortcuts_free {
@@ -4281,6 +4541,11 @@ impl Render for MusicPlayer {
                     }
                 }),
             )
+            // Keep the resize cursor while the sidebar edge is being dragged,
+            // even when the pointer runs ahead of the thin handle.
+            .when(self.dragging == Some(SliderKind::Sidebar), |d| {
+                d.cursor_col_resize()
+            })
             .relative()
             .size_full()
             .flex()
@@ -4365,8 +4630,8 @@ fn slider(
     active: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 ) -> Stateful<Div> {
-    const HIT_HEIGHT: f32 = 20.;
-    let thumb = if active { 15. } else { 13. };
+    const HIT_HEIGHT: f32 = 22.;
+    let thumb = if active { 17. } else { 15. };
     let fraction = fraction.clamp(0.0, 1.0);
 
     div()
@@ -4452,8 +4717,8 @@ fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<Div> {
     round_button(
         id,
         glyph,
-        38.,
-        19.,
+        42.,
+        21.,
         PANEL,
         BUTTON,
         if on { palette().accent } else { MUTED },
@@ -4464,7 +4729,7 @@ fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<Div> {
             div()
                 .absolute()
                 .bottom(px(1.))
-                .left(px(17.))
+                .left(px(19.))
                 .size(px(4.))
                 .rounded_full()
                 .bg(rgb(palette().accent)),
@@ -4559,7 +4824,7 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
         ]);
 
-        let bounds = Bounds::centered(None, size(px(1140.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(1320.), px(880.)), cx);
         let player_entity = Rc::new(std::cell::OnceCell::new());
         let window_player = Rc::clone(&player_entity);
         cx.open_window(
@@ -4610,10 +4875,47 @@ fn main() {
 mod tests {
     use super::{
         AUTOSCROLL_MAX_SPEED, AUTOSCROLL_ZONE, autoscroll_velocity, format_time, gap_at,
-        natural_cmp, shifted_index,
+        natural_cmp, scroll_for_thumb, scrollbar_layout, shifted_index, ui_scale_for_width,
     };
+
+    #[test]
+    fn scrollbar_thumb_tracks_scroll_position_and_round_trips() {
+        // 500px viewport over 2000px of content: thumb is a quarter of the track.
+        let g = scrollbar_layout(100., 500., 1500., 0.).unwrap();
+        assert_eq!(g.track_top, 104.);
+        assert!((g.thumb_h - 492. * 0.25).abs() < 0.01);
+        assert_eq!(g.thumb_top, 0.);
+        let bottom = scrollbar_layout(100., 500., 1500., 1500.).unwrap();
+        assert!((bottom.thumb_top + bottom.thumb_h - bottom.track_h).abs() < 0.01);
+        // Dragging the thumb to where a scroll puts it gives that scroll back.
+        let mid = scrollbar_layout(100., 500., 1500., 600.).unwrap();
+        assert!((scroll_for_thumb(&mid, mid.thumb_top) - 600.).abs() < 0.5);
+        // Dragging past either end clamps.
+        assert_eq!(scroll_for_thumb(&mid, -50.), 0.);
+        assert_eq!(scroll_for_thumb(&mid, 10_000.), 1500.);
+    }
+
+    #[test]
+    fn scrollbar_hidden_or_floored_for_edge_cases() {
+        assert!(scrollbar_layout(0., 500., 0., 0.).is_none(), "nothing to scroll");
+        // A huge list still gets a grabbable thumb.
+        let g = scrollbar_layout(0., 500., 1_000_000., 0.).unwrap();
+        assert_eq!(g.thumb_h, 36.);
+    }
     use crate::views::eq_bar_level;
     use std::time::Duration;
+
+    #[test]
+    fn ui_scale_follows_width_gently_and_is_clamped() {
+        assert!((ui_scale_for_width(1320.) - 1.0).abs() < 1e-6);
+        // 20% wider window -> 10% bigger UI.
+        assert!((ui_scale_for_width(1584.) - 1.1).abs() < 1e-4);
+        // Huge and tiny windows hit the clamps.
+        assert_eq!(ui_scale_for_width(3840.), 1.15);
+        assert_eq!(ui_scale_for_width(600.), 0.92);
+        // Monotonic in between.
+        assert!(ui_scale_for_width(1200.) < ui_scale_for_width(1400.));
+    }
 
     #[test]
     fn natural_sort_orders_track_numbers_and_case() {
