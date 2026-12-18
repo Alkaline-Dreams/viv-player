@@ -475,13 +475,11 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
         .size(px(size))
         .flex_none()
         .rounded(px(5.))
-        .overflow_hidden()
-        .border_1()
-        .border_color(with_alpha(0xffffff, 0.06))
-        .bg(rgb(TRACK_BG));
+        .overflow_hidden();
     match thumb {
         Some(thumb) => tile.child(img(thumb).size_full().object_fit(ObjectFit::Cover)),
         None => tile
+            .bg(rgb(TRACK_BG))
             .flex()
             .items_center()
             .justify_center()
@@ -3789,9 +3787,6 @@ impl MusicPlayer {
             .size(px(ART_SIZE))
             .rounded_lg()
             .overflow_hidden()
-            .border_1()
-            .border_color(with_alpha(0xffffff, 0.08))
-            .bg(rgb(TRACK_BG))
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3802,6 +3797,7 @@ impl MusicPlayer {
         match art {
             Some(art) => frame.child(img(art).size_full().object_fit(ObjectFit::Cover)),
             None => frame
+                .bg(rgb(TRACK_BG))
                 .flex()
                 .items_center()
                 .justify_center()

@@ -1220,11 +1220,11 @@ impl MusicPlayer {
                     .flex_none()
                     .rounded_xl()
                     .overflow_hidden()
-                    .bg(rgb(TRACK_BG))
                     .shadow_md()
                     .map(|d| match album.thumb {
                         Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
                         None => d
+                            .bg(rgb(TRACK_BG))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1401,11 +1401,11 @@ impl MusicPlayer {
                     .flex_none()
                     .rounded_full()
                     .overflow_hidden()
-                    .bg(rgb(TRACK_BG))
                     .shadow_md()
                     .map(|d| match artist.thumb {
                         Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
                         None => d
+                            .bg(rgb(TRACK_BG))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1547,23 +1547,24 @@ impl MusicPlayer {
                     .child(
                         div()
                             .absolute()
-                            .inset_0()
+                            .bottom(px(6.))
+                            .right(px(6.))
+                            .size(px(28.))
+                            .rounded_full()
                             .flex()
-                            .flex_col()
                             .items_center()
                             .justify_center()
-                            .gap_1()
-                            .bg(with_alpha(0x000000, 0.55))
-                            .opacity(0.)
+                            .bg(with_alpha(PANEL, 0.90))
+                            .border_1()
+                            .border_color(with_alpha(0xffffff, 0.16))
+                            .shadow_md()
+                            .opacity(if picking_cover { 1. } else { 0. })
                             .group_hover("pl-cover", |s| s.opacity(1.))
-                            .child(icon(Icon::Edit, 22., 0xffffff))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(0xffffff))
-                                    .child(if picking_cover { "Done" } else { "Edit cover" }),
-                            ),
+                            .child(icon(
+                                if picking_cover { Icon::Close } else { Icon::Edit },
+                                13.,
+                                if picking_cover { p.accent } else { 0xffffff },
+                            )),
                     ),
             );
 
@@ -3100,10 +3101,10 @@ impl MusicPlayer {
                             .flex_none()
                             .rounded_lg()
                             .overflow_hidden()
-                            .bg(rgb(TRACK_BG))
                             .map(|d| match info.art.clone() {
                                 Some(art) => d.child(img(art).size_full().object_fit(ObjectFit::Cover)),
                                 None => d
+                                    .bg(rgb(TRACK_BG))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3303,23 +3304,17 @@ fn render_playlist_cover_box(
         .size(px(size))
         .flex_none()
         .rounded(px(radius))
-        .overflow_hidden()
-        .border_1()
-        .border_color(with_alpha(0xffffff, 0.10));
+        .overflow_hidden();
 
     match &pl.cover_mode {
         PlaylistCoverMode::Image(_) => {
             if let Some(img_arc) = custom_img {
-                return base
-                    .bg(rgb(TRACK_BG))
-                    .child(img(img_arc).size_full().object_fit(ObjectFit::Cover));
+                return base.child(img(img_arc).size_full().object_fit(ObjectFit::Cover));
             }
         }
         PlaylistCoverMode::Grid => {
             if grid_thumbs.len() == 1 {
-                return base
-                    .bg(rgb(TRACK_BG))
-                    .child(img(grid_thumbs[0].clone()).size_full().object_fit(ObjectFit::Cover));
+                return base.child(img(grid_thumbs[0].clone()).size_full().object_fit(ObjectFit::Cover));
             } else if grid_thumbs.len() >= 2 {
                 let cells: [Arc<gpui::Image>; 4] = match grid_thumbs.len() {
                     2 => [
@@ -3350,7 +3345,6 @@ fn render_playlist_cover_box(
                         .child(img(t).size_full().object_fit(ObjectFit::Cover))
                 };
                 return base
-                    .bg(rgb(TRACK_BG))
                     .flex()
                     .flex_col()
                     .child(
@@ -3396,12 +3390,10 @@ fn render_album_card(
         .size(px(144.))
         .rounded_lg()
         .overflow_hidden()
-        .border_1()
-        .border_color(with_alpha(0xffffff, 0.06))
-        .bg(rgb(TRACK_BG))
         .map(|d| match album.thumb.clone() {
             Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
             None => d
+                .bg(rgb(TRACK_BG))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3494,10 +3486,10 @@ fn render_artist_card(
                 .flex_none()
                 .rounded_full()
                 .overflow_hidden()
-                .bg(rgb(TRACK_BG))
                 .map(|d| match artist.thumb.clone() {
                     Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
                     None => d
+                        .bg(rgb(TRACK_BG))
                         .flex()
                         .items_center()
                         .justify_center()
