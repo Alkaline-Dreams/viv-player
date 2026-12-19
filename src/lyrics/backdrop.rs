@@ -497,8 +497,6 @@ pub struct LyricsBgState {
     last_tick: Option<Instant>,
     since_drawn: f64,
     painter: Option<Painter>,
-    /// Images are being drawn at the view's full size. They take megabytes.
-    full_size: bool,
     /// How big the view was when last drawn.
     view: Rc<Cell<Size<Pixels>>>,
     image: Option<Arc<RenderImage>>,
@@ -518,7 +516,6 @@ impl LyricsBgState {
             last_tick: None,
             since_drawn: 0.,
             painter: None,
-            full_size: false,
             view: Rc::default(),
             image: None,
             retired: None,
@@ -551,18 +548,15 @@ impl LyricsBgState {
     }
 
     /// Call while the background isn't shown. Returning then doesn't cause a
-    /// large time jump, and any GPU textures / D3D11 painter thread are freed
-    /// immediately to reclaim RAM and VRAM.
-    pub fn pause(&mut self) -> Vec<Arc<RenderImage>> {
+    /// large time jump. Stops the thread that draws, with its graphics device.
+    /// The last image is kept to show on returning, until there's a new one.
+    /// Returns an image that can be freed.
+    pub fn pause(&mut self) -> Option<Arc<RenderImage>> {
         self.last_tick = None;
-        self.full_size = false;
         self.painter = None;
-        self.image
-            .take()
-            .into_iter()
-            .chain(self.retired.take())
-            .collect()
+        self.retired.take()
     }
+
     /// Move on to the current frame. Returns an image that is no longer shown
     /// and can be freed. With `full_size`, the number of pixels on screen per
     /// pixel of the view, the shader renders at higher (capped) resolution.
@@ -602,7 +596,6 @@ impl LyricsBgState {
             let first = self.image.is_none();
             first.then(|| draw_swirl(&self.spots(), &Motion::at(self.phase, aspect)))
         });
-        self.full_size = full_size.is_some();
         let known = full_size.filter(|_| view.height > px(0.));
         let size = known.map_or(GPU_FIELD, |scale| pixel_size(view, scale));
         self.request_image(aspect, size);
@@ -949,19 +942,17 @@ mod tests {
     }
 
     #[test]
-    fn full_size_images_are_freed_on_leaving() {
+    fn leaving_keeps_only_the_last_image() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        // Windowed Lyrics also frees its image and D3D11 painter on leaving.
-        state.step(true, None);
-        assert_eq!(state.pause().len(), 1);
-        assert!(state.image.is_none() && state.painter.is_none());
-        assert!(state.pause().is_empty());
-
         state.step(true, Some(1.));
+        let first = state.image.as_ref().unwrap().id;
         state.show(RgbaImage::new(4, 4));
-        assert_eq!(state.pause().len(), 2);
-        assert!(state.image.is_none() && state.painter.is_none());
-        assert!(state.pause().is_empty());
+        let last = state.image.as_ref().unwrap().id;
+        assert_eq!(state.pause().unwrap().id, first);
+        assert!(state.painter.is_none() && state.pause().is_none());
+        // It's still there on returning, rather than a plain one.
+        state.step(true, None);
+        assert_eq!(state.image.as_ref().unwrap().id, last);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use gpui::Context;
 use crate::{app::MusicPlayer, settings::Settings};
 
 /// How many 1-second periodic ticks between position-only `settings.json` saves.
-const POSITION_SAVE_INTERVAL_SECS: u8 = 15;
+const POSITION_SAVE_INTERVAL_SECS: u8 = 5;
 
 impl MusicPlayer {
     fn settings_snapshot(&self) -> Settings {
@@ -60,68 +60,81 @@ impl MusicPlayer {
     /// Cheap check for whether any setting other than `last_position_ms` differs
     /// from `saved_settings`, avoiding cloning `tracks` / `queue_source` every second.
     fn non_position_settings_changed(&self) -> bool {
-        let saved = &self.saved_settings;
+        // Naming every field means that a new one can't be forgotten here.
+        let Settings {
+            volume,
+            shuffle,
+            repeat,
+            restore_playlist,
+            playlist,
+            queue_source,
+            added_by_hand,
+            last_track,
+            last_position_ms: _,
+            normalize,
+            crossfade_secs,
+            song_sort,
+            song_sort_asc,
+            show_remaining_time,
+            library_initialized,
+            karaoke,
+            karaoke_pace,
+            lyrics_offset_ms,
+            lyrics_size,
+            accent,
+            custom_accent,
+            sidebar_width,
+            window_bounds,
+        } = &self.saved_settings;
+        let now = &self.settings;
         let cur_vol = if self.engine.is_some() {
             self.volume()
         } else {
-            self.settings.volume
+            now.volume
         };
-        if cur_vol != saved.volume
-            || self.shuffle != saved.shuffle
-            || self.repeat != saved.repeat
-            || self.settings.accent != saved.accent
-            || self.settings.custom_accent != saved.custom_accent
-            || self.settings.lyrics_size != saved.lyrics_size
-            || self.settings.lyrics_offset_ms != saved.lyrics_offset_ms
-            || self.settings.karaoke != saved.karaoke
-            || self.settings.karaoke_pace != saved.karaoke_pace
-            || self.settings.crossfade_secs != saved.crossfade_secs
-            || self.settings.normalize != saved.normalize
-            || self.settings.show_remaining_time != saved.show_remaining_time
-            || self.settings.restore_playlist != saved.restore_playlist
-            || self.settings.library_initialized != saved.library_initialized
-            || self.settings.sidebar_width != saved.sidebar_width
-            || self.settings.window_bounds != saved.window_bounds
-            || self.settings.song_sort != saved.song_sort
-            || self.settings.song_sort_asc != saved.song_sort_asc
+        if cur_vol != *volume
+            || self.shuffle != *shuffle
+            || self.repeat != *repeat
+            || now.restore_playlist != *restore_playlist
+            || now.normalize != *normalize
+            || now.crossfade_secs != *crossfade_secs
+            || now.song_sort != *song_sort
+            || now.song_sort_asc != *song_sort_asc
+            || now.show_remaining_time != *show_remaining_time
+            || now.library_initialized != *library_initialized
+            || now.karaoke != *karaoke
+            || now.karaoke_pace != *karaoke_pace
+            || now.lyrics_offset_ms != *lyrics_offset_ms
+            || now.lyrics_size != *lyrics_size
+            || now.accent != *accent
+            || now.custom_accent != *custom_accent
+            || now.sidebar_width != *sidebar_width
+            || now.window_bounds != *window_bounds
         {
             return true;
         }
         if self.cli_session {
             return false;
         }
-        if !self.settings.restore_playlist {
-            return !saved.playlist.is_empty()
-                || saved.queue_source.is_some()
-                || saved.last_track.is_some()
-                || saved.added_by_hand != 0;
-        }
-        let cur_track = self.current.and_then(|c| self.tracks.get(c)).map(|t| &t.path);
-        if cur_track != saved.last_track.as_ref() {
-            return true;
-        }
         let added = self.tracks.iter().skip(1).take_while(|t| t.by_hand).count();
-        if added != saved.added_by_hand {
+        if added != *added_by_hand {
             return true;
         }
-        if saved.queue_source.as_ref() != Some(&self.queue_source) {
-            return true;
+        if !now.restore_playlist {
+            return !playlist.is_empty() || queue_source.is_some() || last_track.is_some();
         }
-        if self.tracks.len() != saved.playlist.len() {
-            return true;
-        }
-        !self
-            .tracks
-            .iter()
-            .zip(&saved.playlist)
-            .all(|(t, p)| &t.path == p)
+        let cur_track = self.current.and_then(|c| self.tracks.get(c));
+        cur_track.map(|t| &t.path) != last_track.as_ref()
+            || queue_source.as_ref() != Some(&self.queue_source)
+            || !self.tracks.iter().map(|t| &t.path).eq(playlist)
     }
 
     /// Synchronous flush called on quit / window close / Drop.
     pub(crate) fn flush_persistence(&mut self) -> bool {
         let mut status_changed = false;
         let now = self.settings_snapshot();
-        if now != self.saved_settings {
+        // One being saved in the background might not finish before quitting.
+        if now != self.saved_settings || self.saving_settings {
             if let Err(err) = now.save() {
                 self.status = Some(format!("Couldn't save settings: {err}").into());
                 status_changed = true;
@@ -164,18 +177,18 @@ impl MusicPlayer {
                 let now = self.settings_snapshot();
                 if now != self.saved_settings {
                     let to_save = now.clone();
+                    let turn = Settings::next_turn();
                     self.saved_settings = now;
                     self.saving_settings = true;
                     let task = cx
                         .background_executor()
-                        .spawn(async move { to_save.save() });
+                        .spawn(async move { to_save.save_in_turn(turn) });
                     cx.spawn(async move |this, cx| {
                         let res = task.await;
                         this.update(cx, |this, cx| {
                             this.saving_settings = false;
                             if let Err(err) = res {
-                                this.status =
-                                    Some(format!("Couldn't save settings: {err}").into());
+                                this.status = Some(format!("Couldn't save settings: {err}").into());
                                 cx.notify();
                             }
                         })

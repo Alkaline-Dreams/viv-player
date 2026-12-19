@@ -287,7 +287,9 @@ impl TrackMeta {
             .map(|(_, i)| i);
         let cached_bg = BACKDROPS.lock().unwrap().get(hash);
 
-        if let (Some(art), Some(large), Some(bg)) = (cached_art.clone(), cached_large.clone(), cached_bg.clone()) {
+        if let (Some(art), Some(large), Some(bg)) =
+            (cached_art.clone(), cached_large.clone(), cached_bg.clone())
+        {
             self.art = Some(art);
             self.large_art = Some(large);
             self.backdrop = Some(bg);

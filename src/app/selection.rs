@@ -191,22 +191,32 @@ impl MusicPlayer {
         }
     }
 
-    /// Count of currently selected rows visible in the active view, without
-    /// allocating or cloning every `PathBuf` in the library on each frame.
+    /// How many selected rows are still in the list. Cheap enough for every
+    /// frame, unlike [`Self::selected_rows`]. Searching clears the selection, so
+    /// none are hidden by that.
     pub(crate) fn selected_count(&self) -> usize {
         if self.selection.is_empty() {
             return 0;
         }
-        // `sync_selection` prunes off-view rows on view/search/library changes,
-        // so when the view actually has a track list, `selection.rows` is already
-        // the exact visible selection set.
-        if matches!(
-            self.nav,
-            NavView::Albums | NavView::Artists | NavView::Lyrics
-        ) {
-            return 0;
+        let selected = |key: RowKey| self.selection.contains(&key);
+        match &self.nav {
+            NavView::Albums | NavView::Artists | NavView::Lyrics => 0,
+            // Songs leave the queue when they end.
+            NavView::Queue => {
+                let queued = self.tracks.iter();
+                queued.filter(|t| selected(RowKey::Queued(t.id))).count()
+            }
+            _ => {
+                let favorites = self.nav == NavView::Favorites;
+                let listed = |key: &&RowKey| match key {
+                    RowKey::Song(path) if favorites => self.library_store.favorites.contains(path),
+                    RowKey::Song(path) => self.library_by_path.contains_key(path),
+                    RowKey::PlaylistRow(_) => true,
+                    RowKey::Queued(_) => false,
+                };
+                self.selection.rows.iter().filter(listed).count()
+            }
         }
-        self.selection.rows.len()
     }
 
     /// The selected rows from top to bottom.

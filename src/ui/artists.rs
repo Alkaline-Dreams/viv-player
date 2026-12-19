@@ -151,7 +151,7 @@ impl MusicPlayer {
             .all_albums
             .iter()
             .filter(|alb| {
-                alb.artist.eq_ignore_ascii_case(&key)
+                alb.artist.to_lowercase() == key
                     || alb
                         .track_indices
                         .iter()

@@ -127,7 +127,7 @@ impl MusicPlayer {
 
     pub(crate) fn step_lyrics(&mut self, window: &mut Window) {
         if !self.lyrics_showing() {
-            for image in self.lyrics_bg.pause() {
+            if let Some(image) = self.lyrics_bg.pause() {
                 let _ = window.drop_image(image);
             }
             return;

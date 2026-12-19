@@ -152,16 +152,35 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// A place in line for [`Self::save_in_turn`]. Take it along with the
+    /// settings to save, before handing them to another thread.
+    pub fn next_turn() -> u64 {
+        static TURN: AtomicU64 = AtomicU64::new(1);
+        TURN.fetch_add(1, AtomicOrdering::Relaxed)
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
-        static SAVE_LOCK: Mutex<()> = Mutex::new(());
+        self.save_in_turn(Self::next_turn())
+    }
+
+    /// Save, unless settings with a later turn have been saved already.
+    pub fn save_in_turn(&self, turn: u64) -> std::io::Result<()> {
+        static LAST_SAVED: Mutex<u64> = Mutex::new(0);
+        match Self::path() {
+            Some(path) => self.save_to(&path, turn, &LAST_SAVED),
+            None => Ok(()),
+        }
+    }
+
+    fn save_to(&self, path: &Path, turn: u64, last_saved: &Mutex<u64>) -> std::io::Result<()> {
         static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        let Some(path) = Self::path() else {
-            return Ok(());
-        };
-        let _guard = SAVE_LOCK
+        let mut last_saved = last_saved
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if turn < *last_saved {
+            return Ok(());
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -184,6 +203,7 @@ impl Settings {
             let _ = std::fs::remove_file(&tmp);
             return Err(err);
         }
+        *last_saved = turn;
         Ok(())
     }
 
@@ -344,6 +364,23 @@ pub fn palette() -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_save_does_not_undo_a_newer_one() {
+        let dir = std::env::temp_dir().join(format!("viv-settings-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let last = Mutex::new(0);
+        let at = |last_position_ms| Settings {
+            last_position_ms,
+            ..Settings::default()
+        };
+        at(2).save_to(&path, 2, &last).unwrap();
+        at(1).save_to(&path, 1, &last).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let saved: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved.last_position_ms, 2);
+    }
 
     #[test]
     fn round_trips_through_json() {

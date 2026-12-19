@@ -361,7 +361,7 @@ impl MusicPlayer {
             cli_session: false,
             show_settings: false,
             save_countdown: 10,
-            position_save_countdown: 15,
+            position_save_countdown: 5,
             saving_settings: false,
             playing_bar_drawn: std::cell::Cell::new(false),
         };
