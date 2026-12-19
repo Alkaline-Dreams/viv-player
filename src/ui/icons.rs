@@ -78,7 +78,7 @@ icons! {
     Planet => "planet",
     Rocket => "rocket",
     Mountain => "mountain",
-    Waves => "waves",
+    Bee => "bee",
     Rain => "rain",
     Snowflake => "snowflake",
     Leaf => "leaf",

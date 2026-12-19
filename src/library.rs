@@ -118,7 +118,9 @@ pub enum PlaylistIcon {
     Planet,
     Rocket,
     Mountain,
-    Waves,
+    /// Took the place of the waves.
+    #[serde(alias = "Waves")]
+    Bee,
     Rain,
     Snowflake,
     Leaf,
@@ -150,7 +152,7 @@ impl PlaylistIcon {
         PlaylistIcon::Planet,
         PlaylistIcon::Rocket,
         PlaylistIcon::Mountain,
-        PlaylistIcon::Waves,
+        PlaylistIcon::Bee,
         PlaylistIcon::Rain,
         PlaylistIcon::Snowflake,
         PlaylistIcon::Leaf,
@@ -182,7 +184,7 @@ impl PlaylistIcon {
             PlaylistIcon::Planet => Icon::Planet,
             PlaylistIcon::Rocket => Icon::Rocket,
             PlaylistIcon::Mountain => Icon::Mountain,
-            PlaylistIcon::Waves => Icon::Waves,
+            PlaylistIcon::Bee => Icon::Bee,
             PlaylistIcon::Rain => Icon::Rain,
             PlaylistIcon::Snowflake => Icon::Snowflake,
             PlaylistIcon::Leaf => Icon::Leaf,
@@ -1018,5 +1020,7 @@ mod tests {
             assert_eq!(icon, PlaylistIcon::default());
         }
         assert_eq!(PlaylistIcon::ALL[0], PlaylistIcon::default());
+        let waves: PlaylistIcon = serde_json::from_str(r#""Waves""#).unwrap();
+        assert_eq!(waves, PlaylistIcon::Bee);
     }
 }
