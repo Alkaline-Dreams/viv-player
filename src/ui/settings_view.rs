@@ -178,6 +178,9 @@ impl MusicPlayer {
                     folder_row(path, MUTED, add)
                 }));
         // ---- playback ----
+        let waveform_bar = toggle("waveform-seekbar", s.waveform_seekbar).on_click(cx.listener(
+            |this, _, _, cx| this.change(|s| s.waveform_seekbar = !s.waveform_seekbar, cx),
+        ));
         let restore =
             toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
                 this.change(|s| s.restore_playlist = !s.restore_playlist, cx);
@@ -540,6 +543,7 @@ impl MusicPlayer {
             .child(section("Appearance"))
             .child(row("Accent color", swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))
+            .child(row("Waveform seek bar", waveform_bar))
             .children(cant_save);
 
         Some(

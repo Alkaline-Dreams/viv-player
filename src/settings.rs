@@ -29,6 +29,8 @@ pub struct Settings {
     pub normalize: bool,
     /// Seconds one song overlaps the next; 0 turns crossfading off.
     pub crossfade_secs: u32,
+    /// Show the audio waveform in the main seek bar.
+    pub waveform_seekbar: bool,
     /// Preferred audio output device name (`None` = system default).
     pub output_device: Option<String>,
     pub song_sort: SongSort,
@@ -95,6 +97,7 @@ impl Default for Settings {
             restore_playlist: true,
             normalize: false,
             crossfade_secs: 0,
+            waveform_seekbar: false,
             output_device: None,
             song_sort: SongSort::Title,
             song_sort_asc: true,

@@ -6,3 +6,4 @@ pub mod levels;
 pub mod loudness;
 pub mod media_keys;
 pub mod playback;
+pub mod waveform;

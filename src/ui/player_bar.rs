@@ -1,8 +1,8 @@
 //! The bar along the bottom: cover, transport buttons, seek and volume.
 
 use gpui::{
-    Context, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString,
-    Stateful, div, prelude::*, px, relative, rgb,
+    Bounds, Context, Corners, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent,
+    SharedString, Stateful, canvas, div, fill, point, prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     ui::{
         decoded_images,
         icons::{Icon, icon},
-        widgets::{TextTooltip, icon_button, mode_button, slider},
+        widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, slider},
     },
 };
 
@@ -99,15 +99,92 @@ impl MusicPlayer {
             Some(d) => format_time(d),
             None => "--:--".into(),
         };
-        let bar = slider(
-            "seek",
-            fraction,
-            height,
-            self.can_seek(),
-            self.dragging == Some(SliderKind::Seek) || self.seek_hover.is_some(),
-            track,
-            self.seek_bounds.clone(),
-        )
+        let current_wf = self
+            .settings
+            .waveform_seekbar
+            .then(|| {
+                self.current
+                    .and_then(|ix| self.tracks.get(ix))
+                    .and_then(|t| self.waveform.as_ref().filter(|(id, _)| *id == t.id))
+                    .map(|(_, wf)| wf.clone())
+            })
+            .flatten();
+        let active_seek = self.dragging == Some(SliderKind::Seek) || self.seek_hover.is_some();
+        let hover_frac = self.seek_hover.filter(|_| self.hovering_seek());
+        let bar = if let Some(wf) = current_wf {
+            let bounds_cell = self.seek_bounds.clone();
+            let p = palette();
+            let played_color: Hsla = rgb(p.accent).into();
+            let played_bright: Hsla = rgb(p.hover).into();
+            let bar_h = (height * 4.0).clamp(18., 28.);
+            let can_seek = self.can_seek();
+            div()
+                .id("seek")
+                .relative()
+                .h(px(bar_h.max(SLIDER_HEIGHT)))
+                .flex()
+                .items_center()
+                .when(can_seek, gpui::Styled::cursor_pointer)
+                .child(
+                    canvas(
+                        move |bounds, _, _| bounds_cell.set(bounds),
+                        move |bounds, _, window, _| {
+                            let w = f32::from(bounds.size.width);
+                            let h = f32::from(bounds.size.height);
+                            if w <= 2. || h <= 2. {
+                                return;
+                            }
+                            let step = 3.0_f32;
+                            let bar_w = 2.0_f32;
+                            let count = ((w / step).floor() as usize).max(1);
+                            let max_h = (h - 4.).max(4.);
+                            let mid_y = f32::from(bounds.origin.y) + h * 0.5;
+                            let x0 = f32::from(bounds.origin.x);
+                            let played_x = fraction.clamp(0., 1.);
+                            for i in 0..count {
+                                let t0 = i as f32 / count as f32;
+                                let t1 = (i + 1) as f32 / count as f32;
+                                let amp = wf.sample_range(t0, t1);
+                                let bh = (amp * max_h).max(2.0);
+                                let cx = (t0 + t1) * 0.5;
+                                let color = if cx <= played_x {
+                                    if active_seek { played_bright } else { played_color }
+                                } else {
+                                    track
+                                };
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(px(x0 + i as f32 * step), px(mid_y - bh * 0.5)),
+                                        size(px(bar_w), px(bh)),
+                                    ),
+                                    color,
+                                ).corner_radii(Corners::all(px(1.))));
+                            }
+                            if let Some(hf) = hover_frac {
+                                let hx = x0 + hf.clamp(0., 1.) * w;
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(px(hx - 0.5), px(f32::from(bounds.origin.y) + 2.)),
+                                        size(px(1.5), px(h - 4.)),
+                                    ),
+                                    Hsla::from(rgb(TEXT)).opacity(0.65),
+                                ));
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+        } else {
+            slider(
+                "seek",
+                fraction,
+                height,
+                self.can_seek(),
+                active_seek,
+                track,
+                self.seek_bounds.clone(),
+            )
+        }
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {

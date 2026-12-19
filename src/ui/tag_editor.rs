@@ -164,7 +164,10 @@ const COVER_SIZE: f32 = 215.;
 impl MusicPlayer {
     /// A dialog that takes over the keyboard shortcuts is open.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.info_modal.is_some() || self.tag_editor.is_some() || self.crop_editor.is_some()
+        self.info_modal.is_some()
+            || self.tag_editor.is_some()
+            || self.crop_editor.is_some()
+            || self.lyrics_editor.is_some()
     }
 
     // ---------- opening and closing ----------

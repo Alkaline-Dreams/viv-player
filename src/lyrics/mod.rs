@@ -65,6 +65,62 @@ impl LoadedLyrics {
     }
 }
 
+/// Format `d` as an LRC timestamp `[mm:ss.xx]` (centisecond precision).
+pub fn format_lrc_time(d: Duration) -> String {
+    let total_cs = (d.as_millis() + 5) / 10;
+    let cs = total_cs % 100;
+    let total_secs = total_cs / 100;
+    let secs = total_secs % 60;
+    let mins = total_secs / 60;
+    format!("[{mins:02}:{secs:02}.{cs:02}]")
+}
+
+/// Format `d` as `mm:ss.xx` (without brackets) for editor readouts.
+pub fn format_precise_time(d: Duration) -> String {
+    let total_cs = (d.as_millis() + 5) / 10;
+    let cs = total_cs % 100;
+    let total_secs = total_cs / 100;
+    let secs = total_secs % 60;
+    let mins = total_secs / 60;
+    format!("{mins:02}:{secs:02}.{cs:02}")
+}
+
+/// Serialize synced lines to standard LRC text (sorted by timestamp).
+pub fn format_lrc(lines: &[LyricLine]) -> String {
+    let mut sorted = lines.to_vec();
+    sorted.sort_by_key(|l| l.time);
+    let mut out = String::new();
+    for line in sorted {
+        out.push_str(&format_lrc_time(line.time));
+        out.push_str(line.text.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// Atomically write `<track>.lrc` next to `track_path`.
+pub fn save_lrc(track_path: &Path, lines: &[LyricLine]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write as _;
+    let lrc_path = track_path.with_extension("lrc");
+    let text = format_lrc(lines);
+    let tmp = lrc_path.with_extension(format!("lrc.{}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, &lrc_path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(lrc_path)
+}
+
 /// Find lyrics for `path`. `tagged` is the already-parsed tag data, if any.
 pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
     // Each source is only read if the ones before it didn't yield synced
@@ -472,5 +528,34 @@ mod tests {
             bytes.extend(u.to_le_bytes());
         }
         assert_eq!(decode_text(&bytes), "[00:01.00]Hi");
+    }
+
+    #[test]
+    fn format_lrc_round_trips_through_parse() {
+        let input = vec![
+            LyricLine {
+                time: ms(65_430),
+                text: "Second line".into(),
+            },
+            LyricLine {
+                time: ms(12_050),
+                text: "First line".into(),
+            },
+            LyricLine {
+                time: ms(90_000),
+                text: String::new(),
+            },
+        ];
+        let text = format_lrc(&input);
+        assert_eq!(text, "[00:12.05]First line\n[01:05.43]Second line\n[01:30.00]\n");
+        let Some(Lyrics::Synced(parsed)) = parse(&text) else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].time, ms(12_050));
+        assert_eq!(parsed[0].text, "First line");
+        assert_eq!(parsed[1].time, ms(65_430));
+        assert_eq!(parsed[2].time, ms(90_000));
+        assert_eq!(parsed[2].text, "");
     }
 }

@@ -72,6 +72,7 @@ impl Render for MusicPlayer {
         self.sync_selection();
         self.step_shown_song(window, cx);
         self.step_lyrics(window, cx);
+        self.step_lyrics_editor(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
         // Only drive per-frame redraws for the 3-bar playing indicator when
@@ -101,7 +102,7 @@ impl Render for MusicPlayer {
             // While a text field has the keyboard, switch context so the
             // single-key shortcuts (space, S, F, arrows...) don't fire and
             // the keys reach the field instead.
-            .key_context(if self.active_input.is_some() {
+            .key_context(if self.active_input.is_some() || self.lyrics_editor.is_some() {
                 "MusicPlayerTyping"
             } else {
                 "MusicPlayer"
@@ -402,6 +403,7 @@ impl Render for MusicPlayer {
             .children(self.render_track_info(cx))
             .children(self.render_tag_editor(cx))
             .children(self.render_crop_editor(window, cx))
+            .children(self.render_lyrics_editor(cx))
             .children(self.render_settings(cx));
         self.decoded_images.dispatch_pending(cx);
         out
@@ -424,6 +426,9 @@ impl MusicPlayer {
                     player
                         .update(cx, |this, cx| {
                             if this.dragging.is_none() {
+                                if this.lyrics_editor.is_some() {
+                                    this.update_lyrics_waveform_hover(ev.position, cx);
+                                }
                                 return;
                             }
                             if ev.pressed_button == Some(MouseButton::Left) {

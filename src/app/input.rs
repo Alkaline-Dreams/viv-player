@@ -141,6 +141,10 @@ impl MusicPlayer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.lyrics_editor_key_down(ev, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.crop_editor.is_some() && ev.keystroke.key == "enter" {
             self.save_crop(cx);
             cx.stop_propagation();

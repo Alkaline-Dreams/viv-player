@@ -100,6 +100,8 @@ pub(crate) enum SliderKind {
     SearchSelect,
     /// Drag-selecting text in a box of the song editor.
     TagSelect(usize),
+    /// Scrubbing the zoomable waveform inside the Lyrics Editor.
+    LyricsWaveform,
 }
 
 /// Which scrolling track list or grid a scrollbar drives.
@@ -121,6 +123,8 @@ pub(crate) enum ActiveInput {
     ColorHex,
     /// A box of the song editor.
     Tag(usize),
+    /// Editing a lyric line inside the Lyrics Editor.
+    LyricLine,
 }
 
 /// What a right-click menu is acting upon.

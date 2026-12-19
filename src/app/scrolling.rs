@@ -190,7 +190,7 @@ impl MusicPlayer {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if kind == SliderKind::Seek && !self.can_seek() {
+        if (kind == SliderKind::Seek || kind == SliderKind::LyricsWaveform) && !self.can_seek() {
             return;
         }
         self.dragging = Some(kind);
@@ -203,6 +203,7 @@ impl MusicPlayer {
                 self.seek_preview = Some(fraction_in(self.seek_bounds.get(), position));
                 cx.notify();
             }
+            Some(SliderKind::LyricsWaveform) => self.scrub_lyrics_waveform(position, cx),
             Some(SliderKind::Volume) => {
                 let v = fraction_in(self.volume_bounds.get(), position);
                 self.set_volume(v, cx);

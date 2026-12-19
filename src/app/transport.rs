@@ -15,6 +15,7 @@ use crate::{
         engine::{self, AudioEngine, GaplessTransition},
         media_keys::{MediaKey, NowPlaying, PlayState},
         playback::{self, Repeat},
+        waveform,
     },
     lyrics::backdrop::LyricsBackdrop,
     settings::palette,
@@ -396,6 +397,9 @@ impl MusicPlayer {
     }
 
     pub(crate) fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
+        if self.waveform.as_ref().is_some_and(|(id, _)| *id != track_id) {
+            self.waveform = None;
+        }
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move { metadata::read(&path) }
@@ -417,6 +421,29 @@ impl MusicPlayer {
                     this.lyrics_anim.reset();
                     this.lyrics_smooth.sync();
                     this.update_lyric_line();
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+
+        // Extract waveform peaks independently so cover art and lyrics appear
+        // immediately without waiting for audio decoding.
+        let wf_task = cx
+            .background_executor()
+            .spawn(async move { waveform::extract(&path) });
+        cx.spawn(async move |this, cx| {
+            let Some(wf) = wf_task.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let still_current = this
+                    .current
+                    .and_then(|c| this.tracks.get(c))
+                    .is_some_and(|t| t.id == track_id);
+                if still_current {
+                    this.waveform = Some((track_id, wf));
                     cx.notify();
                 }
             })

@@ -5,7 +5,7 @@
 mod input;
 mod library_ops;
 mod loudness;
-mod lyrics;
+pub(crate) mod lyrics;
 mod navigation;
 mod persistence;
 mod play_order;
@@ -146,6 +146,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) swapping_file: bool,
     /// The per-song lyrics timing panel is open on the Lyrics page.
     pub(crate) lyrics_sync_open: bool,
+    pub(crate) lyrics_editor: Option<crate::ui::lyrics_editor::LyricsEditor>,
     pub(crate) picking_playlist_icon: Option<usize>,
     /// Custom playlist covers, loaded and cropped.
     pub(crate) playlist_custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
@@ -199,6 +200,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) output_devices: Vec<String>,
     /// Whether the audio output device dropdown in Settings is expanded.
     pub(crate) device_dropdown_open: bool,
+    /// Extracted amplitude envelope for the playing track (`(track_id, waveform)`).
+    pub(crate) waveform: Option<(u64, crate::audio::waveform::Waveform)>,
     /// Watches library folders for added/removed/changed files.
     pub(crate) folder_watcher: watcher::FolderWatcher,
 }
@@ -371,6 +374,7 @@ impl MusicPlayer {
             cover_smooth: SmoothScroll::new(ScrollHandle::new()),
             swapping_file: false,
             lyrics_sync_open: false,
+            lyrics_editor: None,
             picking_playlist_icon: None,
             playlist_custom_covers: HashMap::new(),
             crop_editor: None,
@@ -407,6 +411,7 @@ impl MusicPlayer {
             gapless_preparing: None,
             output_devices: Vec::new(),
             device_dropdown_open: false,
+            waveform: None,
             folder_watcher: watcher::FolderWatcher::default(),
         };
         if let Some(engine) = &player.engine {

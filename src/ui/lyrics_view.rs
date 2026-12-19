@@ -167,7 +167,25 @@ impl MusicPlayer {
         }
         let Some(loaded) = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref()) else {
             return wrap(match &self.shown_song {
-                Some(song) if !song.has_lyrics => self.render_now_playing(song, window),
+                Some(song) if !song.has_lyrics => div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .px_4()
+                            .pt_2()
+                            .text_xs()
+                            .child(self.render_lyrics_edit_button("Create lyrics", cx)),
+                    )
+                    .child(self.render_now_playing(song, window))
+                    .into_any_element(),
                 // Only for a moment, so a message would just flash by.
                 _ => div().into_any_element(),
             });
@@ -184,13 +202,14 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap_3()
+                    .gap_2()
                     .px_4()
                     .pt_2()
                     .text_xs()
                     .text_color(with_alpha(TEXT, 0.55))
                     .child(loaded.describe())
-                    .children(self.render_lyrics_sync_button(cx)),
+                    .children(self.render_lyrics_sync_button(cx))
+                    .child(self.render_lyrics_edit_button("Edit", cx)),
             )
             .child(
                 div()
@@ -202,6 +221,24 @@ impl MusicPlayer {
             .into_any_element();
 
         wrap(content)
+    }
+
+    fn render_lyrics_edit_button(
+        &self,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id("lyrics-edit-open")
+            .px_2p5()
+            .py_0p5()
+            .rounded(px(CORNER))
+            .cursor_pointer()
+            .bg(with_alpha(0x000000, 0.25))
+            .hover(|s| s.bg(with_alpha(0x000000, 0.5)))
+            .text_color(with_alpha(TEXT, 0.85))
+            .child(label)
+            .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
     }
 
     /// The scrolling lyrics. Their text is `zoom` times the usual size.
