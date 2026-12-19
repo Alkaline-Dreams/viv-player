@@ -1,5 +1,5 @@
 //! Keep only recently drawn cover art decoded, and smoothly downscale covers
-//! to match their on-screen pixel size.
+//! to match their on-screen pixel size without blocking the UI thread.
 //!
 //! GPUI decodes an `Arc<Image>` into a single-mip GPU texture and keeps it in
 //! its asset cache for the rest of the session. Downscaling a 1000px or 256px
@@ -12,11 +12,12 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    io::Cursor,
     sync::Arc,
 };
 
-use gpui::{App, Image, ImageFormat, Img, RenderImage, Window, img};
-use image::{Frame, imageops::FilterType};
+use gpui::{App, Context, Image, ImageFormat, Img, RenderImage, Window, img};
+use image::{Frame, ImageReader, imageops::FilterType};
 
 use crate::tags::metadata::LARGE_COVER_PX;
 
@@ -25,12 +26,15 @@ use crate::tags::metadata::LARGE_COVER_PX;
 pub const MAX_DECODED: usize = 180;
 
 type SmoothKey = (u64, u32);
+type ResampleJob = (SmoothKey, Arc<Image>, u32);
 
 #[derive(Clone)]
 enum SmoothSlot {
     /// Already at or smaller than the display bucket: native bilinear scaling
     /// is already smooth for 1:1 and upscaling.
     Passthrough,
+    /// Queued for background Lanczos3 resampling; draw native image meanwhile.
+    Pending,
     /// Smoothly downscaled (area-averaged + Lanczos3) BGRA image for GPUI.
     Scaled(Arc<RenderImage>),
 }
@@ -48,6 +52,8 @@ thread_local! {
     static DRAWN_SMOOTH: RefCell<Vec<SmoothKey>> = const { RefCell::new(Vec::new()) };
     /// Large smooth covers drawn since the last [`DecodedImages::collect`].
     static DRAWN_SMOOTH_LARGE: RefCell<Vec<SmoothKey>> = const { RefCell::new(Vec::new()) };
+    /// Cache misses waiting to be dispatched to the background executor.
+    static TO_RESAMPLE: RefCell<Vec<ResampleJob>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Quantize a logical display size into a physical pixel bucket so bilinear
@@ -62,6 +68,16 @@ fn bucket_px(logical_px: f32, scale_factor: f32) -> u32 {
     } else {
         (raw.div_ceil(64) * 64).min(LARGE_COVER_PX)
     }
+}
+
+/// Read only the image header to get its largest dimension (microseconds, no
+/// pixel decoding) so 1:1 / upscaled covers bypass resampling immediately.
+fn header_max_dim(bytes: &[u8]) -> Option<u32> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    Some(w.max(h))
 }
 
 fn smooth_resample(bytes: &[u8], target: u32) -> SmoothSlot {
@@ -98,10 +114,17 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, large: bool) -> Img {
 
     let slot = SMOOTH_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache
-            .entry(key)
-            .or_insert_with(|| smooth_resample(&image.bytes, bucket))
-            .clone()
+        if let Some(existing) = cache.get(&key) {
+            return existing.clone();
+        }
+        // Header-only dimension check avoids decoding passthrough covers.
+        if header_max_dim(&image.bytes).is_some_and(|dim| dim <= bucket) {
+            cache.insert(key, SmoothSlot::Passthrough);
+            return SmoothSlot::Passthrough;
+        }
+        cache.insert(key, SmoothSlot::Pending);
+        TO_RESAMPLE.with(|q| q.borrow_mut().push((key, image.clone(), bucket)));
+        SmoothSlot::Pending
     });
 
     if large {
@@ -112,7 +135,7 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, large: bool) -> Img {
 
     match slot {
         SmoothSlot::Scaled(render_img) => img(render_img),
-        SmoothSlot::Passthrough => {
+        SmoothSlot::Passthrough | SmoothSlot::Pending => {
             if large {
                 large_art(image)
             } else {
@@ -235,10 +258,50 @@ impl DecodedImages {
 
     fn note_smooth_large(&mut self, drawn: Vec<SmoothKey>) -> Vec<SmoothKey> {
         let mut gone = std::mem::replace(&mut self.smooth_large, drawn);
-        gone.retain(|key| {
-            !self.smooth_large.contains(key) && !self.smooth_recent.contains_key(key)
-        });
+        gone.retain(|key| !self.smooth_large.contains(key) && !self.smooth_recent.contains_key(key));
         gone
+    }
+
+    /// Dispatch any pending smooth-resampling jobs to the background executor
+    /// and notify the view once they complete. Zero-cost when the queue is empty.
+    pub fn dispatch_pending<T: 'static>(&self, cx: &mut Context<T>) {
+        let jobs = TO_RESAMPLE.with(|q| {
+            let mut q = q.borrow_mut();
+            if q.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut *q)
+            }
+        });
+        if jobs.is_empty() {
+            return;
+        }
+        let task = cx.background_executor().spawn(async move {
+            jobs.into_iter()
+                .map(|(key, image, bucket)| (key, smooth_resample(&image.bytes, bucket)))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            this.update(cx, |_, cx| {
+                let mut updated = false;
+                SMOOTH_CACHE.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    for (key, slot) in results {
+                        // Only populate if the slot is still Pending (not evicted).
+                        if matches!(cache.get(&key), Some(SmoothSlot::Pending)) {
+                            cache.insert(key, slot);
+                            updated = true;
+                        }
+                    }
+                });
+                if updated {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Call once per frame, before drawing: forget decoded covers that

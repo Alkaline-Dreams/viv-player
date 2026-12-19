@@ -39,7 +39,7 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
-        let indices = self.cached_visible_song_indices().to_vec();
+        let indices = self.cached_visible_song_arc();
         if indices.is_empty() {
             return if favorites_only && self.library_store.favorites.is_empty() {
                 empty_placeholder(
@@ -229,7 +229,7 @@ impl MusicPlayer {
     /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
     pub(crate) fn render_library_track_list(
         &self,
-        indices: Vec<usize>,
+        indices: std::sync::Arc<[usize]>,
         use_album_track_numbers: bool,
         favorites_source: bool,
         playlist_context: Option<usize>,
@@ -238,7 +238,7 @@ impl MusicPlayer {
         let count = indices.len();
         let multi_disc = use_album_track_numbers && {
             let mut discs = std::collections::BTreeSet::new();
-            for &ix in &indices {
+            for &ix in indices.iter() {
                 discs.insert(self.library_tracks[ix].disc_number.unwrap_or(1));
             }
             discs.len() > 1
@@ -249,7 +249,7 @@ impl MusicPlayer {
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let indices_for_play = indices.clone();
-        let selected_count = self.selected_rows().len();
+        let selected_count = self.selected_count();
 
         let list = uniform_list(
             "library-tracks",
@@ -282,6 +282,9 @@ impl MusicPlayer {
                             });
 
                         let is_playing_now = is_current && this.is_playing();
+                        if is_playing_now {
+                            this.playing_bar_drawn.set(true);
+                        }
                         let marker = if is_playing_now {
                             Some(Icon::Play)
                         } else if is_current && this.active {

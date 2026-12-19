@@ -49,6 +49,9 @@ pub(crate) fn this_queue_matches<'a>(
 
 /// How many times in a row the Previous button can go back.
 const HISTORY_LIMIT: usize = 500;
+/// Maximum total tracks retained across history entries (while always keeping
+/// at least the most recent entry).
+const HISTORY_TRACK_LIMIT: usize = 10_000;
 
 impl MusicPlayer {
     /// Change the queue, keeping a drag on the song it started on.
@@ -80,16 +83,22 @@ impl MusicPlayer {
         if above.is_empty() {
             return;
         }
-        self.history.push(above);
-        if self.history.len() > HISTORY_LIMIT {
-            self.history.remove(0);
+        self.history.push_back(above);
+        while self.history.len() > HISTORY_LIMIT {
+            self.history.pop_front();
+        }
+        let mut total: usize = self.history.iter().map(Vec::len).sum();
+        while self.history.len() > 1 && total > HISTORY_TRACK_LIMIT {
+            if let Some(dropped) = self.history.pop_front() {
+                total -= dropped.len();
+            }
         }
     }
 
     /// Return the queue to how it was before the last move to another song.
     /// Returns whether there was one.
     pub(crate) fn take_queue_back(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(mut above) = self.history.pop() else {
+        let Some(mut above) = self.history.pop_back() else {
             return false;
         };
         // Their tags may have been read or edited since.
@@ -808,18 +817,21 @@ impl MusicPlayer {
 
     /// The queue entries the search box lets through.
     pub(crate) fn visible_queue_indices(&self) -> Vec<usize> {
-        let query = self.search_query.trim().to_lowercase();
+        let query = self.search_query.trim();
+        if query.is_empty() {
+            return (0..self.tracks.len()).collect();
+        }
         let terms: Vec<&str> = query.split_whitespace().collect();
         let has = |text: &Option<gpui::SharedString>, term: &str| {
-            text.as_ref()
-                .is_some_and(|t| t.to_lowercase().contains(term))
+            text.as_deref()
+                .is_some_and(|t| crate::library::contains_ignore_case(t, term))
         };
         self.tracks
             .iter()
             .enumerate()
             .filter(|(_, t)| {
                 terms.iter().all(|term| {
-                    t.title.to_lowercase().contains(term)
+                    crate::library::contains_ignore_case(&t.title, term)
                         || has(&t.artist, term)
                         || has(&t.album, term)
                 })

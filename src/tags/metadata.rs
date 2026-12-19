@@ -275,17 +275,82 @@ pub struct TrackMeta {
 
 impl TrackMeta {
     fn use_cover(&mut self, bytes: &[u8]) {
-        let Some((hash, art)) = cover_art_with_key(bytes) else {
+        let hash = hash_bytes(bytes);
+        let key = ThumbKey::Picture(hash);
+
+        let cached_art = COVERS.lock().unwrap().get(&key).flatten().map(|(_, i)| i);
+        let cached_large = LARGE_COVERS
+            .lock()
+            .unwrap()
+            .get(&key)
+            .flatten()
+            .map(|(_, i)| i);
+        let cached_bg = BACKDROPS.lock().unwrap().get(hash);
+
+        if let (Some(art), Some(large), Some(bg)) = (cached_art.clone(), cached_large.clone(), cached_bg.clone()) {
+            self.art = Some(art);
+            self.large_art = Some(large);
+            self.backdrop = Some(bg);
+            return;
+        }
+
+        if is_small_animated_gif(bytes) {
+            let gif = cached_art.unwrap_or_else(|| {
+                let img = Arc::new(Image::from_bytes(ImageFormat::Gif, bytes.to_vec()));
+                COVERS
+                    .lock()
+                    .unwrap()
+                    .insert(key.clone(), Some((hash, img.clone())), MAX_COVERS);
+                img
+            });
+            if cached_large.is_none() {
+                LARGE_COVERS.lock().unwrap().insert(
+                    key,
+                    Some((hash, gif.clone())),
+                    MAX_LARGE_COVERS,
+                );
+            }
+            self.backdrop = cached_bg.or_else(|| lyrics_backdrop_for(hash, &gif));
+            self.large_art = Some(gif.clone());
+            self.art = Some(gif);
+            return;
+        }
+
+        // Decode the source cover at most once and derive large_art, art, and
+        // backdrop from the same decoded pixels (avoiding a 2× 36-60 MB spike).
+        let Some(cropped) = decode_square_crop(bytes) else {
             return;
         };
-        self.backdrop = lyrics_backdrop_for(hash, &art);
-        // Animated covers are kept whole already.
-        self.large_art = if art.format == ImageFormat::Gif {
-            Some(art.clone())
-        } else {
-            make_square_image(bytes, LARGE_COVER_PX, 92)
-        };
-        self.art = Some(art);
+
+        let large = cached_large.or_else(|| {
+            let img = encode_square_resized(&cropped, LARGE_COVER_PX, 92)?;
+            LARGE_COVERS.lock().unwrap().insert(
+                key.clone(),
+                Some((hash, img.clone())),
+                MAX_LARGE_COVERS,
+            );
+            Some(img)
+        });
+        let art = cached_art.or_else(|| {
+            let img = encode_square_resized(&cropped, COVER_PX, 92)?;
+            COVERS
+                .lock()
+                .unwrap()
+                .insert(key, Some((hash, img.clone())), MAX_COVERS);
+            Some(img)
+        });
+        let backdrop = cached_bg.unwrap_or_else(|| {
+            let bg = LyricsBackdrop::from_image(&cropped, hash);
+            BACKDROPS
+                .lock()
+                .unwrap()
+                .insert(hash, bg.clone(), MAX_COVERS);
+            bg
+        });
+
+        self.large_art = large;
+        self.art = art;
+        self.backdrop = Some(backdrop);
     }
 }
 
@@ -327,6 +392,7 @@ enum ThumbKey {
 
 const MAX_THUMBS: usize = 512;
 const MAX_COVERS: usize = 16;
+const MAX_LARGE_COVERS: usize = 4;
 
 #[derive(Default)]
 struct ThumbCache {
@@ -394,6 +460,7 @@ impl BackdropCache {
 
 static THUMBS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
 static COVERS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
+static LARGE_COVERS: LazyLock<Mutex<ThumbCache>> = LazyLock::new(Default::default);
 static BACKDROPS: LazyLock<Mutex<BackdropCache>> = LazyLock::new(Default::default);
 
 /// Drop cached thumbnails (e.g. on manual rescan) so memory is reclaimed
@@ -401,6 +468,7 @@ static BACKDROPS: LazyLock<Mutex<BackdropCache>> = LazyLock::new(Default::defaul
 pub fn clear_thumb_cache() {
     THUMBS.lock().unwrap().clear();
     COVERS.lock().unwrap().clear();
+    LARGE_COVERS.lock().unwrap().clear();
     BACKDROPS.lock().unwrap().clear();
 }
 
@@ -605,28 +673,39 @@ fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
     make_square_image(bytes, THUMB_PX, 90)
 }
 
-fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<Arc<Image>> {
+fn decode_square_crop(bytes: &[u8]) -> Option<image::DynamicImage> {
     let full = image::load_from_memory(bytes).ok()?;
     let (w, h) = (full.width(), full.height());
     let side = w.min(h);
     if side == 0 {
         return None;
     }
-    let cropped = if w == h {
+    Some(if w == h {
         full
     } else {
         full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
-    };
+    })
+}
+
+fn encode_square_resized(
+    cropped: &image::DynamicImage,
+    target_px: u32,
+    jpeg_quality: u8,
+) -> Option<Arc<Image>> {
+    let side = cropped.width().min(cropped.height());
     let out_px = side.min(target_px);
+    let owned;
     let resized = if side > out_px {
         // Area-average huge covers down to 2x first (fast, alias-free), then
         // finish with Lanczos3 so the final pixels stay crisp.
-        let pre = if side > out_px * 2 {
-            cropped.thumbnail_exact(out_px * 2, out_px * 2)
-        } else {
+        owned = if side > out_px * 2 {
             cropped
+                .thumbnail_exact(out_px * 2, out_px * 2)
+                .resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
+        } else {
+            cropped.resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
         };
-        pre.resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
+        &owned
     } else {
         cropped
     };
@@ -655,6 +734,11 @@ fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<A
         .write_image(rgb.as_raw(), out_px, out_px, image::ExtendedColorType::Rgb8)
         .ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg)))
+}
+
+fn make_square_image(bytes: &[u8], target_px: u32, jpeg_quality: u8) -> Option<Arc<Image>> {
+    let cropped = decode_square_crop(bytes)?;
+    encode_square_resized(&cropped, target_px, jpeg_quality)
 }
 
 /// Thumbnail of the cover image in the track's folder, if any.

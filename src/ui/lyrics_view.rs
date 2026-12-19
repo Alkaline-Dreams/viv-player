@@ -107,6 +107,18 @@ impl MusicPlayer {
         };
         // The page shows the lyrics alone.
         let cover_hidden = has_lyrics && !self.full_view.open;
+        let target_cover = meta.map(|m| m.large_art.as_ref().map(|c| c.id));
+        if let Some(shown) = &self.shown_song
+            && shown.track.id == track.id
+            && shown.has_lyrics == has_lyrics
+            && target_cover.is_some_and(|id| id == shown.cover.as_ref().map(|c| c.id))
+        {
+            // Already displaying this exact track & cover; skip re-pinning the
+            // full 1000px GPUI asset so the smooth-scaled RenderImage can be
+            // the sole resident copy.
+            self.song_wait = None;
+            return;
+        }
         let ready = meta.filter(|meta| match &meta.large_art {
             Some(cover) if !cover_hidden => prepare_large_art(cover, window, cx),
             _ => true,

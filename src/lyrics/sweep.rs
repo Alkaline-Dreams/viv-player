@@ -147,6 +147,38 @@ pub fn paint_faded(
     let style = window.text_style();
     let line_height = style.line_height_in_pixels(window.rem_size());
     let rows = (bounds.size.height / line_height).round() as usize;
+    if rows == 0 {
+        return;
+    }
+    let mut all_hidden = true;
+    let mut all_opaque = true;
+    for row in 0..rows {
+        let opacity = fade.row_opacity(bounds.top(), line_height, row);
+        if opacity > 0. {
+            all_hidden = false;
+        }
+        if opacity < 0.999 {
+            all_opaque = false;
+        }
+    }
+    if all_hidden {
+        return;
+    }
+    if all_opaque {
+        let Some(line) = shape(text, style.color, bounds.size.width, window) else {
+            return;
+        };
+        line.paint(
+            bounds.origin,
+            line_height,
+            TextAlign::Left,
+            Some(bounds),
+            window,
+            cx,
+        )
+        .ok();
+        return;
+    }
     for row in 0..rows {
         let opacity = fade.row_opacity(bounds.top(), line_height, row);
         if opacity <= 0. {

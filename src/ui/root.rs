@@ -29,6 +29,7 @@ use crate::{
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.decoded_images.collect(window, cx);
+        self.decoded_images.dispatch_pending(cx);
         // A text field opened without a window at hand (e.g. a new
         // playlist's name) still needs the keyboard.
         if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
@@ -73,13 +74,15 @@ impl Render for MusicPlayer {
         self.step_lyrics(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
-        // Only drive per-frame redraws for the 3-bar playing indicator on views
-        // that actually display track rows (skip Albums/Artists grids & Lyrics).
+        // Only drive per-frame redraws for the 3-bar playing indicator when
+        // the playing track row was actually rendered on screen last frame
+        // (avoids burning 60-144 FPS when scrolled away or on another view).
         let shows_playing_bars = !matches!(
             self.nav,
             NavView::Lyrics | NavView::Albums | NavView::Artists
         );
-        if shows_playing_bars && self.is_playing() {
+        let was_bar_visible = self.playing_bar_drawn.replace(false);
+        if shows_playing_bars && self.is_playing() && was_bar_visible {
             window.request_animation_frame();
         }
         if self.drag.is_some() && !cx.has_active_drag() {
@@ -93,7 +96,7 @@ impl Render for MusicPlayer {
         let shortcuts_free =
             !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
-        div()
+        let out = div()
             .track_focus(&self.focus_handle)
             // While a text field has the keyboard, switch context so the
             // single-key shortcuts (space, S, F, arrows...) don't fire and
@@ -401,6 +404,8 @@ impl Render for MusicPlayer {
             .children(self.render_context_menu(cx))
             .children(self.render_track_info(cx))
             .children(self.render_tag_editor(cx))
-            .children(self.render_settings(cx))
+            .children(self.render_settings(cx));
+        self.decoded_images.dispatch_pending(cx);
+        out
     }
 }

@@ -28,8 +28,8 @@ const MAX_CUT_DB: f32 = -24.;
 pub const UNMEASURED_GAIN: f32 = 0.56;
 
 /// Files up to this size are read in one go, so they aren't held open while
-/// they're measured.
-const READ_WHOLE_LIMIT: u64 = 256 * 1024 * 1024;
+/// they're measured; larger lossless files stream from disk to avoid RAM spikes.
+const READ_WHOLE_LIMIT: u64 = 24 * 1024 * 1024;
 
 /// A song's measured loudness, kept in `library.json` as whole numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

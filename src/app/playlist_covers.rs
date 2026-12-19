@@ -13,6 +13,24 @@ use crate::{
 };
 
 impl MusicPlayer {
+    /// Drop cached custom playlist cover images no longer referenced by any playlist.
+    pub(crate) fn prune_playlist_custom_covers(&mut self) {
+        if self.playlist_custom_covers.is_empty() {
+            return;
+        }
+        let live: std::collections::HashSet<&std::path::Path> = self
+            .library_store
+            .playlists
+            .iter()
+            .filter_map(|pl| match &pl.cover_mode {
+                PlaylistCoverMode::Image(p) => Some(p.as_path()),
+                _ => None,
+            })
+            .collect();
+        self.playlist_custom_covers
+            .retain(|path, _| live.contains(path.as_path()));
+    }
+
     pub(crate) fn preload_playlist_custom_covers(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self
             .library_store

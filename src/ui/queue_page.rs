@@ -44,7 +44,7 @@ impl MusicPlayer {
         let num_width = (digits as f32 * 10.).max(28.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let row_count = visible_indices.len();
-        let selected_count = self.selected_rows().len();
+        let selected_count = self.selected_count();
 
         let show_album = self.table_overhang() == 0.;
         let list = uniform_list(
@@ -57,6 +57,9 @@ impl MusicPlayer {
                         let track = &this.tracks[ix];
                         let is_current = this.current == Some(ix);
                         let is_playing_now = is_current && this.is_playing();
+                        if is_playing_now {
+                            this.playing_bar_drawn.set(true);
+                        }
                         let is_fav = this.library_store.favorites.contains(&track.path);
                         let fav_path = track.path.clone();
                         let row_key = RowKey::Queued(track.id);

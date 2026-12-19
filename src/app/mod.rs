@@ -168,7 +168,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) repeat: Repeat,
     /// What each move to another song took off the top of the queue, latest
     /// last, so that Previous can put it back.
-    pub(crate) history: Vec<Vec<Track>>,
+    pub(crate) history: std::collections::VecDeque<Vec<Track>>,
     pub(crate) rng: Rng,
 
     // ---- settings ----
@@ -177,6 +177,11 @@ pub(crate) struct MusicPlayer {
     pub(crate) cli_session: bool,
     pub(crate) show_settings: bool,
     pub(crate) save_countdown: u8,
+    pub(crate) position_save_countdown: u8,
+    pub(crate) saving_settings: bool,
+    /// Set during `render` when the animated 3-bar playing indicator is
+    /// actually visible on screen, so off-screen playback doesn't burn 60-144 FPS.
+    pub(crate) playing_bar_drawn: std::cell::Cell<bool>,
 }
 
 /// How far a song table too wide for the window is slid sideways.
@@ -349,13 +354,16 @@ impl MusicPlayer {
             queue_source: QueueSource::default(),
             shuffle: settings.shuffle,
             repeat: settings.repeat,
-            history: Vec::new(),
+            history: std::collections::VecDeque::new(),
             rng: Rng::from_time(),
             saved_settings: settings.clone(),
             settings: settings.clone(),
             cli_session: false,
             show_settings: false,
             save_countdown: 10,
+            position_save_countdown: 15,
+            saving_settings: false,
+            playing_bar_drawn: std::cell::Cell::new(false),
         };
         if let Some(engine) = &player.engine {
             engine.set_volume(settings.volume);

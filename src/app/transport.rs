@@ -59,6 +59,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        self.decoded_images.dispatch_pending(cx);
         self.sync_media_keys(cx);
         let mut notify = false;
         self.save_countdown = self.save_countdown.saturating_sub(1);
@@ -82,6 +83,12 @@ impl MusicPlayer {
         if engine.is_empty() {
             self.active = false;
             self.track_ended(cx);
+            cx.notify();
+        } else if engine.is_paused() {
+            // While paused, playback position doesn't advance; skip 10 Hz redraws.
+            if notify {
+                cx.notify();
+            }
         } else {
             self.position = engine.position();
             if let Some(fade) = self.crossfade_due() {
@@ -89,8 +96,8 @@ impl MusicPlayer {
             } else {
                 self.update_lyric_line();
             }
+            cx.notify();
         }
-        cx.notify();
     }
 
     pub(crate) fn sync_window_title(&mut self, window: &mut Window) {

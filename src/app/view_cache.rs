@@ -1,6 +1,6 @@
 //! Sorted and filtered lists, kept between frames so drawing stays cheap.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui::Context;
 
@@ -39,6 +39,7 @@ impl MusicPlayer {
     pub(crate) fn invalidate_playlist_cache(&mut self) {
         self.view_cache.playlist_dirty = true;
         self.view_cache.playlist_grids_dirty = true;
+        self.prune_playlist_custom_covers();
     }
 
     pub(crate) fn ensure_songs_cache(&mut self) {
@@ -68,8 +69,8 @@ impl MusicPlayer {
             })
             .collect();
 
-        self.view_cache.songs = songs;
-        self.view_cache.favorites = favorites;
+        self.view_cache.songs = Arc::from(songs);
+        self.view_cache.favorites = Arc::from(favorites);
         self.view_cache.songs_dirty = false;
     }
 
@@ -78,7 +79,10 @@ impl MusicPlayer {
             self.ensure_songs_cache();
         }
 
-        if matches!(self.nav, NavView::Albums | NavView::AlbumDetail(_)) {
+        if matches!(
+            self.nav,
+            NavView::Albums | NavView::AlbumDetail(_) | NavView::ArtistDetail(_)
+        ) {
             if self.view_cache.albums_dirty {
                 self.view_cache.all_albums = library::group_albums(&self.library_tracks, "");
                 self.view_cache.albums_dirty = false;
@@ -185,6 +189,14 @@ impl MusicPlayer {
             &self.view_cache.favorites
         } else {
             &self.view_cache.songs
+        }
+    }
+
+    pub(crate) fn cached_visible_song_arc(&self) -> Arc<[usize]> {
+        if self.nav == NavView::Favorites {
+            self.view_cache.favorites.clone()
+        } else {
+            self.view_cache.songs.clone()
         }
     }
 

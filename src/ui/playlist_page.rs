@@ -96,7 +96,7 @@ impl MusicPlayer {
         let look = ListLook {
             can_reorder,
             row_count,
-            selected_count: self.selected_rows().len(),
+            selected_count: self.selected_count(),
             num_width,
             anim_t: self.anim_origin.elapsed().as_secs_f32(),
             playing_path: self.playing_track_path(),
@@ -721,6 +721,9 @@ impl MusicPlayer {
 
         let is_current = playing_path.as_deref() == Some(path.as_path());
         let is_playing_now = is_current && self.is_playing();
+        if is_playing_now {
+            self.playing_bar_drawn.set(true);
+        }
         let is_fav = self.library_store.favorites.contains(&path);
         let row_key = RowKey::PlaylistRow(orig_ix);
         let is_selected = self.selection.contains(&row_key);

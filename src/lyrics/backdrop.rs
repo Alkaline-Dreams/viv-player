@@ -551,13 +551,11 @@ impl LyricsBgState {
     }
 
     /// Call while the background isn't shown. Returning then doesn't cause a
-    /// large time jump. Returns images that can be freed.
+    /// large time jump, and any GPU textures / D3D11 painter thread are freed
+    /// immediately to reclaim RAM and VRAM.
     pub fn pause(&mut self) -> Vec<Arc<RenderImage>> {
         self.last_tick = None;
-        if !std::mem::take(&mut self.full_size) {
-            return Vec::new();
-        }
-        // It may be holding another one.
+        self.full_size = false;
         self.painter = None;
         self.image
             .take()
@@ -953,9 +951,12 @@ mod tests {
     #[test]
     fn full_size_images_are_freed_on_leaving() {
         let mut state = LyricsBgState::new(0x7c3aed);
+        // Windowed Lyrics also frees its image and D3D11 painter on leaving.
         state.step(true, None);
+        assert_eq!(state.pause().len(), 1);
+        assert!(state.image.is_none() && state.painter.is_none());
         assert!(state.pause().is_empty());
-        assert!(state.image.is_some());
+
         state.step(true, Some(1.));
         state.show(RgbaImage::new(4, 4));
         assert_eq!(state.pause().len(), 2);

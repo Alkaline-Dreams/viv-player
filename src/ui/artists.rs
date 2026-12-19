@@ -146,17 +146,18 @@ impl MusicPlayer {
             .collect();
 
         // This artist's albums, oldest first, shown under the header.
-        let mut artist_albums: Vec<library::AlbumSummary> =
-            library::group_albums(&self.library_tracks, "")
-                .into_iter()
-                .filter(|alb| {
-                    alb.artist.to_lowercase() == key
-                        || alb
-                            .track_indices
-                            .iter()
-                            .any(|&ix| library::artist_key_for(&self.library_tracks[ix]) == key)
-                })
-                .collect();
+        let mut artist_albums: Vec<&library::AlbumSummary> = self
+            .view_cache
+            .all_albums
+            .iter()
+            .filter(|alb| {
+                alb.artist.eq_ignore_ascii_case(&key)
+                    || alb
+                        .track_indices
+                        .iter()
+                        .any(|&ix| library::artist_key_for(&self.library_tracks[ix]) == key)
+            })
+            .collect();
         artist_albums.sort_by(|a, b| a.year.cmp(&b.year).then_with(|| a.title.cmp(&b.title)));
 
         let facts = div().text_sm().text_color(rgb(MUTED)).child(format!(
@@ -211,7 +212,7 @@ impl MusicPlayer {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .child(div().truncate().child(alb.title))
+                            .child(div().truncate().child(alb.title.clone()))
                             .children(
                                 alb.year
                                     .map(|y| div().text_color(rgb(MUTED)).child(y.to_string())),
@@ -234,7 +235,7 @@ impl MusicPlayer {
                 buttons,
             ))
             .child(albums)
-            .child(self.render_library_track_list(filtered, false, false, None, cx))
+            .child(self.render_library_track_list(Arc::from(filtered), false, false, None, cx))
             .into_any_element()
     }
 }

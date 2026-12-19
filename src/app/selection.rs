@@ -191,6 +191,24 @@ impl MusicPlayer {
         }
     }
 
+    /// Count of currently selected rows visible in the active view, without
+    /// allocating or cloning every `PathBuf` in the library on each frame.
+    pub(crate) fn selected_count(&self) -> usize {
+        if self.selection.is_empty() {
+            return 0;
+        }
+        // `sync_selection` prunes off-view rows on view/search/library changes,
+        // so when the view actually has a track list, `selection.rows` is already
+        // the exact visible selection set.
+        if matches!(
+            self.nav,
+            NavView::Albums | NavView::Artists | NavView::Lyrics
+        ) {
+            return 0;
+        }
+        self.selection.rows.len()
+    }
+
     /// The selected rows from top to bottom.
     pub(crate) fn selected_rows(&self) -> Vec<(RowKey, PathBuf)> {
         if self.selection.is_empty() {
@@ -220,7 +238,7 @@ impl MusicPlayer {
         if let Some(key) = key {
             if !self.selection.contains(&key) {
                 self.selection.start_from(&key);
-            } else if self.selected_rows().len() > 1 {
+            } else if self.selected_count() > 1 {
                 return ContextTarget::Selected;
             }
         }

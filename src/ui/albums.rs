@@ -308,7 +308,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(page_header(cover, album.title, facts, buttons))
-            .child(self.render_library_track_list(filtered, true, false, None, cx))
+            .child(self.render_library_track_list(Arc::from(filtered), true, false, None, cx))
             .into_any_element()
     }
 }
