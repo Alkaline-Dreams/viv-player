@@ -1,9 +1,4 @@
-//! Play order: repeat modes and shuffle.
-//!
-//! Shuffle works like most players: every song plays once, in random order,
-//! before any song repeats. Which songs have already played lives on each
-//! playlist entry (`played` flags passed in here), so adding, removing or
-//! reordering songs mid-shuffle needs no extra bookkeeping.
+//! Repeating a song, crossfade timing, and random numbers for shuffle.
 
 use std::time::Duration;
 
@@ -12,70 +7,20 @@ const MIN_CROSSFADE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Repeat {
+    /// Older versions also had "All", which is now how every queue ends.
     #[default]
+    #[serde(alias = "All")]
     Off,
-    /// Wrap around to the start (or start a new shuffle round) at the end.
-    All,
     /// Replay the current song when it ends. Skipping still moves on.
     One,
 }
 
 impl Repeat {
-    /// The button cycles Off → All → One → Off.
-    pub fn cycle(self) -> Self {
+    pub fn toggled(self) -> Self {
         match self {
-            Repeat::Off => Repeat::All,
-            Repeat::All => Repeat::One,
+            Repeat::Off => Repeat::One,
             Repeat::One => Repeat::Off,
         }
-    }
-}
-
-/// Next song in playlist order; `None` at the end unless `wrap`.
-pub fn next_in_order(current: Option<usize>, len: usize, wrap: bool) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    match current {
-        None => Some(0),
-        Some(c) if c + 1 < len => Some(c + 1),
-        Some(_) => wrap.then_some(0),
-    }
-}
-
-/// What shuffle should play next.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ShufflePick {
-    /// Play this song.
-    Play(usize),
-    /// Every song has played: clear all `played` flags, then play this one.
-    NewRound(usize),
-    /// Every song has played and we're not repeating: stop.
-    Done,
-}
-
-/// Pick a random song that hasn't played this round. When all have, start
-/// a new round if `wrap`, avoiding an immediate repeat of `current`.
-pub fn shuffle_pick(
-    played: &[bool],
-    current: Option<usize>,
-    wrap: bool,
-    rng: &mut Rng,
-) -> ShufflePick {
-    let fresh: Vec<usize> = (0..played.len())
-        .filter(|&i| !played[i] && Some(i) != current)
-        .collect();
-    if !fresh.is_empty() {
-        return ShufflePick::Play(fresh[rng.below(fresh.len())]);
-    }
-    if !wrap || played.is_empty() {
-        return ShufflePick::Done;
-    }
-    let others: Vec<usize> = (0..played.len()).filter(|&i| Some(i) != current).collect();
-    match others.len() {
-        // A single-song playlist just plays that song again.
-        0 => ShufflePick::NewRound(0),
-        n => ShufflePick::NewRound(others[rng.below(n)]),
     }
 }
 
@@ -116,6 +61,12 @@ impl Rng {
     pub fn below(&mut self, n: usize) -> usize {
         (self.next_u64() % n as u64) as usize
     }
+
+    pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        for last in (1..items.len()).rev() {
+            items.swap(last, self.below(last + 1));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -139,72 +90,11 @@ mod tests {
     }
 
     #[test]
-    fn repeat_cycles() {
-        assert_eq!(Repeat::Off.cycle(), Repeat::All);
-        assert_eq!(Repeat::All.cycle(), Repeat::One);
-        assert_eq!(Repeat::One.cycle(), Repeat::Off);
-    }
-
-    #[test]
-    fn in_order_stops_or_wraps_at_the_end() {
-        assert_eq!(next_in_order(None, 3, false), Some(0));
-        assert_eq!(next_in_order(Some(1), 3, false), Some(2));
-        assert_eq!(next_in_order(Some(2), 3, false), None);
-        assert_eq!(next_in_order(Some(2), 3, true), Some(0));
-        assert_eq!(next_in_order(None, 0, true), None);
-    }
-
-    /// Simulate playing through a shuffled playlist.
-    fn play_round(played: &mut [bool], current: &mut Option<usize>, rng: &mut Rng) -> Vec<usize> {
-        let mut order = Vec::new();
-        while let ShufflePick::Play(i) = shuffle_pick(played, *current, false, rng) {
-            played[i] = true;
-            *current = Some(i);
-            order.push(i);
-        }
-        order
-    }
-
-    #[test]
-    fn shuffle_plays_every_song_once_per_round() {
-        for seed in 1..50 {
-            let mut rng = Rng::new(seed);
-            let mut played = vec![false; 9];
-            let mut current = None;
-            let mut order = play_round(&mut played, &mut current, &mut rng);
-            order.sort();
-            assert_eq!(order, (0..9).collect::<Vec<_>>(), "seed {seed}");
-            // Without repeat, the round ends there.
-            assert_eq!(
-                shuffle_pick(&played, current, false, &mut rng),
-                ShufflePick::Done
-            );
-        }
-    }
-
-    #[test]
-    fn shuffle_new_round_never_repeats_the_last_song() {
-        for seed in 1..200 {
-            let mut rng = Rng::new(seed);
-            let played = vec![true; 4];
-            match shuffle_pick(&played, Some(2), true, &mut rng) {
-                ShufflePick::NewRound(i) => assert_ne!(i, 2),
-                other => panic!("expected a new round, got {other:?}"),
-            }
-        }
-        // ...unless it's the only song.
-        let mut rng = Rng::new(7);
-        assert_eq!(
-            shuffle_pick(&[true], Some(0), true, &mut rng),
-            ShufflePick::NewRound(0)
-        );
-    }
-
-    #[test]
-    fn shuffle_is_not_just_playlist_order() {
-        let mut rng = Rng::new(42);
-        let mut played = vec![false; 12];
-        let order = play_round(&mut played, &mut None, &mut rng);
-        assert_ne!(order, (0..12).collect::<Vec<_>>());
+    fn repeat_toggles_and_reads_old_settings() {
+        assert_eq!(Repeat::Off.toggled(), Repeat::One);
+        assert_eq!(Repeat::One.toggled(), Repeat::Off);
+        let read = |s| serde_json::from_str::<Repeat>(s).unwrap();
+        assert_eq!(read("\"All\""), Repeat::Off);
+        assert_eq!(read("\"One\""), Repeat::One);
     }
 }

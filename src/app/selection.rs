@@ -209,7 +209,7 @@ impl MusicPlayer {
     /// Opening it on any other song drops the selection.
     pub(crate) fn menu_target(&mut self, target: ContextTarget) -> ContextTarget {
         let key = match &target {
-            ContextTarget::Queue(ix) => self.tracks.get(*ix).map(|t| RowKey::Queued(t.id)),
+            ContextTarget::Queue(id) => Some(RowKey::Queued(*id)),
             ContextTarget::Library {
                 playlist_row: Some((_, row)),
                 ..
@@ -238,12 +238,16 @@ impl MusicPlayer {
 
     /// Where the dragged songs are in the open playlist or the queue.
     pub(crate) fn dragged_rows(&self, dragged: &DraggedTrack) -> Vec<usize> {
-        if dragged.count <= 1 {
-            return vec![dragged.ix];
-        }
-        self.selected_rows()
-            .into_iter()
-            .filter_map(|(key, _)| match key {
+        let rows = if dragged.count > 1 {
+            self.selected_rows()
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        } else {
+            vec![dragged.row.clone()]
+        };
+        rows.into_iter()
+            .filter_map(|key| match key {
                 RowKey::PlaylistRow(ix) => Some(ix),
                 RowKey::Queued(id) => self.tracks.iter().position(|t| t.id == id),
                 RowKey::Song(_) => None,

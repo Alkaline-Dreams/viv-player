@@ -9,19 +9,17 @@ use crate::{
     app::{
         MusicPlayer,
         lyrics::shift,
-        state::{NavView, SliderKind, Track},
+        state::{NavView, SliderKind},
     },
     audio::{
         engine::AudioEngine,
         media_keys::{MediaKey, NowPlaying, PlayState},
-        playback::{self, Repeat, ShufflePick},
+        playback::{self, Repeat},
     },
     lyrics::backdrop::LyricsBackdrop,
     settings::palette,
     tags::metadata,
 };
-
-const HISTORY_LIMIT: usize = 500;
 
 impl MusicPlayer {
     /// Act on media keys pressed since the last tick, then tell the system
@@ -128,18 +126,17 @@ impl MusicPlayer {
         }
     }
 
+    /// Play queue entry `ix`. It moves to the top, and the songs above it
+    /// leave the queue.
     pub(crate) fn play_index(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.play_index_with(ix, true, true, Duration::ZERO, cx);
+        self.play_index_with(ix, Duration::ZERO, cx);
+        // Follow a song picked from further down to its new place.
+        if ix > 1 {
+            self.scroll_queue_to_current();
+        }
     }
 
-    fn play_index_with(
-        &mut self,
-        ix: usize,
-        record: bool,
-        clear_forward: bool,
-        crossfade: Duration,
-        cx: &mut Context<Self>,
-    ) {
+    fn play_index_with(&mut self, ix: usize, crossfade: Duration, cx: &mut Context<Self>) {
         if !self.ensure_engine() {
             cx.notify();
             return;
@@ -147,56 +144,26 @@ impl MusicPlayer {
         if ix >= self.tracks.len() {
             return;
         }
+        let same_track = self.current == Some(ix);
+        self.skip_queue_to(ix);
+        self.play_first(same_track, crossfade, cx);
+    }
 
-        // Consume a one-off "Play next" / "Add to queue" track once we move on,
-        // so it doesn't linger and replay on every Repeat All loop.
-        let mut ix = ix;
-        if let Some(old) = self.current
-            && old != ix
-            && self.tracks.len() > 1
-            && self.tracks.get(old).is_some_and(|t| t.transient)
-        {
-            let removed_id = self.tracks[old].id;
-            self.history.retain(|&id| id != removed_id);
-            self.forward.retain(|&id| id != removed_id);
-            self.up_next_queue.retain(|&id| id != removed_id);
-            self.tracks.remove(old);
-            if old < ix {
-                ix -= 1;
-            }
-            self.current = None;
-        }
-
-        let track = &self.tracks[ix];
+    /// Play the song at the top of the queue.
+    fn play_first(&mut self, same_track: bool, crossfade: Duration, cx: &mut Context<Self>) {
+        let Some(track) = self.tracks.first() else {
+            return;
+        };
         let track_id = track.id;
         let path = track.path.clone();
         let tag_duration = track.duration;
-        let same_track = self.current == Some(ix) && self.meta.is_some();
 
-        if clear_forward {
-            self.forward.clear();
-        }
-        if self.current != Some(ix) {
+        let resume_pos = self.restored_resume_pos.take().filter(|_| same_track);
+        if !same_track {
             self.meta = None;
-            if record
-                && self.shuffle
-                && let Some(leaving) = self.current.and_then(|c| self.tracks.get(c))
-            {
-                self.history.push(leaving.id);
-                if self.history.len() > HISTORY_LIMIT {
-                    self.history.remove(0);
-                }
-            }
         }
-        let resume_pos = if self.current == Some(ix) {
-            self.restored_resume_pos.take()
-        } else {
-            self.restored_resume_pos = None;
-            None
-        };
-        self.tracks[ix].played = true;
-        self.up_next_queue.retain(|&id| id != track_id);
-        self.current = Some(ix);
+        let same_track = self.meta.is_some();
+        self.current = Some(0);
         self.position = Duration::ZERO;
         self.seek_preview = None;
         if self.dragging == Some(SliderKind::Seek) {
@@ -371,17 +338,15 @@ impl MusicPlayer {
         playback::crossfade_due(wanted, self.duration?, self.position).filter(|_| self.has_next())
     }
 
+    /// The queue entry after the playing one, if there is any.
+    fn next_index(&self) -> Option<usize> {
+        let ix = usize::from(self.current.is_some());
+        (ix < self.tracks.len()).then_some(ix)
+    }
+
     /// Whether [`Self::next`] would play something rather than stop.
     fn has_next(&self) -> bool {
-        if self.repeat != Repeat::Off || !self.up_next_queue.is_empty() {
-            return true;
-        }
-        if self.shuffle {
-            let unplayed = |(ix, t): (usize, &Track)| !t.played && Some(ix) != self.current;
-            !self.forward.is_empty() || self.tracks.iter().enumerate().any(unplayed)
-        } else {
-            playback::next_in_order(self.current, self.tracks.len(), false).is_some()
-        }
+        self.next_index().is_some() || self.can_refill()
     }
 
     pub(crate) fn next(&mut self, cx: &mut Context<Self>) {
@@ -393,94 +358,35 @@ impl MusicPlayer {
         if self.tracks.is_empty() {
             return;
         }
-        let wrap = self.repeat != Repeat::Off;
-        // Explicitly queued ("Play next" / "Add to queue") songs always play
-        // first in order, regardless of whether Shuffle is enabled.
-        while !self.up_next_queue.is_empty() {
-            let id = self.up_next_queue.remove(0);
-            if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
-                self.play_index_with(ix, true, false, crossfade, cx);
-                return;
-            }
+        if self.next_index().is_none() {
+            self.refill_queue(cx);
         }
-        if self.shuffle {
-            while let Some(id) = self.forward.pop() {
-                if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
-                    self.play_index_with(ix, true, false, crossfade, cx);
-                    return;
-                }
-            }
-        }
-        let pick = if self.shuffle {
-            let played: Vec<bool> = self.tracks.iter().map(|t| t.played).collect();
-            match playback::shuffle_pick(&played, self.current, wrap, &mut self.rng) {
-                ShufflePick::Play(ix) => Some(ix),
-                ShufflePick::NewRound(ix) => {
-                    self.tracks.iter_mut().for_each(|t| t.played = false);
-                    Some(ix)
-                }
-                ShufflePick::Done => None,
-            }
+        if let Some(ix) = self.next_index() {
+            self.play_index_with(ix, crossfade, cx);
         } else {
-            playback::next_in_order(self.current, self.tracks.len(), wrap)
-        };
-        match pick {
-            Some(ix) => self.play_index_with(ix, true, true, crossfade, cx),
-            None => {
-                if let Some(old) = self.current
-                    && self.tracks.len() > 1
-                    && self.tracks.get(old).is_some_and(|t| t.transient)
-                {
-                    let removed_id = self.tracks[old].id;
-                    self.history.retain(|&id| id != removed_id);
-                    self.forward.retain(|&id| id != removed_id);
-                    self.up_next_queue.retain(|&id| id != removed_id);
-                    self.tracks.remove(old);
-                    self.current = Some(old.saturating_sub(1).min(self.tracks.len() - 1));
-                }
-                self.stop(cx);
-            }
+            self.skip_queue_to(self.tracks.len());
+            self.stop(cx);
+            self.forget_song();
         }
     }
 
     pub(crate) fn prev(&mut self, cx: &mut Context<Self>) {
-        if self.tracks.is_empty() {
-            return;
-        }
         if self.active && self.position > Duration::from_secs(3) {
             self.seek_to(Duration::ZERO, cx);
             return;
         }
-        if self.shuffle {
-            while let Some(id) = self.history.pop() {
-                if let Some(ix) = self.tracks.iter().position(|t| t.id == id) {
-                    if let Some(leaving) = self.current.and_then(|c| self.tracks.get(c)) {
-                        self.forward.push(leaving.id);
-                    }
-                    self.play_index_with(ix, false, false, Duration::ZERO, cx);
-                    return;
-                }
-            }
-            if self.active {
-                self.seek_to(Duration::ZERO, cx);
-            } else {
-                self.play_index(self.current.unwrap_or(0), cx);
-            }
+        if !self.ensure_engine() {
+            cx.notify();
             return;
         }
-        if self.active && self.current == Some(0) && self.repeat == Repeat::Off {
+        if self.take_queue_back(cx) {
+            self.play_first(false, Duration::ZERO, cx);
+        } else if self.active {
             self.seek_to(Duration::ZERO, cx);
-            return;
+        } else {
+            self.play_index(self.current.unwrap_or(0), cx);
         }
-        let last = self.tracks.len() - 1;
-        let ix = match self.current {
-            Some(0) if self.repeat != Repeat::Off => last,
-            Some(c) => c.saturating_sub(1).min(last),
-            None => 0,
-        };
-        self.play_index(ix, cx);
     }
-
     pub(crate) fn seek_relative(&mut self, delta_secs: i32, cx: &mut Context<Self>) {
         if !self.can_seek() {
             return;
@@ -496,16 +402,16 @@ impl MusicPlayer {
 
     pub(crate) fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.shuffle = !self.shuffle;
-        self.history.clear();
-        self.forward.clear();
-        for (i, track) in self.tracks.iter_mut().enumerate() {
-            track.played = self.current == Some(i);
+        if self.shuffle {
+            self.shuffle_queue();
+        } else {
+            self.unshuffle_queue();
         }
         cx.notify();
     }
 
-    pub(crate) fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.repeat = self.repeat.cycle();
+    pub(crate) fn toggle_repeat(&mut self, cx: &mut Context<Self>) {
+        self.repeat = self.repeat.toggled();
         cx.notify();
     }
 

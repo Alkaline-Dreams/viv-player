@@ -174,6 +174,7 @@ impl MusicPlayer {
                         let is_selected = this.selection.contains(&row_key);
                         let (key_1, key_2, key_3) =
                             (row_key.clone(), row_key.clone(), row_key.clone());
+                        let drag_row = row_key.clone();
                         let menu_here =
                             this.context_menu.as_ref().is_some_and(|m| match &m.target {
                                 ContextTarget::Library {
@@ -520,6 +521,7 @@ impl MusicPlayer {
                             }))
                             .on_drag(
                                 DraggedTrack {
+                                    row: drag_row,
                                     ix: row_ix,
                                     path: drag_path,
                                     count: if is_selected { selected_count } else { 1 },

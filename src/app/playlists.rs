@@ -84,7 +84,7 @@ impl MusicPlayer {
         self.library_dirty = true;
         self.invalidate_playlist_cache();
         match self.queue_source {
-            QueueSource::Playlist(cur) if cur == ix => self.queue_source = QueueSource::None,
+            QueueSource::Playlist(cur) if cur == ix => self.queue_source = QueueSource::default(),
             QueueSource::Playlist(cur) if cur > ix => {
                 self.queue_source = QueueSource::Playlist(cur - 1);
             }
@@ -184,6 +184,7 @@ impl MusicPlayer {
             }
         }
     }
+
     pub(crate) fn remove_from_user_playlist(
         &mut self,
         pl_ix: usize,
@@ -194,13 +195,20 @@ impl MusicPlayer {
             && row_ix < pl.tracks.len()
         {
             let removed = pl.tracks.remove(row_ix);
+            let left = pl.tracks.iter().filter(|p| **p == removed).count();
             self.library_dirty = true;
             self.invalidate_playlist_cache();
             if self.nav == NavView::Playlist(pl_ix) {
                 self.selection
                     .renumber(|ix| (ix != row_ix).then(|| if ix > row_ix { ix - 1 } else { ix }));
             }
-            if self.queue_source == QueueSource::Playlist(pl_ix) {
+            // The one removed may have played already.
+            let queued = self
+                .tracks
+                .iter()
+                .filter(|t| !t.transient && t.path == removed)
+                .count();
+            if self.queue_source == QueueSource::Playlist(pl_ix) && queued > left {
                 self.remove_live_queue_path(&removed);
             }
             cx.notify();
@@ -223,6 +231,7 @@ impl MusicPlayer {
         if order.is_sorted() {
             return;
         }
+        let before = pl.tracks.clone();
         reorder(&mut pl.tracks, &order);
         self.library_dirty = true;
         self.invalidate_playlist_cache();
@@ -230,12 +239,8 @@ impl MusicPlayer {
         if self.nav == NavView::Playlist(pl_ix) {
             self.selection.renumber(new_place);
         }
-        if self.queue_source == QueueSource::Playlist(pl_ix)
-            && self.tracks.len() == len
-            && !self.tracks.iter().any(|t| t.transient)
-        {
-            reorder(&mut self.tracks, &order);
-            self.current = self.current.and_then(new_place);
+        if self.queue_source == QueueSource::Playlist(pl_ix) {
+            self.follow_playlist_order(&before);
         }
         cx.notify();
     }

@@ -103,8 +103,9 @@ impl MusicPlayer {
         }
 
         let (path, album_key, artist_key, queue_ix, playlist_row) = match &target {
-            ContextTarget::Queue(ix) => {
-                let t = self.tracks.get(*ix)?;
+            ContextTarget::Queue(id) => {
+                let ix = self.tracks.iter().position(|t| t.id == *id)?;
+                let t = &self.tracks[ix];
                 let lib = self
                     .library_by_path
                     .get(&t.path)
@@ -115,7 +116,7 @@ impl MusicPlayer {
                         .map(library::album_key_for),
                     lib.filter(|l| l.artist.is_some())
                         .map(library::artist_key_for),
-                    Some(*ix),
+                    Some(ix),
                     None,
                 )
             }

@@ -18,6 +18,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app::state::QueueSource,
     audio::playback::Repeat,
     library::SongSort,
     theme::{PANEL, text_on},
@@ -34,6 +35,10 @@ pub struct Settings {
     /// Reopen the last playback queue on launch.
     pub restore_playlist: bool,
     pub playlist: Vec<PathBuf>,
+    /// What the queue refills from. Missing in files from older versions.
+    pub(crate) queue_source: Option<QueueSource>,
+    /// How many songs right after the first were added by hand.
+    pub(crate) added_by_hand: usize,
     /// The selected song, by path so it survives missing files.
     pub last_track: Option<PathBuf>,
     /// Playback position in milliseconds inside `last_track` when last closed.
@@ -93,6 +98,8 @@ impl Default for Settings {
             repeat: Repeat::Off,
             restore_playlist: true,
             playlist: Vec::new(),
+            queue_source: None,
+            added_by_hand: 0,
             last_track: None,
             last_position_ms: 0,
             normalize: false,

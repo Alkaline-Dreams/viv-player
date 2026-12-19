@@ -1,7 +1,5 @@
 //! The bar above each view: history buttons, title, actions and search.
 
-use std::path::PathBuf;
-
 use gpui::{
     AnyElement, Context, Hsla, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb,
 };
@@ -90,11 +88,7 @@ impl MusicPlayer {
                 Some(("Artists", (n > 0).then(|| n.to_string())))
             }
             NavView::Queue => {
-                let place = match (self.current, self.tracks.len()) {
-                    (_, 0) => None,
-                    (Some(c), n) => Some(format!("{} of {n}", c + 1)),
-                    (None, n) => Some(n.to_string()),
-                };
+                let place = (!self.tracks.is_empty()).then(|| self.tracks.len().to_string());
                 Some(("Queue", place))
             }
             NavView::Lyrics => Some(("Lyrics", None)),
@@ -242,25 +236,7 @@ impl MusicPlayer {
                     .items_center()
                     .gap_2()
                     .when(!self.tracks.is_empty(), |d| {
-                        d.when(roomy && self.current.is_some(), |d| {
-                            d.child(
-                                action_btn("queue-jump-cur", None, "Jump to current", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.scroll_queue_to_current();
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(
-                            action_btn("queue-save-pl", None, "Save as playlist", false).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    let paths: Vec<PathBuf> =
-                                        this.tracks.iter().map(|t| t.path.clone()).collect();
-                                    this.create_playlist(Some(paths), cx);
-                                }),
-                            ),
-                        )
-                        .child(
+                        d.child(
                             action_btn("queue-clear", None, "Clear", false)
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_playlist(cx))),
                         )

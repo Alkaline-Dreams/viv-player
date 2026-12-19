@@ -62,6 +62,7 @@ impl MusicPlayer {
                         let is_selected = this.selection.contains(&row_key);
                         let (key_1, key_2, key_3) =
                             (row_key.clone(), row_key.clone(), row_key.clone());
+                        let drag_row = row_key.clone();
                         let drag_path = track.path.clone();
                         let menu_row = this.context_menu.as_ref().and_then(|m| match m.target {
                             ContextTarget::Queue(q) => Some(q),
@@ -69,8 +70,9 @@ impl MusicPlayer {
                             | ContextTarget::Selected
                             | ContextTarget::SidebarPlaylist(_) => None,
                         });
-                        let menu_here = menu_row == Some(ix);
-                        let up_next_pos = this.up_next_queue.iter().position(|&id| id == track.id);
+                        let track_id = track.id;
+                        let menu_here = menu_row == Some(track_id);
+                        let up_next_pos = track.by_hand.then(|| ix.saturating_sub(1));
                         let being_dragged = this
                             .drag
                             .as_ref()
@@ -136,7 +138,7 @@ impl MusicPlayer {
                                 MouseButton::Right,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     this.open_context_menu(
-                                        ContextTarget::Queue(ix),
+                                        ContextTarget::Queue(track_id),
                                         ev.position,
                                         cx,
                                     );
@@ -363,7 +365,7 @@ impl MusicPlayer {
                                                     move |this, ev: &MouseDownEvent, _, cx| {
                                                         cx.stop_propagation();
                                                         this.open_context_menu(
-                                                            ContextTarget::Queue(ix),
+                                                            ContextTarget::Queue(track_id),
                                                             ev.position,
                                                             cx,
                                                         );
@@ -411,6 +413,7 @@ impl MusicPlayer {
                             })
                             .on_drag(
                                 DraggedTrack {
+                                    row: drag_row,
                                     ix,
                                     path: drag_path,
                                     count: if is_selected { selected_count } else { 1 },

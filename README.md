@@ -9,7 +9,8 @@ A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
 - **Instant multi-word search** across title, artist, album, and year (`Ctrl+F` or `/`)
 - **User Playlists** (covers made from an icon and a color, from album art, or from your own image) & separate **Playback Queue** with live Favorites/Playlist queue sync, drag-and-drop reordering, auto-scroll, and right-click context menus
 - Drag and drop folders or audio files straight from Windows Explorer
-- Shuffle and repeat (all / one), hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
+- The playing song is always first in the queue, and shuffle reorders the queue itself. Songs leave it once played, Previous puts it back how it was, and it refills from the playlist, favorites or songs you started when it runs out
+- Shuffle and repeat one song, hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
 - Keyboard and headset media keys, with the song and cover shown in Windows' media controls
 - Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it. The **Sync** button sets timing and wipe for one song
 - **Edit tags and cover art**: right-click a song to change any of its tags, add new ones, or set a cover for that song or its whole album. Changes are written to the music files; each is made on a copy and checked before it replaces the original
@@ -37,7 +38,7 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | Ctrl+F or / | Search library |
 | Q | Playback queue |
 | L | Lyrics view |
-| S / R | Shuffle / repeat |
+| S / R | Shuffle / repeat this song |
 | Ctrl+, | Settings |
 | Escape | Clear search / close menu / deselect songs |
 | Ctrl+Q | Quit |
@@ -53,7 +54,7 @@ Settings and the library index are saved to `%APPDATA%\V.IV Player\`.
 | `src/main.rs` | Opens the window and binds the keys |
 | `src/app/` | `MusicPlayer` and what it can do: playback, queue, playlists, library scan |
 | `src/ui/` | Everything drawn on screen, one file per page or dialog |
-| `src/audio/` | Decoding and output, shuffle and repeat, media keys |
+| `src/audio/` | Decoding and output, repeat, media keys |
 | `src/lyrics/` | Parsing lyrics, per-song timing, and their animation |
 | `src/tags/` | Reading tags and covers, and writing them back safely |
 | `src/library.rs`, `src/settings.rs` | What gets saved to disk |

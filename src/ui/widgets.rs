@@ -17,6 +17,7 @@ use crate::{
     app::{
         MusicPlayer,
         scrolling::SCROLLBAR_INSET,
+        selection::RowKey,
         state::{ScrollTarget, SliderKind},
     },
     format::format_count,
@@ -34,6 +35,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct DraggedTrack {
+    pub(crate) row: RowKey,
     pub(crate) ix: usize,
     pub(crate) path: PathBuf,
     /// How many songs go along: the whole selection, or one.

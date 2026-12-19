@@ -67,17 +67,10 @@ impl MusicPlayer {
 
     /// The song playing now or about to, if it isn't measured yet.
     fn next_to_measure(&self) -> Option<PathBuf> {
-        let queued = self
-            .up_next_queue
-            .iter()
-            .take(LOOK_AHEAD)
-            .filter_map(|id| self.tracks.iter().find(|t| t.id == *id));
-        let from = self.current.unwrap_or(0);
         self.tracks
-            .get(from)
-            .into_iter()
-            .chain(queued)
-            .chain(self.tracks.iter().skip(from + 1).take(LOOK_AHEAD))
+            .iter()
+            .skip(self.current.unwrap_or(0))
+            .take(1 + LOOK_AHEAD)
             .map(|t| &t.path)
             .find(|p| self.needs_measuring(p))
             .cloned()

@@ -6,9 +6,10 @@ use crate::{app::MusicPlayer, settings::Settings};
 
 impl MusicPlayer {
     fn settings_snapshot(&self) -> Settings {
-        let (playlist, last_track, last_position_ms) = if self.cli_session {
+        let (playlist, queue_source, last_track, last_position_ms) = if self.cli_session {
             (
                 self.settings.playlist.clone(),
+                self.settings.queue_source.clone(),
                 self.settings.last_track.clone(),
                 self.settings.last_position_ms,
             )
@@ -24,11 +25,12 @@ impl MusicPlayer {
             };
             (
                 self.tracks.iter().map(|t| t.path.clone()).collect(),
+                Some(self.queue_source.clone()),
                 cur_track,
                 pos_ms,
             )
         } else {
-            (Vec::new(), None, 0)
+            (Vec::new(), None, None, 0)
         };
         Settings {
             volume: if self.engine.is_some() {
@@ -39,6 +41,13 @@ impl MusicPlayer {
             shuffle: self.shuffle,
             repeat: self.repeat,
             playlist,
+            queue_source,
+            added_by_hand: if self.cli_session {
+                self.settings.added_by_hand
+            } else {
+                let queued = self.tracks.iter().skip(1);
+                queued.take_while(|t| t.by_hand).count()
+            },
             last_track,
             last_position_ms,
             ..self.settings.clone()

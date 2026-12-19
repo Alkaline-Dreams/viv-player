@@ -9,10 +9,9 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseMenu, CycleRepeat, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings,
-        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite,
-        ToggleLyrics, ToggleMute, ToggleQueue, ToggleShuffle, ToggleTrackInfo, VolumeDown,
-        VolumeUp,
+        CloseMenu, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings, PlayPause, PrevTrack,
+        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleLyrics, ToggleMute,
+        ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
     },
     app::{
         MusicPlayer,
@@ -193,9 +192,9 @@ impl Render for MusicPlayer {
                     this.toggle_shuffle(cx);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &CycleRepeat, _, cx| {
+            .on_action(cx.listener(move |this, _: &ToggleRepeat, _, cx| {
                 if shortcuts_free {
-                    this.cycle_repeat(cx);
+                    this.toggle_repeat(cx);
                 }
             }))
             .on_action(cx.listener(move |this, _: &VolumeUp, _, cx| {

@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::{Bounds, Pixels, Point, SharedString};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     files::file_title,
@@ -15,6 +16,7 @@ use crate::{
 };
 
 /// One entry in the active playback queue.
+#[derive(Clone)]
 pub(crate) struct Track {
     pub(crate) id: u64,
     pub(crate) path: PathBuf,
@@ -24,10 +26,12 @@ pub(crate) struct Track {
     pub(crate) duration: Option<Duration>,
     pub(crate) thumb: Option<Arc<gpui::Image>>,
     pub(crate) tags_loaded: bool,
-    pub(crate) played: bool,
-    /// True for one-off tracks inserted via "Play next" / "Add to queue" so they
-    /// are consumed after playing instead of replaying every Repeat All loop.
+    /// Added by hand, or no longer in the playlist or favorites the queue was
+    /// started from.
     pub(crate) transient: bool,
+    /// Waiting because of "Play next" or "Add to queue": plays before the
+    /// rest, and shuffle leaves it alone.
+    pub(crate) by_hand: bool,
 }
 
 impl Track {
@@ -41,8 +45,8 @@ impl Track {
             duration: None,
             thumb: None,
             tags_loaded: false,
-            played: false,
             transient: false,
+            by_hand: false,
         }
     }
 
@@ -56,8 +60,8 @@ impl Track {
             duration: lib.duration,
             thumb: lib.thumb.clone(),
             tags_loaded: lib.tags_loaded,
-            played: false,
             transient: false,
+            by_hand: false,
         }
     }
 
@@ -117,7 +121,8 @@ pub(crate) enum ActiveInput {
 /// What a right-click menu is acting upon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContextTarget {
-    Queue(usize),
+    /// A queue entry, by id: the queue moves up as songs finish.
+    Queue(u64),
     Library {
         path: PathBuf,
         /// `(playlist_index, track_index_in_playlist)` when opened inside a user playlist.
@@ -141,14 +146,22 @@ pub(crate) struct PlaylistRowRef {
     pub(crate) fallback_path: PathBuf,
 }
 
-/// Where the active playback queue was started from, so edits to Favorites
-/// or a playing Playlist stay live-synced in the Queue.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the queue was started from. The queue refills from it once every song
+/// has played. Favorites and playlists are looked up at that moment, and
+/// changes to them show up in the queue right away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum QueueSource {
-    #[default]
-    None,
+    /// These songs: from Songs, an album, an artist or a search. None at all
+    /// if the queue was put together by hand.
+    Songs(Vec<PathBuf>),
     Favorites,
     Playlist(usize),
+}
+
+impl Default for QueueSource {
+    fn default() -> Self {
+        Self::Songs(Vec::new())
+    }
 }
 
 /// Cached resolved & filtered view for the active playlist so 60–144 FPS

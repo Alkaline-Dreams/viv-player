@@ -116,10 +116,16 @@ impl MusicPlayer {
 
     pub(crate) fn update_drop_gap_for(&mut self, len: usize, scroll: &UniformListScrollHandle) {
         let scroll_y = -scroll.0.borrow().base_handle.offset().y;
+        // Nothing goes above the playing song, and it stays where it is.
+        let first_gap = usize::from(self.nav == NavView::Queue && self.current.is_some());
         let Some(drag) = &mut self.drag else { return };
+        if drag.from < first_gap && !drag.many {
+            drag.gap = None;
+            return;
+        }
         drag.gap = drag.list.contains(&drag.pointer).then(|| {
             let content_y = drag.pointer.y - drag.list.top() + scroll_y;
-            gap_at(f32::from(content_y), row_height(), len)
+            gap_at(f32::from(content_y), row_height(), len).max(first_gap)
         });
     }
 

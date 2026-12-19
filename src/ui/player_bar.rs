@@ -263,10 +263,13 @@ impl MusicPlayer {
                             } else {
                                 Icon::Repeat
                             },
-                            self.repeat != Repeat::Off,
+                            self.repeat == Repeat::One,
                         )
-                        .tooltip(|_, cx| cx.new(|_| TextTooltip("Repeat (R)".into())).into())
-                        .on_click(cx.listener(|this, _, _, cx| this.cycle_repeat(cx))),
+                        .tooltip(|_, cx| {
+                            cx.new(|_| TextTooltip("Repeat this song (R)".into()))
+                                .into()
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
                     ),
             )
             .child(

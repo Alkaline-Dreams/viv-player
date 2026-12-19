@@ -8,6 +8,7 @@ mod loudness;
 mod lyrics;
 mod navigation;
 mod persistence;
+mod play_order;
 mod playlist_covers;
 mod playlists;
 mod queue;
@@ -157,11 +158,9 @@ pub(crate) struct MusicPlayer {
     pub(crate) queue_source: QueueSource,
     pub(crate) shuffle: bool,
     pub(crate) repeat: Repeat,
-    pub(crate) history: Vec<u64>,
-    pub(crate) forward: Vec<u64>,
-    /// Explicitly queued track IDs ("Play next" / "Add to queue"), played in
-    /// order before resuming normal or shuffled playback.
-    pub(crate) up_next_queue: Vec<u64>,
+    /// What each move to another song took off the top of the queue, latest
+    /// last, so that Previous can put it back.
+    pub(crate) history: Vec<Vec<Track>>,
     pub(crate) rng: Rng,
 
     // ---- settings ----
@@ -304,12 +303,10 @@ impl MusicPlayer {
             rename_layout: Default::default(),
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
-            queue_source: QueueSource::None,
+            queue_source: QueueSource::default(),
             shuffle: settings.shuffle,
             repeat: settings.repeat,
             history: Vec::new(),
-            forward: Vec::new(),
-            up_next_queue: Vec::new(),
             rng: Rng::from_time(),
             saved_settings: settings.clone(),
             settings: settings.clone(),
@@ -349,11 +346,29 @@ impl MusicPlayer {
             for path in saved {
                 collect_audio_paths(&path, &mut audio, 0);
             }
+            player.queue_source = settings.queue_source.clone().unwrap_or_else(|| {
+                // Older versions kept the whole list in the queue.
+                QueueSource::Songs(audio.clone())
+            });
             player.add_queue_paths(audio, false, cx);
             player.current = settings
                 .last_track
                 .as_ref()
                 .and_then(|path| player.tracks.iter().position(|t| &t.path == path));
+            match player.current {
+                Some(0) => {
+                    let waiting = settings.playlist.iter().skip(1);
+                    let waiting = waiting.take(settings.added_by_hand);
+                    let count = waiting.filter(|p| p.exists()).count();
+                    for track in player.tracks.iter_mut().skip(1).take(count) {
+                        track.by_hand = true;
+                        track.transient = true;
+                    }
+                }
+                // Older versions could have songs above the playing one.
+                Some(ix) => player.start_queue_at(ix),
+                None => {}
+            }
             if let Some(cur) = player.current {
                 let path = &player.tracks[cur].path;
                 if let Some(cached) = player.library_store.tag_cache.get(path) {
@@ -373,7 +388,11 @@ impl MusicPlayer {
             for path in paths {
                 collect_audio_paths(&path, &mut audio, 0);
             }
+            player.queue_source = QueueSource::Songs(audio.clone());
             player.add_queue_paths(audio, true, cx);
+            if player.shuffle {
+                player.shuffle_queue();
+            }
         }
 
         if open_lyrics {

@@ -18,7 +18,7 @@ actions!(
         ToggleLyrics,
         ToggleQueue,
         ToggleShuffle,
-        CycleRepeat,
+        ToggleRepeat,
         FocusSearch,
         SelectAll,
         OpenSettings,

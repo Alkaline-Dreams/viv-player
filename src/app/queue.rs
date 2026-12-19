@@ -9,11 +9,12 @@ use gpui::{Context, PathPromptOptions, point, px};
 
 use crate::{
     app::{
-        MusicPlayer,
+        MusicPlayer, play_order,
         scan::worker_count,
         state::{NavView, QueueSource, Track},
     },
     files::{collect_audio_paths, is_audio_file},
+    library,
     lyrics::backdrop::LyricsBackdrop,
     settings::palette,
     tags::metadata,
@@ -46,13 +47,220 @@ pub(crate) fn this_queue_matches<'a>(
     tracks.iter_mut().filter(move |t| t.path == path)
 }
 
+/// How many times in a row the Previous button can go back.
+const HISTORY_LIMIT: usize = 500;
+
 impl MusicPlayer {
+    /// Change the queue, keeping a drag on the song it started on.
+    fn change_queue<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let dragged = self
+            .drag
+            .as_ref()
+            .filter(|_| self.nav == NavView::Queue)
+            .and_then(|d| self.tracks.get(d.from))
+            .map(|t| t.id);
+        let result = change(self);
+        if let Some(id) = dragged {
+            match (&mut self.drag, self.tracks.iter().position(|t| t.id == id)) {
+                (Some(drag), Some(ix)) => drag.from = ix,
+                _ => self.drag = None,
+            }
+        }
+        result
+    }
+
+    /// Move entry `ix` to the top, taking the songs above it out of the queue.
+    pub(crate) fn skip_queue_to(&mut self, ix: usize) {
+        let above = self.change_queue(|this| play_order::skip_to(&mut this.tracks, ix));
+        self.remember(above);
+        self.current = (!self.tracks.is_empty()).then_some(0);
+    }
+
+    fn remember(&mut self, above: Vec<Track>) {
+        if above.is_empty() {
+            return;
+        }
+        self.history.push(above);
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+    }
+
+    /// Return the queue to how it was before the last move to another song.
+    /// Returns whether there was one.
+    pub(crate) fn take_queue_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(mut above) = self.history.pop() else {
+            return false;
+        };
+        // Their tags may have been read or edited since.
+        for track in &mut above {
+            if let Some(&lib_ix) = self.library_by_path.get(&track.path) {
+                *track = Track {
+                    transient: track.transient,
+                    by_hand: track.by_hand,
+                    ..Track::from_library(track.id, &self.library_tracks[lib_ix])
+                };
+            }
+        }
+        let uncached = above
+            .iter()
+            .filter(|t| !t.tags_loaded)
+            .map(|t| (t.id, t.path.clone()))
+            .collect();
+        self.change_queue(|this| play_order::go_back(&mut this.tracks, above));
+        self.current = Some(0);
+        self.load_queue_tags(uncached, cx);
+        true
+    }
+
+    /// Begin the queue at entry `ix`. Shuffled, the other songs all follow.
+    /// Otherwise the ones above count as played.
+    pub(crate) fn start_queue_at(&mut self, ix: usize) {
+        if self.shuffle {
+            self.tracks.swap(0, ix);
+            self.shuffle_queue();
+        } else {
+            let from = ix.saturating_sub(HISTORY_LIMIT);
+            let above = self.tracks.drain(..ix).skip(from);
+            self.history.extend(above.map(|t| vec![t]));
+        }
+        self.current = Some(0);
+    }
+
+    pub(crate) fn shuffle_queue(&mut self) {
+        self.change_queue(|this| play_order::shuffle_rest(&mut this.tracks, &mut this.rng));
+    }
+
+    pub(crate) fn unshuffle_queue(&mut self) {
+        let list = self.source_songs();
+        let next_row = self.next_source_row(&list);
+        self.change_queue(|this| play_order::unshuffle_rest(&mut this.tracks, &list, next_row));
+    }
+
+    /// The row of `list` after the last one that played, other than by hand.
+    fn next_source_row(&self, list: &[PathBuf]) -> usize {
+        let played = self.history.iter().rev().filter_map(|above| above.first());
+        self.tracks
+            .first()
+            .into_iter()
+            .chain(played)
+            .filter(|t| !t.by_hand)
+            .find_map(|t| list.iter().position(|p| *p == t.path))
+            .map_or(0, |row| row + 1)
+    }
+
+    /// A song taken out of the queue shouldn't return when going back, unless
+    /// it's one that played.
+    fn forget_queued(&mut self, id: u64) {
+        for above in &mut self.history {
+            let mut first = true;
+            above.retain(|t| std::mem::take(&mut first) || t.id != id);
+        }
+    }
+
+    /// The songs the queue was started from, as they are now.
+    fn source_songs(&self) -> Vec<PathBuf> {
+        match &self.queue_source {
+            QueueSource::Songs(paths) => paths.clone(),
+            QueueSource::Playlist(ix) => self
+                .library_store
+                .playlists
+                .get(*ix)
+                .map(|pl| pl.tracks.clone())
+                .unwrap_or_default(),
+            QueueSource::Favorites => {
+                let mut songs: Vec<usize> = (0..self.library_tracks.len())
+                    .filter(|&ix| {
+                        let path = &self.library_tracks[ix].path;
+                        self.library_store.favorites.contains(path)
+                    })
+                    .collect();
+                library::sort_track_indices(
+                    &self.library_tracks,
+                    &mut songs,
+                    self.settings.song_sort,
+                    self.settings.song_sort_asc,
+                );
+                songs
+                    .into_iter()
+                    .map(|ix| self.library_tracks[ix].path.clone())
+                    .collect()
+            }
+        }
+    }
+
+    pub(crate) fn can_refill(&self) -> bool {
+        match &self.queue_source {
+            QueueSource::Songs(paths) => !paths.is_empty(),
+            _ => !self.source_songs().is_empty(),
+        }
+    }
+
+    /// Fill the queue again from what it was started from, if that has songs.
+    pub(crate) fn refill_queue(&mut self, cx: &mut Context<Self>) {
+        let songs = self.source_songs();
+        let first = self.tracks.len();
+        let last_played = self.playing_track_path();
+        self.add_queue_paths(songs, false, cx);
+        if !self.shuffle {
+            return;
+        }
+        let added = &mut self.tracks[first..];
+        self.rng.shuffle(added);
+        // Not the song that just played, unless it's the only one.
+        let other = added
+            .iter()
+            .position(|t| Some(&t.path) != last_played.as_ref());
+        if let Some(other) = other {
+            added.swap(0, other);
+        }
+    }
+
+    /// Nothing is loaded any more: clear what was shown about the song.
+    pub(crate) fn forget_song(&mut self) {
+        self.meta = None;
+        self.duration = None;
+        self.lyrics_bg
+            .set_backdrop(LyricsBackdrop::from_accent(palette().accent));
+        self.lyrics_anim.reset();
+        self.lyrics_smooth.sync();
+    }
+
+    /// Carry a new playlist order over to the songs still in the queue, if
+    /// they were in the playlist's order `before`.
+    pub(crate) fn follow_playlist_order(&mut self, before: &[PathBuf]) {
+        let mut in_order = self.tracks.clone();
+        let next_row = self.next_source_row(before);
+        play_order::unshuffle_rest(&mut in_order, before, next_row);
+        let followed = in_order
+            .iter()
+            .map(|t| t.id)
+            .eq(self.tracks.iter().map(|t| t.id));
+        if followed && !self.shuffle {
+            self.unshuffle_queue();
+        }
+    }
+
+    fn apply_order(&mut self, order: &[usize]) {
+        reorder(&mut self.tracks, order);
+        self.current = self
+            .current
+            .and_then(|c| order.iter().position(|&ix| ix == c));
+    }
+
     /// Append a newly favorited or added playlist song to the active queue so
-    /// live playback and shuffle pick it up immediately.
+    /// live playback picks it up immediately. Shuffled, it goes anywhere.
     pub(crate) fn append_live_queue_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let track = self.make_queue_track(path);
         let need_tags = (!track.tags_loaded).then(|| (track.id, track.path.clone()));
-        self.tracks.push(track);
+        let last = self.tracks.len();
+        let ix = if self.shuffle {
+            let first = play_order::hand_added_end(&self.tracks);
+            first + self.rng.below(last - first + 1)
+        } else {
+            last
+        };
+        self.change_queue(|this| this.tracks.insert(ix, track));
         if self.current.is_none() {
             self.current = Some(0);
         }
@@ -62,8 +270,7 @@ impl MusicPlayer {
     }
 
     /// Remove a track from the live queue when unfavorited or deleted from the
-    /// currently playing playlist (if it is currently playing, mark it
-    /// transient so it finishes smoothly and drops when playback advances).
+    /// currently playing playlist. If it's the song playing now, it finishes.
     pub(crate) fn remove_live_queue_path(&mut self, path: &Path) {
         let non_current_ix = self
             .tracks
@@ -71,11 +278,8 @@ impl MusicPlayer {
             .enumerate()
             .position(|(i, t)| !t.transient && t.path == path && self.current != Some(i));
         if let Some(ix) = non_current_ix {
-            let removed_id = self.tracks[ix].id;
-            self.up_next_queue.retain(|&id| id != removed_id);
-            self.history.retain(|&id| id != removed_id);
-            self.forward.retain(|&id| id != removed_id);
-            self.tracks.remove(ix);
+            let removed = self.change_queue(|this| this.tracks.remove(ix));
+            self.forget_queued(removed.id);
             if let Some(c) = self.current
                 && ix < c
             {
@@ -130,7 +334,13 @@ impl MusicPlayer {
             .iter()
             .filter_map(|&ix| self.library_tracks.get(ix).map(|t| t.path.clone()))
             .collect();
-        self.replace_queue_and_play(paths, start_row, shuffle, QueueSource::Favorites, cx);
+        // A search plays just what it found.
+        let source = if self.search_query.trim().is_empty() {
+            QueueSource::Favorites
+        } else {
+            QueueSource::Songs(paths.clone())
+        };
+        self.replace_queue_and_play(paths, start_row, shuffle, source, cx);
     }
 
     pub(crate) fn play_library_list(
@@ -146,7 +356,8 @@ impl MusicPlayer {
             .iter()
             .filter_map(|&ix| self.library_tracks.get(ix).map(|t| t.path.clone()))
             .collect();
-        self.replace_queue_and_play(paths, start_row, false, QueueSource::None, cx);
+        let source = QueueSource::Songs(paths.clone());
+        self.replace_queue_and_play(paths, start_row, false, source, cx);
     }
 
     pub(crate) fn shuffle_library_list(&mut self, lib_indices: &[usize], cx: &mut Context<Self>) {
@@ -157,7 +368,8 @@ impl MusicPlayer {
             .iter()
             .filter_map(|&ix| self.library_tracks.get(ix).map(|t| t.path.clone()))
             .collect();
-        self.replace_queue_and_play(paths, 0, true, QueueSource::None, cx);
+        let source = QueueSource::Songs(paths.clone());
+        self.replace_queue_and_play(paths, 0, true, source, cx);
     }
 
     pub(crate) fn play_playlist(
@@ -171,13 +383,18 @@ impl MusicPlayer {
         if paths.is_empty() {
             return;
         }
-        self.replace_queue_and_play(
-            paths.to_vec(),
-            start_ix,
-            shuffle,
-            QueueSource::Playlist(pl_ix),
-            cx,
-        );
+        let whole = self
+            .library_store
+            .playlists
+            .get(pl_ix)
+            .is_some_and(|pl| pl.tracks == paths);
+        // A search plays just what it found.
+        let source = if whole {
+            QueueSource::Playlist(pl_ix)
+        } else {
+            QueueSource::Songs(paths.to_vec())
+        };
+        self.replace_queue_and_play(paths.to_vec(), start_ix, shuffle, source, cx);
     }
 
     /// Play the playlist page's songs from the top, or shuffled. Like its
@@ -201,15 +418,23 @@ impl MusicPlayer {
 
     /// Play just these songs, replacing the queue.
     pub(crate) fn play_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.replace_queue_and_play(paths, 0, false, QueueSource::None, cx);
+        let source = QueueSource::Songs(paths.clone());
+        self.replace_queue_and_play(paths, 0, false, source, cx);
     }
 
     pub(crate) fn play_single_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if let Some(ix) = self.tracks.iter().position(|t| t.path == path) {
-            self.play_index(ix, cx);
-        } else {
-            let inserted = self.queue_path_next(path, cx);
-            self.play_index(inserted, cx);
+        let next = usize::from(self.current.is_some());
+        match self.tracks.iter().position(|t| t.path == path) {
+            Some(ix) if ix <= next => self.play_index(ix, cx),
+            // Bring it up, so the songs above it stay in the queue.
+            Some(ix) => {
+                self.play_next(ix, cx);
+                self.play_index(next, cx);
+            }
+            None => {
+                let inserted = self.queue_path_next(path, cx);
+                self.play_index(inserted, cx);
+            }
         }
     }
 
@@ -228,8 +453,6 @@ impl MusicPlayer {
         self.queue_source = source;
         self.tracks.clear();
         self.history.clear();
-        self.forward.clear();
-        self.up_next_queue.clear();
         self.drag = None;
         for path in paths {
             let track = self.make_queue_track(path);
@@ -251,8 +474,10 @@ impl MusicPlayer {
         } else {
             start_ix.min(self.tracks.len() - 1)
         };
+        self.start_queue_at(first);
+        // Not playing yet, so the last song's details don't stay up.
         self.current = None;
-        self.play_index(first, cx);
+        self.play_index(0, cx);
         self.scroll_queue_to_current();
     }
 
@@ -276,37 +501,17 @@ impl MusicPlayer {
             return;
         }
         let was_empty = self.tracks.is_empty();
-        // Insert right after the current track and any existing Up Next items.
-        let mut insert_at = if was_empty {
-            0
-        } else {
-            let mut after = self.current.map_or(self.tracks.len(), |c| c + 1);
-            for &id in &self.up_next_queue {
-                if let Some(pos) = self.tracks.iter().position(|t| t.id == id) {
-                    after = after.max(pos + 1);
-                }
-            }
-            after.min(self.tracks.len())
-        };
-
+        let first = play_order::hand_added_end(&self.tracks);
         let mut uncached = Vec::new();
-        for path in paths {
+        for (insert_at, path) in (first..).zip(paths) {
             let mut t = self.make_queue_track(path);
             t.transient = !was_empty;
+            t.by_hand = !was_empty;
             let id = t.id;
             if !t.tags_loaded {
                 uncached.push((id, t.path.clone()));
             }
             self.tracks.insert(insert_at, t);
-            if let Some(c) = self.current
-                && insert_at <= c
-            {
-                self.current = Some(c + 1);
-            }
-            if !was_empty {
-                self.up_next_queue.push(id);
-            }
-            insert_at += 1;
         }
         if was_empty && self.current.is_none() {
             self.current = Some(0);
@@ -322,13 +527,12 @@ impl MusicPlayer {
         let insert_at = self.current.map_or(0, |c| (c + 1).min(self.tracks.len()));
         let mut track = self.make_queue_track(path);
         track.transient = had_current;
+        track.by_hand = had_current;
         let id = track.id;
         let need_tags = (!track.tags_loaded).then(|| (id, track.path.clone()));
         self.tracks.insert(insert_at, track);
         if !had_current {
             self.current = Some(insert_at);
-        } else {
-            self.up_next_queue.insert(0, id);
         }
         if let Some(item) = need_tags {
             self.load_queue_tags(vec![item], cx);
@@ -513,6 +717,9 @@ impl MusicPlayer {
                     if !had && !this.tracks.is_empty() && this.current.is_none() {
                         this.current = Some(0);
                     }
+                    if this.shuffle {
+                        this.shuffle_queue();
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -528,7 +735,7 @@ impl MusicPlayer {
     pub(crate) fn clear_playlist(&mut self, cx: &mut Context<Self>) {
         self.stop(cx);
         self.queue_scan_gen += 1;
-        self.queue_source = QueueSource::None;
+        self.queue_source = QueueSource::default();
         self.tracks.clear();
         self.current = None;
         self.duration = None;
@@ -538,8 +745,6 @@ impl MusicPlayer {
         self.context_menu = None;
         self.drag = None;
         self.history.clear();
-        self.forward.clear();
-        self.up_next_queue.clear();
         self.lyrics_anim.reset();
         self.lyrics_smooth.sync();
         self.playlist_scroll
@@ -558,24 +763,20 @@ impl MusicPlayer {
         if ix >= self.tracks.len() {
             return;
         }
-        let removed_id = self.tracks[ix].id;
-        self.up_next_queue.retain(|&id| id != removed_id);
-        self.history.retain(|&id| id != removed_id);
-        self.forward.retain(|&id| id != removed_id);
-        self.tracks.remove(ix);
+        let removed = self.change_queue(|this| this.tracks.remove(ix));
+        self.forget_queued(removed.id);
         match self.current {
             Some(c) if c == ix => {
                 self.stop(cx);
-                self.meta = None;
-                self.duration = None;
-                self.lyrics_bg
-                    .set_backdrop(LyricsBackdrop::from_accent(palette().accent));
-                self.lyrics_anim.reset();
-                self.lyrics_smooth.sync();
+                self.forget_song();
                 self.current = (!self.tracks.is_empty()).then(|| ix.min(self.tracks.len() - 1));
             }
             Some(c) if c > ix => self.current = Some(c - 1),
             _ => {}
+        }
+        if self.tracks.is_empty() {
+            // Emptied by hand, so it's meant to stay empty.
+            self.queue_source = QueueSource::default();
         }
         cx.notify();
     }
@@ -584,12 +785,11 @@ impl MusicPlayer {
         if self.current == Some(ix) {
             return;
         }
-        let Some(id) = self.tracks.get(ix).map(|t| t.id) else {
+        let Some(track) = self.tracks.get_mut(ix) else {
             return;
         };
+        track.by_hand = true;
         let gap = self.current.map_or(0, |c| c + 1);
-        self.up_next_queue.retain(|&q| q != id);
-        self.up_next_queue.insert(0, id);
         self.move_track(ix, gap, cx);
         cx.notify();
     }
@@ -600,19 +800,17 @@ impl MusicPlayer {
 
     /// Move queue entries, together, to the gap before entry `gap`.
     pub(crate) fn move_tracks(&mut self, picked: &[usize], gap: usize, cx: &mut Context<Self>) {
-        let order = moved_order(self.tracks.len(), picked, gap);
+        // The playing song stays on top.
+        let first = usize::from(self.current.is_some());
+        let picked: Vec<usize> = picked.iter().copied().filter(|&ix| ix >= first).collect();
+        let order = moved_order(self.tracks.len(), &picked, gap.max(first));
         if order.is_sorted() {
             return;
         }
-        for &ix in picked {
-            if let Some(track) = self.tracks.get_mut(ix) {
-                track.transient = false;
-            }
+        self.change_queue(|this| this.apply_order(&order));
+        if let Some(start) = order.iter().position(|ix| picked.contains(ix)) {
+            play_order::mark_moved(&mut self.tracks, start..start + picked.len());
         }
-        reorder(&mut self.tracks, &order);
-        self.current = self
-            .current
-            .and_then(|c| order.iter().position(|&ix| ix == c));
         self.context_menu = None;
         cx.notify();
     }
