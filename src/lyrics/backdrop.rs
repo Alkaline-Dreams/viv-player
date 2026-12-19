@@ -20,8 +20,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size, canvas, point,
-    prelude::*, px, rgb, size,
+    AnyElement, Bounds, BoxShadow, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size,
+    canvas, point, prelude::*, px, rgb, size,
 };
 use image::{DynamicImage, Frame, RgbaImage, imageops};
 
@@ -31,8 +31,14 @@ use super::gpu::GpuSwirl;
 /// Size of the swirl image when the processor draws it.
 pub(super) const FIELD_W: u32 = 128;
 pub(super) const FIELD_H: u32 = 80;
-/// And when the graphics card does, unless it's drawn at full size.
+/// And when the graphics card does, unless it's in full screen.
 const GPU_FIELD: (u32, u32) = (512, 320);
+/// Full-screen shader render scale relative to physical screen pixels (40%
+/// linear = 16% of pixels: keeps the sheen crisp on 4K at ~6× less readback).
+const GPU_FULL_SCALE: f32 = 0.40;
+/// Bounds for the full-screen shader's long edge.
+const GPU_FULL_MIN_SIDE: u32 = 512;
+const GPU_FULL_MAX_SIDE: u32 = 1600;
 /// How strongly the liquid catches the light. Only the graphics card draws it.
 #[cfg(windows)]
 pub(super) const SHEEN: f32 = 1.;
@@ -560,8 +566,8 @@ impl LyricsBgState {
             .collect()
     }
     /// Move on to the current frame. Returns an image that is no longer shown
-    /// and can be freed. With ull_size, the number of pixels on screen per
-    /// pixel of the view, it's drawn at the view's full size.
+    /// and can be freed. With `full_size`, the number of pixels on screen per
+    /// pixel of the view, the shader renders at higher (capped) resolution.
     pub fn step(&mut self, playing: bool, full_size: Option<f32>) -> Option<Arc<RenderImage>> {
         let view = self.view.get();
         let aspect = if view.height > px(0.) {
@@ -646,34 +652,111 @@ impl LyricsBgState {
         self.view.get()
     }
 
-    /// The background, to place behind the lyrics.
+    /// The background, to place behind the lyrics: the capped HLSL liquid/sheen
+    /// field stretched smoothly by the GPU, layered with native full-refresh
+    /// analytical GPU Gaussian glow orbs for 60–144 FPS depth.
     pub fn render(&self) -> AnyElement {
         let image = self.image.clone();
         let view = self.view.clone();
+        let phase = self.phase as f32;
+        let spots = self.spots();
+        let orb_colors: [Hsla; 4] = [0, 2, 5, 11].map(|i| {
+            let [r, g, b] = spots[i].to_rgb();
+            Rgba { r, g, b, a: 1.0 }.into()
+        });
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
                 view.set(bounds.size);
-                let Some(image) = image else { return };
-                let drawn = image.size(0);
-                let full = pixel_size(bounds.size, window.scale_factor());
-                let corners = Corners::all(px(0.));
-                if (drawn.width.0 as u32, drawn.height.0 as u32) == full {
-                    let _ = window.paint_image(bounds, bounds, corners, image, 0, false);
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                if w <= 1.0 || h <= 1.0 {
                     return;
                 }
-                // A little oversized, so the soft outer edge is cut off.
-                let edge_x = bounds.size.width / FIELD_W as f32;
-                let edge_y = bounds.size.height / FIELD_H as f32;
-                let stretched = Bounds {
-                    origin: point(bounds.origin.x - edge_x, bounds.origin.y - edge_y),
-                    size: size(
-                        bounds.size.width + edge_x * 2.,
-                        bounds.size.height + edge_y * 2.,
-                    ),
-                };
+                let corners = Corners::all(px(0.));
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
+                    if let Some(image) = image {
+                        // Slightly oversized so bilinear sampling never pulls
+                        // from the outer atlas edge.
+                        let edge_x = bounds.size.width / FIELD_W as f32;
+                        let edge_y = bounds.size.height / FIELD_H as f32;
+                        let stretched = Bounds {
+                            origin: point(bounds.origin.x - edge_x, bounds.origin.y - edge_y),
+                            size: size(
+                                bounds.size.width + edge_x * 2.,
+                                bounds.size.height + edge_y * 2.,
+                            ),
+                        };
+                        let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
+                    }
+
+                    // Native GPUI analytical GPU Gaussian glow orbs running at
+                    // full monitor refresh rate with zero CPU/PCIe readback.
+                    struct GlowOrb {
+                        cx: f32,
+                        cy: f32,
+                        ax: f32,
+                        ay: f32,
+                        fx: f32,
+                        fy: f32,
+                        px_phase: f32,
+                        py_phase: f32,
+                        size_frac: f32,
+                        blur_frac: f32,
+                        alpha_base: f32,
+                    }
+                    const ORBS: [GlowOrb; 4] = [
+                        GlowOrb {
+                            cx: 0.25, cy: 0.30, ax: 0.28, ay: 0.24,
+                            fx: 0.27, fy: 0.19, px_phase: 0.4, py_phase: 1.3,
+                            size_frac: 0.42, blur_frac: 0.34, alpha_base: 0.22,
+                        },
+                        GlowOrb {
+                            cx: 0.74, cy: 0.32, ax: 0.26, ay: 0.26,
+                            fx: 0.21, fy: 0.29, px_phase: 2.1, py_phase: 0.5,
+                            size_frac: 0.46, blur_frac: 0.38, alpha_base: 0.20,
+                        },
+                        GlowOrb {
+                            cx: 0.30, cy: 0.72, ax: 0.30, ay: 0.22,
+                            fx: 0.31, fy: 0.17, px_phase: 4.0, py_phase: 2.9,
+                            size_frac: 0.44, blur_frac: 0.36, alpha_base: 0.21,
+                        },
+                        GlowOrb {
+                            cx: 0.72, cy: 0.70, ax: 0.27, ay: 0.25,
+                            fx: 0.18, fy: 0.26, px_phase: 1.5, py_phase: 4.4,
+                            size_frac: 0.40, blur_frac: 0.34, alpha_base: 0.19,
+                        },
+                    ];
+                    let max_dim = w.max(h);
+                    for (i, orb) in ORBS.iter().enumerate() {
+                        let breathe = 1.0 + 0.10 * (phase * 0.23 + orb.px_phase).sin();
+                        let diam = (max_dim * orb.size_frac * breathe).max(120.0);
+                        let blur = (max_dim * orb.blur_frac).max(110.0);
+                        let x = w * (orb.cx + orb.ax * (phase * orb.fx + orb.px_phase).sin());
+                        let y = h * (orb.cy + orb.ay * (phase * orb.fy + orb.py_phase).cos());
+                        let orb_bounds = Bounds {
+                            origin: point(
+                                bounds.origin.x + px(x - diam * 0.5),
+                                bounds.origin.y + px(y - diam * 0.5),
+                            ),
+                            size: size(px(diam), px(diam)),
+                        };
+                        let mut color = orb_colors[i];
+                        color.a = (orb.alpha_base + 0.04 * (phase * 0.29 + orb.py_phase).cos())
+                            .clamp(0.12, 0.28);
+                        let shadow = BoxShadow {
+                            color,
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(blur),
+                            spread_radius: px(0.),
+                            inset: false,
+                        };
+                        window.paint_drop_shadows(
+                            orb_bounds,
+                            Corners::all(px(diam * 0.5)),
+                            &[shadow],
+                        );
+                    }
                 });
             },
         )
@@ -684,11 +767,21 @@ impl LyricsBgState {
     }
 }
 
-/// How many pixels a view covers on screen.
+/// Shader render size for full-screen view: 40% of physical screen resolution
+/// (clamped on the long edge to `[GPU_FULL_MIN_SIDE, GPU_FULL_MAX_SIDE]`) with
+/// aspect ratio preserved.
 fn pixel_size(view: Size<Pixels>, scale: f32) -> (u32, u32) {
-    // The most Direct3D 11 can draw in one image is 16384.
-    let pixels = |p: Pixels| (f32::from(p) * scale).round().clamp(1., 16384.) as u32;
-    (pixels(view.width), pixels(view.height))
+    let w = (f32::from(view.width) * scale).max(1.);
+    let h = (f32::from(view.height) * scale).max(1.);
+    let long = w.max(h);
+    let target_long = (long * GPU_FULL_SCALE)
+        .clamp(GPU_FULL_MIN_SIDE as f32, GPU_FULL_MAX_SIDE as f32)
+        .min(long);
+    let ratio = target_long / long;
+    (
+        (w * ratio).round().max(1.) as u32,
+        (h * ratio).round().max(1.) as u32,
+    )
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -857,5 +950,17 @@ mod tests {
         });
         state.step(true, None);
         assert!(state.painter.as_ref().is_none_or(|p| p.busy));
+    }
+
+    #[test]
+    fn full_screen_shader_size_is_capped_with_aspect_preserved() {
+        // 4K (3840x2160) -> 40% = 1536x864.
+        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 2.0), (1536, 864));
+        // Portrait 4K -> 40% = 864x1536.
+        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2.0), (864, 1536));
+        // 1080p -> 40% = 768x432.
+        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 1.0), (768, 432));
+        // Small views never drop below GPU_FULL_MIN_SIDE (or native if smaller).
+        assert_eq!(pixel_size(size(px(640.), px(400.)), 1.0), (512, 320));
     }
 }
