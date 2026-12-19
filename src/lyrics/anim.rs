@@ -52,6 +52,8 @@ pub struct LyricsAnim {
     /// Jump instead of animating on the next frame (view opened, new track).
     snap: bool,
     last_frame: Option<Instant>,
+    /// Something changed that the next frame has to act on.
+    changed: bool,
 }
 
 impl LyricsAnim {
@@ -78,6 +80,7 @@ impl LyricsAnim {
             padded_view_h: 0.,
             snap: true,
             last_frame: None,
+            changed: true,
         }
     }
 
@@ -93,12 +96,14 @@ impl LyricsAnim {
     /// animating (e.g. when the lyrics view is opened).
     pub fn snap_next_frame(&mut self) {
         self.snap = true;
+        self.changed = true;
         self.target_line = None;
         self.padded_view_h = 0.;
     }
 
     /// Re-anchor the current line after a layout change (e.g. text size).
     pub fn invalidate_layout(&mut self) {
+        self.changed = true;
         self.target_line = None;
     }
 
@@ -118,7 +123,13 @@ impl LyricsAnim {
         self.emphasis.resize(line_count, 0.);
         let changed = line != self.current;
         self.current = line;
+        self.changed |= changed;
         changed
+    }
+
+    /// Whether the lines are on their way somewhere, so every frame counts.
+    pub fn moving(&self) -> bool {
+        self.changed || self.last_frame.is_some()
     }
 
     pub fn emphasis(&self, ix: usize) -> f32 {
@@ -127,6 +138,7 @@ impl LyricsAnim {
 
     /// Advance one frame.
     pub fn step(&mut self) -> bool {
+        self.changed = false;
         let now = Instant::now();
         // After an idle period, start from a nominal 60fps frame.
         let dt = self
@@ -256,6 +268,25 @@ mod tests {
         // In between it falls steadily, the same at both ends.
         assert!(at(14.) < at(28.) && at(28.) < at(42.));
         assert!((at(28.) - at(600. - 40. - 28.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_new_line_moves_until_its_faded_in() {
+        let mut anim = LyricsAnim::new();
+        anim.step();
+        assert!(!anim.moving());
+        anim.set_line(Some(1), 3);
+        assert!(anim.moving());
+        anim.snap = false;
+        anim.step();
+        assert!(anim.moving() && anim.emphasis(1) < 1.);
+        for _ in 0..200 {
+            anim.last_frame = anim
+                .last_frame
+                .map(|t| t - std::time::Duration::from_millis(16));
+            anim.step();
+        }
+        assert!(!anim.moving() && anim.emphasis(1) == 1.);
     }
 
     #[test]

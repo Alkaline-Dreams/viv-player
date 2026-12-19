@@ -2,8 +2,8 @@
 //! together like liquid.
 //!
 //! [`LyricsBackdrop`] holds the colors, picked once per cover on a background
-//! thread. [`LyricsBgState`] moves them: 30 times a second it has a small
-//! image of the swirl drawn, which is stretched smoothly over the view. The
+//! thread. [`LyricsBgState`] moves them: every frame it has a small image of
+//! the swirl drawn, which is stretched smoothly over the view. The
 //! graphics card draws it, on a thread of its own so nothing waits for it;
 //! without one that works, the processor draws a smaller image. Full screen,
 //! the graphics card draws every pixel of the screen instead.
@@ -21,7 +21,7 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size,
-    canvas, point, prelude::*, px, rgb, size,
+    canvas, fill, point, prelude::*, px, rgb, size,
 };
 use image::{DynamicImage, Frame, RgbaImage, imageops};
 
@@ -45,9 +45,6 @@ const GPU_FULL_MAX_SIDE: u32 = 1600;
 pub(super) const SHEEN: f32 = 1.;
 /// After this long without drawing, the graphics device is freed.
 const IDLE: Duration = Duration::from_secs(10);
-/// How often the swirl image is redone. It moves slowly and is stretched a
-/// lot, so more often looks the same.
-const FIELD_INTERVAL: f64 = 1. / 30.;
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
 /// How softly one color gives way to the next.
@@ -495,7 +492,10 @@ pub struct LyricsBgState {
     /// Smoothed playback-aware speed multiplier.
     speed: f32,
     last_tick: Option<Instant>,
-    since_drawn: f64,
+    /// Off, the view is one plain color.
+    liquid: bool,
+    /// How many times its usual speed the liquid moves at.
+    pace: f32,
     painter: Option<Painter>,
     /// How big the view was when last drawn.
     view: Rc<Cell<Size<Pixels>>>,
@@ -514,7 +514,8 @@ impl LyricsBgState {
             phase: 7.3,
             speed: PAUSED_SPEED,
             last_tick: None,
-            since_drawn: 0.,
+            liquid: true,
+            pace: 1.,
             painter: None,
             view: Rc::default(),
             image: None,
@@ -547,6 +548,18 @@ impl LyricsBgState {
         }
     }
 
+    /// Turn the liquid on or off and set its speed. Returns whether it was
+    /// turned on or off just now.
+    pub fn set_liquid(&mut self, on: bool, pace: f32) -> bool {
+        self.pace = pace;
+        std::mem::replace(&mut self.liquid, on) != on
+    }
+
+    /// Whether it has anything new to draw.
+    pub fn moving(&self) -> bool {
+        self.liquid || self.mix < 1. || self.retired.is_some()
+    }
+
     /// Call while the background isn't shown. Returning then doesn't cause a
     /// large time jump. Stops the thread that draws, with its graphics device.
     /// The last image is kept to show on returning, until there's a new one.
@@ -573,11 +586,14 @@ impl LyricsBgState {
             .map(|prev| now.saturating_duration_since(prev))
             .unwrap_or(Duration::ZERO)
             .as_secs_f32()
-            .min(0.05);
+            .min(0.1);
         self.last_tick = Some(now);
         self.advance_dt(dt, playing);
 
-        self.since_drawn += f64::from(dt);
+        if !self.liquid {
+            self.painter = None;
+            return std::mem::replace(&mut self.retired, self.image.take());
+        }
         let drawn = match self.painter.as_mut().map(|p| p.images.try_recv()) {
             Some(Ok(image)) => {
                 if let Some(painter) = &mut self.painter {
@@ -602,9 +618,9 @@ impl LyricsBgState {
         self.show(drawn?)
     }
 
-    /// Have the next image drawn, if it's time and the last one is done.
+    /// Have the next image drawn, if the last one is done.
     fn request_image(&mut self, aspect: f32, size: (u32, u32)) {
-        if self.since_drawn < FIELD_INTERVAL || self.painter.as_ref().is_some_and(|p| p.busy) {
+        if self.painter.as_ref().is_some_and(|p| p.busy) {
             return;
         }
         let request = Request {
@@ -616,7 +632,6 @@ impl LyricsBgState {
         let painter = self.painter.get_or_insert_with(Painter::start);
         if painter.requests.send(request).is_ok() {
             painter.busy = true;
-            self.since_drawn = 0.;
         } else {
             // It just ended. Start another next time.
             self.painter = None;
@@ -634,7 +649,7 @@ impl LyricsBgState {
         let target_speed = if playing { PLAYING_SPEED } else { PAUSED_SPEED };
         let blend = (dt * SPEED_EASE_RATE).min(1.0);
         self.speed += (target_speed - self.speed) * blend;
-        self.phase += f64::from(dt * self.speed);
+        self.phase += f64::from(dt * self.speed * self.pace);
         self.mix = (self.mix + dt / CROSSFADE_SECS).min(1.0);
     }
 
@@ -644,17 +659,20 @@ impl LyricsBgState {
     }
 
     /// The background, to place behind the lyrics: the capped HLSL liquid/sheen
-    /// field stretched smoothly by the GPU, layered with native full-refresh
-    /// analytical GPU Gaussian glow orbs for 60–144 FPS depth.
+    /// field stretched smoothly by the GPU, layered with native analytical GPU
+    /// Gaussian glow orbs for depth.
     pub fn render(&self) -> AnyElement {
         let image = self.image.clone();
         let view = self.view.clone();
         let phase = self.phase as f32;
         let spots = self.spots();
-        let orb_colors: [Hsla; 4] = [0, 2, 5, 11].map(|i| {
+        let spot_color = |i: usize| -> Hsla {
             let [r, g, b] = spots[i].to_rgb();
             Rgba { r, g, b, a: 1.0 }.into()
-        });
+        };
+        let orb_colors: [Hsla; 4] = [0, 2, 5, 11].map(spot_color);
+        // The cover's main color.
+        let plain = (!self.liquid).then(|| spot_color(0));
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -662,6 +680,10 @@ impl LyricsBgState {
                 let w = f32::from(bounds.size.width);
                 let h = f32::from(bounds.size.height);
                 if w <= 1.0 || h <= 1.0 {
+                    return;
+                }
+                if let Some(color) = plain {
+                    window.paint_quad(fill(bounds, color));
                     return;
                 }
                 let corners = Corners::all(px(0.));
@@ -681,8 +703,8 @@ impl LyricsBgState {
                         let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
                     }
 
-                    // Native GPUI analytical GPU Gaussian glow orbs running at
-                    // full monitor refresh rate with zero CPU/PCIe readback.
+                    // Native GPUI analytical GPU Gaussian glow orbs with zero
+                    // CPU/PCIe readback.
                     struct GlowOrb {
                         cx: f32,
                         cy: f32,
@@ -953,6 +975,33 @@ mod tests {
         // It's still there on returning, rather than a plain one.
         state.step(true, None);
         assert_eq!(state.image.as_ref().unwrap().id, last);
+    }
+
+    #[test]
+    fn turned_off_it_frees_everything_and_still_changes_color() {
+        let mut state = LyricsBgState::new(0x7c3aed);
+        state.step(true, None);
+        let image = state.image.as_ref().unwrap().id;
+        assert!(state.set_liquid(false, 1.) && !state.set_liquid(false, 1.));
+        assert!(state.step(true, None).is_none());
+        assert_eq!(state.step(true, None).unwrap().id, image);
+        assert!(state.image.is_none() && state.painter.is_none() && !state.moving());
+        state.set_backdrop(LyricsBackdrop::from_accent(0x3fbf7f));
+        assert!(state.moving());
+        state.advance_dt(1., true);
+        assert!(!state.moving());
+    }
+
+    #[test]
+    fn speed_changes_how_far_it_moves() {
+        let moved = |pace| {
+            let mut state = LyricsBgState::new(0x7c3aed);
+            state.set_liquid(true, pace);
+            let start = state.phase;
+            state.advance_dt(0.1, true);
+            state.phase - start
+        };
+        assert!((moved(2.) / moved(1.) - 2.).abs() < 1e-3);
     }
 
     #[test]

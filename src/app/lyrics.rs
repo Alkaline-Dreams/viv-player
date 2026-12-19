@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Pixels, Point, Window};
+use gpui::{Context, Pixels, Point, Size, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
@@ -24,6 +24,14 @@ fn button_opacity(still_for: Duration) -> f32 {
     const STAY: f32 = 2.5;
     const FADE: f32 = 0.4;
     (1. - (still_for.as_secs_f32() - STAY) / FADE).clamp(0., 1.)
+}
+
+/// What the last frame with lyrics was laid out for.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct LyricsFrame {
+    view: Size<Pixels>,
+    lines: Size<Pixels>,
+    leave_button: f32,
 }
 
 impl MusicPlayer {
@@ -125,7 +133,7 @@ impl MusicPlayer {
         ))
     }
 
-    pub(crate) fn step_lyrics(&mut self, window: &mut Window) {
+    pub(crate) fn step_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.lyrics_showing() {
             if let Some(image) = self.lyrics_bg.pause() {
                 let _ = window.drop_image(image);
@@ -133,9 +141,18 @@ impl MusicPlayer {
             return;
         }
         self.lyrics_bg.sync_accent_fallback(palette().accent);
-        let full_size = self.full_view.open.then(|| window.scale_factor());
-        if let Some(retired) = self.lyrics_bg.step(self.is_playing(), full_size) {
-            let _ = window.drop_image(retired);
+        let pace = self.settings.liquid_speed as f32 / 100.;
+        // Full screen always has it.
+        let liquid = self.settings.liquid || self.full_view.open;
+        let switched = self.lyrics_bg.set_liquid(liquid, pace);
+        let now = Instant::now();
+        if switched || self.liquid_pacer.due(now) {
+            let interval = self.settings.liquid_interval();
+            self.liquid_pacer.drew(now, interval);
+            let full_size = self.full_view.open.then(|| window.scale_factor());
+            if let Some(retired) = self.lyrics_bg.step(self.is_playing(), full_size) {
+                let _ = window.drop_image(retired);
+            }
         }
         if self.is_playing() {
             self.update_lyric_line();
@@ -155,8 +172,62 @@ impl MusicPlayer {
             // SAFETY: no cursor is a valid cursor, and this is the window's thread.
             unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursor(None) };
         }
-        // The background never stops moving while this view is open.
-        window.request_animation_frame();
+        self.lyrics_frame = self.lyrics_frame_now();
+        if self.lyrics_moving() {
+            window.request_animation_frame();
+        } else {
+            self.await_lyrics_frame(window, cx);
+        }
+    }
+
+    /// Something on the page moves quickly enough to need every frame. The
+    /// background doesn't: it has a frame rate of its own.
+    fn lyrics_moving(&self) -> bool {
+        self.lyrics_anim.moving()
+            || self.song_wait.is_some()
+            || self.is_playing() && self.current_sweep().is_some_and(|p| p > 0. && p < 1.)
+    }
+
+    fn lyrics_frame_now(&self) -> LyricsFrame {
+        LyricsFrame {
+            view: self.lyrics_bg.view_size(),
+            lines: self.lyrics_anim.scroll.bounds().size,
+            leave_button: if self.full_view.open {
+                self.leave_button_opacity()
+            } else {
+                0.
+            },
+        }
+    }
+
+    /// Look again each time the monitor refreshes, and only redraw once there
+    /// is something new to show.
+    fn await_lyrics_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.awaiting_lyrics_frame, true) {
+            return;
+        }
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            this.update(cx, |this, cx| {
+                this.awaiting_lyrics_frame = false;
+                if !this.lyrics_showing() {
+                    return;
+                }
+                if this.is_playing() {
+                    this.update_lyric_line();
+                }
+                let background = this.lyrics_bg.moving();
+                if this.lyrics_moving()
+                    || this.lyrics_frame != this.lyrics_frame_now()
+                    || background && this.liquid_pacer.due(Instant::now())
+                {
+                    cx.notify();
+                } else if background || this.is_playing() || this.full_view.open {
+                    this.await_lyrics_frame(window, cx);
+                }
+            })
+            .ok();
+        });
     }
 
     pub(crate) fn seek_to_lyric(&mut self, time: Duration, cx: &mut Context<Self>) {

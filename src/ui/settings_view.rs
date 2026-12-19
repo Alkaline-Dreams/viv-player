@@ -12,8 +12,9 @@ use crate::{
     format::format_count,
     library,
     settings::{
-        self, Accent, CROSSFADE_MAX, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
-        PACE_MIN, Settings, palette,
+        self, Accent, CROSSFADE_MAX, LIQUID_FPS, LIQUID_SPEED_MAX, LIQUID_SPEED_MIN,
+        LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN,
+        Settings, palette,
     },
     theme::{
         BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled,
@@ -367,6 +368,33 @@ impl MusicPlayer {
                 )
             }));
 
+        // ---- liquid background ----
+        let liquid = toggle("liquid", s.liquid)
+            .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.liquid = !s.liquid, cx)));
+        let liquid_speed = stepper(
+            ("liquid-slower", |s: &mut Settings| {
+                s.liquid_speed = (s.liquid_speed - LIQUID_SPEED_STEP).max(LIQUID_SPEED_MIN);
+            }),
+            ("liquid-faster", |s: &mut Settings| {
+                s.liquid_speed = (s.liquid_speed + LIQUID_SPEED_STEP).min(LIQUID_SPEED_MAX);
+            }),
+            format!("{}%", s.liquid_speed),
+            true,
+            cx,
+        );
+        let liquid_fps = div()
+            .flex()
+            .gap_1()
+            .children(LIQUID_FPS.into_iter().enumerate().map(|(i, fps)| {
+                let label = match fps {
+                    0 => "Unlimited".to_string(),
+                    fps => fps.to_string(),
+                };
+                pill(("liquid-fps", i), label, fps == s.liquid_fps).on_click(
+                    cx.listener(move |this, _, _, cx| this.change(|s| s.liquid_fps = fps, cx)),
+                )
+            }));
+
         // ---- appearance ----
         let custom_selected = matches!(s.accent, Accent::Custom(_));
         let custom_rgb = match s.accent {
@@ -505,6 +533,10 @@ impl MusicPlayer {
             .child(row("Wipe speed", pace))
             .child(row("Timing offset", offset))
             .child(row("Text size", sizes))
+            .child(section("Liquid background"))
+            .child(row("Show on lyrics page", liquid))
+            .child(row("Speed", liquid_speed))
+            .child(row("Max frame rate", liquid_fps))
             .child(section("Appearance"))
             .child(row("Accent color", swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))

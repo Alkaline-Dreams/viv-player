@@ -3,7 +3,7 @@
 //! Every field has a default and unknown fields are ignored, so files from
 //! older or newer versions still load.
 
-use std::cell::Cell;
+use std::{cell::Cell, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,15 @@ pub struct Settings {
     /// files that run late.
     pub lyrics_offset_ms: i32,
     pub lyrics_size: LyricsSize,
+
+    // ---- liquid background ----
+    /// Show it on the Lyrics page. Without it, that has one plain color. Full
+    /// screen always shows it.
+    pub liquid: bool,
+    /// In percent.
+    pub liquid_speed: u32,
+    /// One of [`LIQUID_FPS`].
+    pub liquid_fps: u32,
 
     // ---- appearance ----
     pub accent: Accent,
@@ -95,6 +104,9 @@ impl Default for Settings {
             karaoke_pace: PACE_DEFAULT,
             lyrics_offset_ms: 0,
             lyrics_size: LyricsSize::Medium,
+            liquid: true,
+            liquid_speed: 100,
+            liquid_fps: LIQUID_FPS_DEFAULT,
             accent: Accent::Blue,
             custom_accent: 0x5b8cff,
             sidebar_width: SIDEBAR_DEFAULT,
@@ -112,8 +124,21 @@ pub const PACE_DEFAULT: f32 = 0.075;
 /// Lyrics offset range and step.
 pub const OFFSET_LIMIT_MS: i32 = 5000;
 pub const OFFSET_STEP_MS: i32 = 100;
+/// Speed range and step of the liquid background, in percent.
+pub const LIQUID_SPEED_MIN: u32 = 10;
+pub const LIQUID_SPEED_MAX: u32 = 300;
+pub const LIQUID_SPEED_STEP: u32 = 10;
+/// The most frames a second it can be held to. 0 is every one the monitor
+/// shows.
+pub const LIQUID_FPS: [u32; 5] = [15, 30, 60, 120, 0];
+const LIQUID_FPS_DEFAULT: u32 = 30;
 
 impl Settings {
+    /// The time between frames of the liquid background, if they're limited.
+    pub fn liquid_interval(&self) -> Option<Duration> {
+        Duration::from_secs(1).checked_div(self.liquid_fps)
+    }
+
     pub fn load() -> Loaded<Self> {
         let loaded = SETTINGS.load::<Self>();
         Loaded {
@@ -143,6 +168,12 @@ impl Settings {
         self.lyrics_offset_ms = self
             .lyrics_offset_ms
             .clamp(-OFFSET_LIMIT_MS, OFFSET_LIMIT_MS);
+        // Whole steps, so stepping always comes back to 100%.
+        self.liquid_speed = (self.liquid_speed / LIQUID_SPEED_STEP * LIQUID_SPEED_STEP)
+            .clamp(LIQUID_SPEED_MIN, LIQUID_SPEED_MAX);
+        if !LIQUID_FPS.contains(&self.liquid_fps) {
+            self.liquid_fps = LIQUID_FPS_DEFAULT;
+        }
         self.custom_accent &= 0x00ff_ffff;
         if let Accent::Custom(c) = &mut self.accent {
             *c &= 0x00ff_ffff;
@@ -305,7 +336,8 @@ mod tests {
     #[test]
     fn out_of_range_values_are_clamped() {
         let s: Settings = serde_json::from_str(
-            r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999, "crossfade_secs": 99 }"#,
+            r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999, "crossfade_secs": 99,
+                "liquid_speed": 0, "liquid_fps": 7 }"#,
         )
         .unwrap();
         let s = s.sanitized();
@@ -313,6 +345,16 @@ mod tests {
         assert_eq!(s.karaoke_pace, PACE_MAX);
         assert_eq!(s.crossfade_secs, CROSSFADE_MAX);
         assert_eq!(s.lyrics_offset_ms, -OFFSET_LIMIT_MS);
+        assert_eq!(s.liquid_speed, LIQUID_SPEED_MIN);
+        assert_eq!(s.liquid_interval(), Some(Duration::from_secs(1) / 30));
+        let s = Settings {
+            liquid_fps: 0,
+            liquid_speed: 125,
+            ..s
+        };
+        let s = s.sanitized();
+        assert_eq!(s.liquid_interval(), None);
+        assert_eq!(s.liquid_speed, 120);
     }
 
     #[test]

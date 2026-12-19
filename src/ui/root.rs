@@ -71,7 +71,7 @@ impl Render for MusicPlayer {
         self.ensure_view_cache();
         self.sync_selection();
         self.step_shown_song(window, cx);
-        self.step_lyrics(window);
+        self.step_lyrics(window, cx);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
         // Only drive per-frame redraws for the 3-bar playing indicator when
