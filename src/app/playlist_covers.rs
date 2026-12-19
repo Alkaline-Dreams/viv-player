@@ -1,6 +1,6 @@
 //! Playlist icons, gradients and cover images.
 
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{Context, PathPromptOptions, Point, Window};
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
@@ -73,6 +73,8 @@ impl MusicPlayer {
             }
         } else if pl_ix < self.library_store.playlists.len() {
             self.picking_playlist_icon = Some(pl_ix);
+            self.cover_smooth.handle.set_offset(Point::default());
+            self.cover_smooth.sync();
         }
         cx.notify();
     }

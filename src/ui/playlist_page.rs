@@ -46,6 +46,11 @@ const PLAYLIST_HERO_ART: f32 = 216.;
 /// make two even rows.
 const ICONS_PER_ROW: f32 = PlaylistIcon::ALL.len().div_ceil(2) as f32;
 
+/// The icons, colors and blend buttons in the cover picker (logical px).
+const PICKER_ICON: f32 = 48.;
+const PICKER_SWATCH: f32 = 40.;
+const PICKER_CHIP: f32 = 40.;
+
 /// What every row of the list needs to know about the list.
 struct ListLook {
     can_reorder: bool,
@@ -89,7 +94,16 @@ impl MusicPlayer {
                 .flex()
                 .flex_col()
                 .child(hero)
-                .child(empty)
+                // Gives way to the cover picker in a small window.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(empty),
+                )
                 .into_any_element();
         }
 
@@ -175,7 +189,11 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(hero)
-            .child(self.render_sort_header(count, Some(pl_ix), cx))
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.render_sort_header(count, Some(pl_ix), cx)),
+            )
             .child(self.with_scrollbar(
                 self.sliding_table(list.into_any_element(), cx),
                 ScrollTarget::Library,
@@ -191,7 +209,7 @@ impl MusicPlayer {
         playlist: &UserPlaylist,
         cached: &PlaylistViewCache,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let p = palette();
         let picking_cover = self.picking_playlist_icon == Some(pl_ix);
 
@@ -278,121 +296,139 @@ impl MusicPlayer {
             picking_cover.then(|| self.render_cover_picker(pl_ix, playlist, cx));
 
         div()
+            .id("pl-hero")
             .flex()
             .flex_col()
             .px_6()
             .py_5()
+            // The cover picker can be taller than a small window.
+            .when(picking_cover, |d| {
+                d.min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.cover_smooth.handle)
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                        this.cover_smooth.on_scroll(ev.delta.precise());
+                        cx.notify();
+                    }))
+            })
             .child(
-                div().flex().items_end().gap_5().child(cover_tile).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(match rename_edit {
-                            // Editing: an input box in place of the title.
-                            Some(edit) => div()
-                                .id("pl-title-edit")
-                                .ml(px(-10.))
-                                .px(px(8.))
-                                .py_0p5()
-                                .rounded(px(CORNER))
-                                .bg(rgb(BUTTON))
-                                .border_2()
-                                .border_color(Hsla::from(rgb(p.accent)))
-                                .text_3xl()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .cursor_text()
-                                // Clicks inside keep editing (the window's
-                                // mouse-down handler would commit).
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                        this.rename_mouse_down(ev, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(name_field(
-                                    edit,
-                                    self.rename_layout.clone(),
-                                    p.accent,
-                                    scaled(46.),
-                                    true,
-                                ))
-                                .into_any_element(),
-                            // Hover shows it's editable; click to rename.
-                            None => div()
-                                .id("pl-title")
-                                .group("pl-title")
-                                .self_start()
-                                .max_w_full()
-                                .ml(px(-10.))
-                                .px(px(8.))
-                                .py_0p5()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .rounded(px(CORNER))
-                                .border_2()
-                                .border_color(gpui::transparent_black())
-                                .cursor_text()
-                                .hover(|s| s.bg(rgb(ROW_HOVER)))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_3xl()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .child(title_str),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .opacity(0.)
-                                        .group_hover("pl-title", |s| s.opacity(1.))
-                                        .child(icon(Icon::Edit, 20., MUTED)),
-                                )
-                                .tooltip(|_, cx| {
-                                    cx.new(|_| TextTooltip("Click to rename".into())).into()
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.start_renaming_playlist(pl_ix, window, cx);
-                                }))
-                                .into_any_element(),
-                        })
-                        .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
-                        .when(row_count > 0, |d| {
-                            d.child(
-                                div()
-                                    .pt_3()
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_end()
+                    .gap_5()
+                    .child(cover_tile)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(match rename_edit {
+                                // Editing: an input box in place of the title.
+                                Some(edit) => div()
+                                    .id("pl-title-edit")
+                                    .ml(px(-10.))
+                                    .px(px(8.))
+                                    .py_0p5()
+                                    .rounded(px(CORNER))
+                                    .bg(rgb(BUTTON))
+                                    .border_2()
+                                    .border_color(Hsla::from(rgb(p.accent)))
+                                    .text_3xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .cursor_text()
+                                    // Clicks inside keep editing (the window's
+                                    // mouse-down handler would commit).
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                            this.rename_mouse_down(ev, cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(name_field(
+                                        edit,
+                                        self.rename_layout.clone(),
+                                        p.accent,
+                                        scaled(46.),
+                                        true,
+                                    ))
+                                    .into_any_element(),
+                                // Hover shows it's editable; click to rename.
+                                None => div()
+                                    .id("pl-title")
+                                    .group("pl-title")
+                                    .self_start()
+                                    .max_w_full()
+                                    .ml(px(-10.))
+                                    .px(px(8.))
+                                    .py_0p5()
                                     .flex()
-                                    .flex_wrap()
-                                    .gap_2()
+                                    .items_center()
+                                    .gap_3()
+                                    .rounded(px(CORNER))
+                                    .border_2()
+                                    .border_color(gpui::transparent_black())
+                                    .cursor_text()
+                                    .hover(|s| s.bg(rgb(ROW_HOVER)))
                                     .child(
-                                        action_btn("pl-play", Some(Icon::Play), "Play", true)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.play_open_playlist(pl_ix, false, cx);
-                                            })),
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_3xl()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .child(title_str),
                                     )
                                     .child(
-                                        action_btn(
-                                            "pl-shuffle",
-                                            Some(Icon::Shuffle),
-                                            "Shuffle",
-                                            false,
+                                        div()
+                                            .flex_none()
+                                            .opacity(0.)
+                                            .group_hover("pl-title", |s| s.opacity(1.))
+                                            .child(icon(Icon::Edit, 20., MUTED)),
+                                    )
+                                    .tooltip(|_, cx| {
+                                        cx.new(|_| TextTooltip("Click to rename".into())).into()
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_renaming_playlist(pl_ix, window, cx);
+                                    }))
+                                    .into_any_element(),
+                            })
+                            .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
+                            .when(row_count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .pt_3()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            action_btn("pl-play", Some(Icon::Play), "Play", true)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.play_open_playlist(pl_ix, false, cx);
+                                                })),
                                         )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.play_open_playlist(pl_ix, true, cx);
-                                            }),
+                                        .child(
+                                            action_btn(
+                                                "pl-shuffle",
+                                                Some(Icon::Shuffle),
+                                                "Shuffle",
+                                                false,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.play_open_playlist(pl_ix, true, cx);
+                                                }),
+                                            ),
                                         ),
-                                    ),
-                            )
-                        }),
-                ),
+                                )
+                            }),
+                    ),
             )
             .children(cover_picker_panel)
+            .into_any_element()
     }
 
     /// The panel for choosing an icon, gradient, collage or image.
@@ -418,6 +454,7 @@ impl MusicPlayer {
         };
 
         div()
+            .flex_none()
             .mt_3()
             .p_3()
             .rounded(px(CORNER))
@@ -490,25 +527,14 @@ impl MusicPlayer {
                     ),
             )
             .when(is_icon_mode, |d| {
-                let (cell, gap) = (scaled(34.), scaled(6.));
+                let (cell, gap) = (scaled(PICKER_ICON), scaled(6.));
                 // Half a cell to spare, so rounding never wraps a row early.
                 let row_width = (cell + gap) * ICONS_PER_ROW + cell / 2.;
                 d.child(
                     div()
                         .flex()
                         .gap_1p5()
-                        .child(
-                            div()
-                                .w(px(scaled(64.)))
-                                .h(px(cell))
-                                .flex()
-                                .items_center()
-                                .whitespace_nowrap()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child("Icon"),
-                        )
+                        .child(picker_label("Icon").h(px(cell)).flex().items_center())
                         .child(
                             div()
                                 .flex_1()
@@ -532,7 +558,7 @@ impl MusicPlayer {
                                             .when(!active, |d| d.hover(|s| s.bg(rgb(BUTTON))))
                                             .child(icon(
                                                 choice.icon(),
-                                                17.,
+                                                25.,
                                                 if active { BG } else { MUTED },
                                             ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -548,21 +574,13 @@ impl MusicPlayer {
                         .flex_wrap()
                         .items_center()
                         .gap_1p5()
-                        .child(
-                            div()
-                                .w(px(scaled(64.)))
-                                .whitespace_nowrap()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .child("Color"),
-                        )
+                        .child(picker_label("Color"))
                         .children(PlaylistGradient::ALL.into_iter().enumerate().map(
                             |(i, grad)| {
                                 let active = grad == pl_gradient;
                                 div()
                                     .id(("pick-pl-grad", i))
-                                    .size(px(scaled(28.)))
+                                    .size(px(scaled(PICKER_SWATCH)))
                                     .rounded(px(CORNER))
                                     .cursor_pointer()
                                     .relative()
@@ -572,7 +590,7 @@ impl MusicPlayer {
                                             .absolute()
                                             .top(px(-2.))
                                             .left(px(-2.))
-                                            .size(px(scaled(28.)))
+                                            .size(px(scaled(PICKER_SWATCH)))
                                             .rounded(px(CORNER)),
                                         grad,
                                     ))
@@ -605,20 +623,20 @@ impl MusicPlayer {
                         |id: &'static str, label: &'static str, color: u32, active: bool| {
                             div()
                                 .id(id)
-                                .h(px(scaled(32.)))
-                                .px_2()
+                                .h(px(scaled(PICKER_CHIP)))
+                                .px_3()
                                 .rounded(px(CORNER))
                                 .bg(rgb(if active { BUTTON_HOVER } else { BUTTON }))
                                 .hover(|s| s.bg(rgb(BUTTON_HOVER)))
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
-                                .gap_1p5()
-                                .text_xs()
+                                .gap_2()
+                                .text_sm()
                                 .text_color(rgb(TEXT))
                                 .child(
                                     div()
-                                        .size(px(scaled(14.)))
+                                        .size(px(scaled(20.)))
                                         .rounded(px(CORNER))
                                         .bg(rgb(color)),
                                 )
@@ -640,15 +658,7 @@ impl MusicPlayer {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_1p5()
-                                .child(
-                                    div()
-                                        .w(px(scaled(64.)))
-                                        .whitespace_nowrap()
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(rgb(MUTED))
-                                        .child("Blend"),
-                                )
+                                .child(picker_label("Blend"))
                                 .child(
                                     stop_chip("pl-grad-start", "From", grad_start, editing_start)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -658,8 +668,8 @@ impl MusicPlayer {
                                 .child(
                                     div()
                                         .id("pl-grad-swap")
-                                        .h(px(scaled(32.)))
-                                        .px_2()
+                                        .h(px(scaled(PICKER_CHIP)))
+                                        .px_3()
                                         .rounded(px(CORNER))
                                         .bg(rgb(BUTTON))
                                         .hover(|s| s.bg(rgb(BUTTON_HOVER)))
@@ -667,7 +677,6 @@ impl MusicPlayer {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_xs()
                                         .text_color(rgb(MUTED))
                                         .child("⇄")
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1080,4 +1089,15 @@ impl MusicPlayer {
             )
             .into_any_element()
     }
+}
+
+/// The name of a row in the cover picker.
+fn picker_label(label: &'static str) -> Div {
+    div()
+        .w(px(scaled(64.)))
+        .flex_none()
+        .whitespace_nowrap()
+        .text_sm()
+        .text_color(rgb(MUTED))
+        .child(label)
 }

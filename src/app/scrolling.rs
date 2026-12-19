@@ -104,6 +104,9 @@ impl MusicPlayer {
         if self.tag_editor.is_some() {
             moving |= self.editor_smooth.step();
         }
+        if self.picking_playlist_icon.is_some() {
+            moving |= self.cover_smooth.step();
+        }
         if moving {
             window.request_animation_frame();
         }

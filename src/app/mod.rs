@@ -140,6 +140,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) tag_editor: Option<tag_editor::TagEditor>,
     pub(crate) tag_editor_id: u64,
     pub(crate) editor_smooth: SmoothScroll,
+    /// The top of a playlist's page, while its cover is being picked.
+    pub(crate) cover_smooth: SmoothScroll,
     /// The playing file is closed for a moment while a save replaces it.
     pub(crate) swapping_file: bool,
     /// The per-song lyrics timing panel is open on the Lyrics page.
@@ -366,6 +368,7 @@ impl MusicPlayer {
             tag_editor: None,
             tag_editor_id: 0,
             editor_smooth: SmoothScroll::new(ScrollHandle::new()),
+            cover_smooth: SmoothScroll::new(ScrollHandle::new()),
             swapping_file: false,
             lyrics_sync_open: false,
             picking_playlist_icon: None,
