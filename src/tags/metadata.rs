@@ -17,15 +17,25 @@ use std::{
 
 use gpui::{Image, ImageFormat};
 use image::{
-    AnimationDecoder as _, ImageEncoder as _,
-    codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngEncoder},
+    AnimationDecoder as _, DynamicImage, ImageDecoder as _, ImageEncoder as _, ImageReader,
+    RgbaImage,
+    codecs::{
+        gif::{GifDecoder, GifEncoder, Repeat},
+        jpeg::JpegEncoder,
+        png::PngEncoder,
+    },
+    imageops::FilterType,
+    metadata::Orientation,
 };
 use lofty::{
     config::ParseOptions, file::FileType, picture::PictureType, prelude::*, probe::Probe,
     tag::ItemKey,
 };
 
-use crate::lyrics::{self, LoadedLyrics, backdrop::LyricsBackdrop};
+use crate::{
+    library::{CropSquare, CustomCover, ImageFilter},
+    lyrics::{self, LoadedLyrics, backdrop::LyricsBackdrop},
+};
 
 /// Playlist/library thumbnails are this many pixels square. Big enough for the
 /// 2x2 playlist cover quadrants and album cards to stay sharp at 125–150%
@@ -39,6 +49,8 @@ const LEGACY_THUMB_DIRS: &[&str] = &["thumbs"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
 /// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
 const COVER_PX: u32 = 256;
+/// A playlist's own image, which its page shows larger than that.
+const CUSTOM_COVER_PX: u32 = 512;
 /// The cover beside or in place of lyrics is up to this many pixels square.
 pub const LARGE_COVER_PX: u32 = 1000;
 
@@ -646,11 +658,116 @@ fn lyrics_backdrop_for(hash: u64, cover: &Image) -> Option<LyricsBackdrop> {
     Some(backdrop)
 }
 
-/// Blocking: load a user-selected custom playlist cover image from disk,
-/// cropped square and downscaled to 256x256 (preserving alpha/GIFs).
-pub fn load_custom_cover(path: &Path) -> Option<Arc<Image>> {
-    let bytes = std::fs::read(path).ok()?;
-    cover_art(&bytes)
+/// Blocking: load the chosen part of an image file for a playlist's cover.
+/// GIFs keep moving.
+pub fn load_custom_cover(cover: &CustomCover) -> Option<Arc<Image>> {
+    let bytes = std::fs::read(&cover.path).ok()?;
+    if is_small_animated_gif(&bytes) {
+        return if cover.crop.is_none() && cover.filter == ImageFilter::Smooth {
+            Some(Arc::new(Image::from_bytes(ImageFormat::Gif, bytes)))
+        } else {
+            crop_gif(&bytes, cover)
+        };
+    }
+    let cropped = crop_square(&decode_upright(&bytes)?, cover.crop)?;
+    let scaled = scale_cover(&cropped, CUSTOM_COVER_PX, cover.filter);
+    match cover.filter {
+        ImageFilter::Smooth => encode_image(&scaled, 92),
+        // JPEG would smear the pixels' edges.
+        ImageFilter::Nearest => encode_png(&scaled.into_rgba8()),
+    }
+}
+
+/// Scale a square to `px`, or with hard pixels, to a whole multiple of its
+/// size that's at least that.
+fn scale_cover(square: &DynamicImage, px: u32, filter: ImageFilter) -> DynamicImage {
+    let side = square.width();
+    match filter {
+        ImageFilter::Smooth => resize_smooth(square, px),
+        ImageFilter::Nearest => {
+            let px = (side * px.div_ceil(side)).min(px * 2);
+            square.resize_exact(px, px, FilterType::Nearest)
+        }
+    }
+}
+
+/// An image to crop.
+pub struct CropSource {
+    pub size: (u32, u32),
+    pub full: RgbaImage,
+    /// Smooth copies to show, with the length of their longer side. Largest first,
+    /// each half the one before.
+    pub previews: Vec<(u32, Arc<Image>)>,
+}
+
+/// Blocking: load an image file for the crop window.
+pub fn load_crop_source(path: &Path) -> Option<CropSource> {
+    const LARGEST: u32 = 2048;
+    const SMALLEST: u32 = 512;
+    const ENLARGED: u32 = 1024;
+    let mut image = decode_upright(&std::fs::read(path).ok()?)?;
+    let size = (image.width(), image.height());
+    if size.0 == 0 || size.1 == 0 {
+        return None;
+    }
+    let full = image.to_rgba8();
+    let mut longest = size.0.max(size.1);
+    let mut previews = Vec::new();
+    if longest > LARGEST {
+        longest = LARGEST;
+        image = image.resize(longest, longest, FilterType::Triangle);
+    } else if longest < ENLARGED {
+        longest = ENLARGED;
+        image = image.resize(longest, longest, FilterType::Lanczos3);
+    }
+    loop {
+        previews.push((longest, encode_image(&image, 92)?));
+        longest /= 2;
+        if longest < SMALLEST {
+            return Some(CropSource {
+                size,
+                full,
+                previews,
+            });
+        }
+        image = image.resize(longest, longest, FilterType::Triangle);
+    }
+}
+
+/// Decode an image the way up its camera held it.
+fn decode_upright(bytes: &[u8]) -> Option<DynamicImage> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format();
+    let mut decoder = reader.ok()?.into_decoder().ok()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
+}
+
+fn crop_square(full: &DynamicImage, crop: Option<CropSquare>) -> Option<DynamicImage> {
+    let (w, h) = (full.width(), full.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let CropSquare { x, y, side } =
+        crop.map_or_else(|| CropSquare::centered(w, h), |crop| crop.within(w, h));
+    Some(full.crop_imm(x, y, side, side))
+}
+
+fn crop_gif(bytes: &[u8], cover: &CustomCover) -> Option<Arc<Image>> {
+    let mut gif = Vec::new();
+    let mut encoder = GifEncoder::new_with_speed(&mut gif, 10);
+    encoder.set_repeat(Repeat::Infinite).ok()?;
+    for frame in GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames() {
+        let frame = frame.ok()?;
+        let delay = frame.delay();
+        let part = crop_square(&frame.into_buffer().into(), cover.crop)?;
+        let part = scale_cover(&part, COVER_PX, cover.filter);
+        let part = image::Frame::from_parts(part.into_rgba8(), 0, 0, delay);
+        encoder.encode_frame(part).ok()?;
+    }
+    drop(encoder);
+    Some(Arc::new(Image::from_bytes(ImageFormat::Gif, gif)))
 }
 
 fn is_small_animated_gif(bytes: &[u8]) -> bool {
@@ -669,16 +786,10 @@ fn make_thumbnail(bytes: &[u8]) -> Option<Arc<Image>> {
 
 fn decode_square_crop(bytes: &[u8]) -> Option<image::DynamicImage> {
     let full = image::load_from_memory(bytes).ok()?;
-    let (w, h) = (full.width(), full.height());
-    let side = w.min(h);
-    if side == 0 {
-        return None;
+    if full.width() == full.height() && full.width() > 0 {
+        return Some(full);
     }
-    Some(if w == h {
-        full
-    } else {
-        full.crop_imm((w - side) / 2, (h - side) / 2, side, side)
-    })
+    crop_square(&full, None)
 }
 
 fn encode_square_resized(
@@ -688,44 +799,54 @@ fn encode_square_resized(
 ) -> Option<Arc<Image>> {
     let side = cropped.width().min(cropped.height());
     let out_px = side.min(target_px);
-    let owned;
-    let resized = if side > out_px {
-        // Area-average huge covers down to 2x first (fast, alias-free), then
-        // finish with Lanczos3 so the final pixels stay crisp.
-        owned = if side > out_px * 2 {
-            cropped
-                .thumbnail_exact(out_px * 2, out_px * 2)
-                .resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
-        } else {
-            cropped.resize_exact(out_px, out_px, image::imageops::FilterType::Lanczos3)
-        };
-        &owned
+    if side > out_px {
+        encode_image(&resize_smooth(cropped, out_px), jpeg_quality)
     } else {
-        cropped
-    };
+        encode_image(cropped, jpeg_quality)
+    }
+}
 
+/// Resize a square up or down.
+fn resize_smooth(square: &DynamicImage, px: u32) -> DynamicImage {
+    // Area-average huge covers down to 2x first (fast, alias-free), then
+    // finish with Lanczos3 so the final pixels stay crisp.
+    if square.width() > px * 2 {
+        square
+            .thumbnail_exact(px * 2, px * 2)
+            .resize_exact(px, px, FilterType::Lanczos3)
+    } else {
+        square.resize_exact(px, px, FilterType::Lanczos3)
+    }
+}
+
+fn encode_png(rgba: &RgbaImage) -> Option<Arc<Image>> {
+    let mut png = Vec::with_capacity(8192);
+    PngEncoder::new(&mut png)
+        .write_image(
+            rgba.as_raw(),
+            rgba.width(),
+            rgba.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+}
+
+fn encode_image(image: &DynamicImage, jpeg_quality: u8) -> Option<Arc<Image>> {
+    let (width, height) = (image.width(), image.height());
     // Preserve transparency as PNG when the image actually uses alpha; otherwise
     // encode opaque covers as compact JPEG.
-    if resized.color().has_alpha() {
-        let rgba = resized.to_rgba8();
+    if image.color().has_alpha() {
+        let rgba = image.to_rgba8();
         if rgba.pixels().any(|p| p.0[3] < 255) {
-            let mut png = Vec::with_capacity(8192);
-            PngEncoder::new(&mut png)
-                .write_image(
-                    rgba.as_raw(),
-                    out_px,
-                    out_px,
-                    image::ExtendedColorType::Rgba8,
-                )
-                .ok()?;
-            return Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+            return encode_png(&rgba);
         }
     }
 
-    let rgb = resized.to_rgb8();
+    let rgb = image.to_rgb8();
     let mut jpg = Vec::with_capacity(4096);
     JpegEncoder::new_with_quality(&mut jpg, jpeg_quality)
-        .write_image(rgb.as_raw(), out_px, out_px, image::ExtendedColorType::Rgb8)
+        .write_image(rgb.as_raw(), width, height, image::ExtendedColorType::Rgb8)
         .ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpg)))
 }
@@ -882,6 +1003,67 @@ mod tests {
         assert!(cache.get(&ThumbKey::Picture(1)).is_none());
         assert!(cache.get(&ThumbKey::Picture(2)).is_some());
         assert!(cache.get(&ThumbKey::Picture(3)).is_some());
+    }
+
+    #[test]
+    fn custom_covers_show_the_chosen_part() {
+        let dir = std::env::temp_dir().join(format!("viv-crop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Red on the left, blue on the right.
+        let half = |x: u32| {
+            if x < 60 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            }
+        };
+        let picture = image::RgbaImage::from_fn(120, 40, |x, _| half(x));
+        let right = CropSquare {
+            x: 70,
+            y: 5,
+            side: 30,
+        };
+        let is_blue = |cover: &Image, px: u32| {
+            let image = image::load_from_memory(&cover.bytes).unwrap().to_rgb8();
+            assert_eq!(image.dimensions(), (px, px));
+            image.pixels().all(|p| p.0[2] > 230 && p.0[0] < 25)
+        };
+        let load = |path: &Path, crop, filter| {
+            let path = path.to_path_buf();
+            load_custom_cover(&CustomCover { path, crop, filter }).unwrap()
+        };
+        let (smooth, nearest) = (ImageFilter::Smooth, ImageFilter::Nearest);
+
+        let png = dir.join("a.png");
+        picture.save(&png).unwrap();
+        assert!(is_blue(&load(&png, Some(right), smooth), 512));
+        // Every pixel becomes 18 by 18.
+        assert!(is_blue(&load(&png, Some(right), nearest), 540));
+        // The middle has both colors, and nothing in between.
+        let middle = image::load_from_memory(&load(&png, None, nearest).bytes).unwrap();
+        for px in middle.to_rgba8().pixels() {
+            assert!([half(0), half(119)].contains(px));
+        }
+        let source = load_crop_source(&png).unwrap();
+        assert_eq!((source.size, source.previews.len()), ((120, 40), 2));
+
+        let gif = dir.join("b.gif");
+        let mut bytes = Vec::new();
+        let mut encoder = GifEncoder::new(&mut bytes);
+        for _ in 0..3 {
+            encoder
+                .encode_frame(image::Frame::new(picture.clone()))
+                .unwrap();
+        }
+        drop(encoder);
+        std::fs::write(&gif, &bytes).unwrap();
+        let cropped = load(&gif, Some(right), smooth);
+        let pixels = load(&gif, Some(right), nearest);
+        let whole = load(&gif, None, smooth);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(is_blue(&cropped, 256) && is_small_animated_gif(&cropped.bytes));
+        assert!(is_blue(&pixels, 270) && is_small_animated_gif(&pixels.bytes));
+        assert_eq!(whole.bytes, bytes);
     }
 
     #[test]

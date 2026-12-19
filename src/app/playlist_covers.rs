@@ -1,12 +1,12 @@
 //! Playlist icons, gradients and cover images.
 
-use std::path::PathBuf;
-
 use gpui::{Context, PathPromptOptions, Window};
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
-    library::{PlaylistCoverMode, PlaylistGradient, PlaylistIcon},
+    library::{
+        CustomCover, ImageFilter, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UserPlaylist,
+    },
     settings::{self, palette},
     tags::metadata,
     ui::color_picker::{ColorPickerState, ColorPickerTarget},
@@ -18,40 +18,29 @@ impl MusicPlayer {
         if self.playlist_custom_covers.is_empty() {
             return;
         }
-        let live: std::collections::HashSet<&std::path::Path> = self
-            .library_store
-            .playlists
-            .iter()
-            .filter_map(|pl| match &pl.cover_mode {
-                PlaylistCoverMode::Image(p) => Some(p.as_path()),
-                _ => None,
-            })
-            .collect();
+        let playlists = self.library_store.playlists.iter();
+        let live: Vec<CustomCover> = playlists.filter_map(UserPlaylist::custom_cover).collect();
         self.playlist_custom_covers
-            .retain(|path, _| live.contains(path.as_path()));
+            .retain(|cover, _| live.contains(cover));
     }
 
     pub(crate) fn preload_playlist_custom_covers(&mut self, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = self
+        let covers: Vec<CustomCover> = self
             .library_store
             .playlists
             .iter()
-            .filter_map(|pl| match &pl.cover_mode {
-                PlaylistCoverMode::Image(p) if !self.playlist_custom_covers.contains_key(p) => {
-                    Some(p.clone())
-                }
-                _ => None,
-            })
+            .filter_map(UserPlaylist::custom_cover)
+            .filter(|cover| !self.playlist_custom_covers.contains_key(cover))
             .collect();
-        if paths.is_empty() {
+        if covers.is_empty() {
             return;
         }
         let task = cx.background_executor().spawn(async move {
-            paths
+            covers
                 .into_iter()
-                .filter_map(|p| {
-                    let img = metadata::load_custom_cover(&p)?;
-                    Some((p, img))
+                .filter_map(|cover| {
+                    let img = metadata::load_custom_cover(&cover)?;
+                    Some((cover, img))
                 })
                 .collect::<Vec<_>>()
         });
@@ -61,9 +50,7 @@ impl MusicPlayer {
                 return;
             }
             this.update(cx, |this, cx| {
-                for (path, img) in loaded {
-                    this.playlist_custom_covers.insert(path, img);
-                }
+                this.playlist_custom_covers.extend(loaded);
                 cx.notify();
             })
             .ok();
@@ -288,29 +275,18 @@ impl MusicPlayer {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let img = cx
-                .background_executor()
-                .spawn({
-                    let path = path.clone();
-                    async move { metadata::load_custom_cover(&path) }
-                })
-                .await;
             this.update(cx, |this, cx| {
-                let Some(img) = img else {
-                    this.status = Some("Couldn't load that image file.".into());
-                    cx.notify();
-                    return;
+                // A switch the user can see shouldn't flip by itself.
+                let filter = this
+                    .crop_editor
+                    .as_ref()
+                    .map_or_else(ImageFilter::default, |ed| ed.filter);
+                let cover = CustomCover {
+                    path,
+                    crop: None,
+                    filter,
                 };
-                if let Some(pl) = this.library_store.playlists.get_mut(pl_ix) {
-                    this.playlist_custom_covers.insert(path.clone(), img);
-                    pl.cover_mode = PlaylistCoverMode::Image(path);
-                    this.library_dirty = true;
-                    this.invalidate_playlist_cache();
-                    if this.engine.is_some() {
-                        this.status = None;
-                    }
-                    cx.notify();
-                }
+                this.open_crop_editor(pl_ix, cover, cx);
             })
             .ok();
         })

@@ -5,10 +5,14 @@ use std::sync::Arc;
 use gpui::{Div, Hsla, ObjectFit, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
 
 use crate::{
-    library::{PlaylistCoverMode, PlaylistGradient, UserPlaylist},
+    library::{ImageFilter, PlaylistCoverMode, PlaylistGradient, UserPlaylist},
     settings::palette,
     theme::{CORNER, icon_on, with_alpha},
-    ui::{color_picker::blend_rgb, decoded_images::art_at, icons::icon},
+    ui::{
+        color_picker::blend_rgb,
+        decoded_images::{art_at, pixel_art_at},
+        icons::icon,
+    },
 };
 
 /// Fill `tile` with a gradient: diagonal, with a third color lighting the top
@@ -50,9 +54,12 @@ pub(crate) fn render_playlist_cover_box(
     match &pl.cover_mode {
         PlaylistCoverMode::Image(_) => {
             if let Some(img_arc) = custom_img {
+                let art = match pl.image_filter {
+                    ImageFilter::Smooth => art_at(img_arc, size),
+                    ImageFilter::Nearest => pixel_art_at(img_arc, size),
+                };
                 return base.child(
-                    art_at(img_arc, size)
-                        .size_full()
+                    art.size_full()
                         .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
                 );

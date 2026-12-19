@@ -17,16 +17,17 @@ use std::{
 };
 
 use gpui::{App, Context, Image, ImageFormat, Img, RenderImage, Window, img};
-use image::{Frame, ImageReader, imageops::FilterType};
+use image::{Frame, ImageReader, RgbaImage, imageops::FilterType};
 
-use crate::tags::metadata::LARGE_COVER_PX;
+use crate::{library::ImageFilter, tags::metadata::LARGE_COVER_PX};
 
 /// How many decoded covers to keep. Comfortably more than fit on screen at
 /// once (so nothing visible is ever dropped), ~25 MB at 192px.
 pub const MAX_DECODED: usize = 180;
 
-type SmoothKey = (u64, u32);
-type ResampleJob = (SmoothKey, Arc<Image>, u32);
+/// An image, how many pixels wide it's drawn, and with which filter.
+type SmoothKey = (u64, u32, ImageFilter);
+type ResampleJob = (SmoothKey, Arc<Image>);
 
 #[derive(Clone)]
 enum SmoothSlot {
@@ -46,12 +47,14 @@ thread_local! {
     static DRAWN: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
     /// The same, for those drawn with [`large_art`] or about to be.
     static DRAWN_LARGE: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
-    /// Cached smoothly-downscaled covers keyed by `(image.id, bucket_px)`.
+    /// Cached rescaled covers.
     static SMOOTH_CACHE: RefCell<HashMap<SmoothKey, SmoothSlot>> = RefCell::new(HashMap::new());
     /// Small smooth covers drawn since the last [`DecodedImages::collect`].
     static DRAWN_SMOOTH: RefCell<Vec<SmoothKey>> = const { RefCell::new(Vec::new()) };
     /// Large smooth covers drawn since the last [`DecodedImages::collect`].
     static DRAWN_SMOOTH_LARGE: RefCell<Vec<SmoothKey>> = const { RefCell::new(Vec::new()) };
+    /// Images drawn with [`passing_art`] since then.
+    static DRAWN_PASSING: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
     /// Cache misses waiting to be dispatched to the background executor.
     static TO_RESAMPLE: RefCell<Vec<ResampleJob>> = const { RefCell::new(Vec::new()) };
 }
@@ -80,10 +83,14 @@ fn header_max_dim(bytes: &[u8]) -> Option<u32> {
     Some(w.max(h))
 }
 
-fn smooth_resample(bytes: &[u8], target: u32) -> SmoothSlot {
+fn resample(bytes: &[u8], target: u32, filter: ImageFilter) -> SmoothSlot {
     let Ok(decoded) = image::load_from_memory(bytes) else {
         return SmoothSlot::Passthrough;
     };
+    if filter == ImageFilter::Nearest {
+        let scaled = decoded.resize(target, target, FilterType::Nearest);
+        return SmoothSlot::Scaled(render_image(scaled.into_rgba8()));
+    }
     let max_dim = decoded.width().max(decoded.height());
     if max_dim <= target {
         return SmoothSlot::Passthrough;
@@ -95,22 +102,30 @@ fn smooth_resample(bytes: &[u8], target: u32) -> SmoothSlot {
     } else {
         decoded
     };
-    let mut rgba = pre.resize(target, target, FilterType::Lanczos3).to_rgba8();
+    let scaled = pre.resize(target, target, FilterType::Lanczos3);
+    SmoothSlot::Scaled(render_image(scaled.into_rgba8()))
+}
+
+pub fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
     // GPUI's RenderImage expects BGRA byte order.
     for px in rgba.pixels_mut() {
         px.0.swap(0, 2);
     }
-    SmoothSlot::Scaled(Arc::new(RenderImage::new(vec![Frame::new(rgba)])))
+    Arc::new(RenderImage::new(vec![Frame::new(rgba)]))
 }
 
-fn art_scaled(image: Arc<Image>, logical_px: f32, large: bool) -> Img {
+fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bool) -> Img {
     // Keep animated GIFs on the native path so they continue animating.
     if image.format == ImageFormat::Gif {
         return if large { large_art(image) } else { art(image) };
     }
     let scale = SCALE_FACTOR.with(Cell::get);
-    let bucket = bucket_px(logical_px, scale);
-    let key = (image.id, bucket);
+    let bucket = match filter {
+        ImageFilter::Smooth => bucket_px(logical_px, scale),
+        // Any more scaling on the way to the screen would blur it.
+        ImageFilter::Nearest => (logical_px * scale).round().max(1.) as u32,
+    };
+    let key = (image.id, bucket, filter);
 
     let slot = SMOOTH_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -118,12 +133,14 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, large: bool) -> Img {
             return existing.clone();
         }
         // Header-only dimension check avoids decoding passthrough covers.
-        if header_max_dim(&image.bytes).is_some_and(|dim| dim <= bucket) {
+        if filter == ImageFilter::Smooth
+            && header_max_dim(&image.bytes).is_some_and(|dim| dim <= bucket)
+        {
             cache.insert(key, SmoothSlot::Passthrough);
             return SmoothSlot::Passthrough;
         }
         cache.insert(key, SmoothSlot::Pending);
-        TO_RESAMPLE.with(|q| q.borrow_mut().push((key, image.clone(), bucket)));
+        TO_RESAMPLE.with(|q| q.borrow_mut().push((key, image.clone())));
         SmoothSlot::Pending
     });
 
@@ -155,7 +172,18 @@ pub fn art(image: Arc<Image>) -> Img {
 /// Like [`art`], smoothly downscaled to fit `logical_px` (taking display DPI
 /// into account) so covers don't alias when shrunk below half their source size.
 pub fn art_at(image: Arc<Image>, logical_px: f32) -> Img {
-    art_scaled(image, logical_px, false)
+    art_scaled(image, logical_px, ImageFilter::Smooth, false)
+}
+
+/// Like [`art_at`], with hard edges between the image's pixels.
+pub fn pixel_art_at(image: Arc<Image>, logical_px: f32) -> Img {
+    art_scaled(image, logical_px, ImageFilter::Nearest, false)
+}
+
+/// An image that's forgotten as soon as a frame doesn't draw it.
+pub fn passing_art(image: Arc<RenderImage>) -> Img {
+    DRAWN_PASSING.with(|d| d.borrow_mut().push(image.clone()));
+    img(image)
 }
 
 /// Like [`art`], for a cover that fills the view. These take megabytes, so one
@@ -168,7 +196,7 @@ pub fn large_art(image: Arc<Image>) -> Img {
 /// Like [`large_art`], smoothly downscaled to fit `logical_px` (taking display
 /// DPI into account) and freed as soon as it leaves the screen or resizes.
 pub fn large_art_at(image: Arc<Image>, logical_px: f32) -> Img {
-    art_scaled(image, logical_px, true)
+    art_scaled(image, logical_px, ImageFilter::Smooth, true)
 }
 
 /// Decode a cover that [`large_art`] will draw soon. Returns whether it's
@@ -190,6 +218,8 @@ pub struct DecodedImages {
     smooth_recent: HashMap<SmoothKey, u64>,
     /// Smoothly scaled large covers currently on screen.
     smooth_large: Vec<SmoothKey>,
+    /// Images last drawn with [`passing_art`].
+    passing: Vec<Arc<RenderImage>>,
 }
 
 impl DecodedImages {
@@ -201,6 +231,7 @@ impl DecodedImages {
             large: Vec::new(),
             smooth_recent: HashMap::new(),
             smooth_large: Vec::new(),
+            passing: Vec::new(),
         }
     }
 
@@ -244,7 +275,7 @@ impl DecodedImages {
             .iter()
             .map(|(&key, &t)| (t, key))
             .collect();
-        by_age.sort_unstable();
+        by_age.sort_unstable_by_key(|&(t, _)| t);
         let excess = self.smooth_recent.len() - self.max;
         by_age
             .into_iter()
@@ -280,7 +311,7 @@ impl DecodedImages {
         }
         let task = cx.background_executor().spawn(async move {
             jobs.into_iter()
-                .map(|(key, image, bucket)| (key, smooth_resample(&image.bytes, bucket)))
+                .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
                 .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
@@ -318,6 +349,13 @@ impl DecodedImages {
         let large = DRAWN_LARGE.with(RefCell::take);
         for gone in self.note_large(large) {
             gone.remove_asset(cx);
+        }
+
+        let passing = DRAWN_PASSING.with(RefCell::take);
+        for gone in std::mem::replace(&mut self.passing, passing) {
+            if !self.passing.iter().any(|image| image.id == gone.id) {
+                let _ = window.drop_image(gone);
+            }
         }
 
         let smooth_drawn = DRAWN_SMOOTH.with(RefCell::take);
@@ -417,10 +455,34 @@ mod tests {
     #[test]
     fn smooth_large_covers_evict_when_resized_or_off_screen() {
         let mut d = DecodedImages::new(3);
-        assert!(d.note_smooth_large(vec![(1, 512)]).is_empty());
+        let key = |px| (1, px, ImageFilter::Smooth);
+        assert!(d.note_smooth_large(vec![key(512)]).is_empty());
         // Resizing to a new bucket forgets the old bucket.
-        assert_eq!(d.note_smooth_large(vec![(1, 576)]), vec![(1, 512)]);
+        assert_eq!(d.note_smooth_large(vec![key(576)]), vec![key(512)]);
         // Leaving full-screen forgets the active bucket.
-        assert_eq!(d.note_smooth_large(Vec::new()), vec![(1, 576)]);
+        assert_eq!(d.note_smooth_large(Vec::new()), vec![key(576)]);
+    }
+
+    #[test]
+    fn nearest_scaling_adds_no_colors() {
+        let checks = RgbaImage::from_fn(5, 5, |x, y| {
+            image::Rgba(if (x + y) % 2 == 0 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            })
+        });
+        let mut png = Cursor::new(Vec::new());
+        checks.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let colors = |filter| {
+            let SmoothSlot::Scaled(scaled) = resample(png.get_ref(), 3, filter) else {
+                panic!("not scaled");
+            };
+            assert_eq!(scaled.size(0).width.0, 3);
+            let pixels = scaled.as_bytes(0).unwrap().chunks(4);
+            pixels.filter(|px| px[0] != 0 && px[2] != 0).count()
+        };
+        assert_eq!(colors(ImageFilter::Nearest), 0);
+        assert!(colors(ImageFilter::Smooth) > 0);
     }
 }

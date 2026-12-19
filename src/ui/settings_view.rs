@@ -601,7 +601,7 @@ pub(crate) fn row(
 }
 
 /// An on/off switch.
-fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
+pub(crate) fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .relative()

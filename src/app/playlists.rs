@@ -10,7 +10,10 @@ use crate::{
         queue::{moved_order, reorder},
         state::{ActiveInput, NavView, QueueSource},
     },
-    library::{self, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, SongSort, UserPlaylist},
+    library::{
+        self, ImageFilter, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, SongSort,
+        UserPlaylist,
+    },
     ui::color_picker::ColorPickerTarget,
 };
 
@@ -27,6 +30,8 @@ impl MusicPlayer {
             icon: PlaylistIcon::default(),
             gradient: PlaylistGradient::Accent,
             cover_mode: PlaylistCoverMode::Icon,
+            image_crop: None,
+            image_filter: ImageFilter::default(),
             tracks: initial_tracks.unwrap_or_default(),
             sort: None,
             sort_descending: false,
@@ -68,6 +73,8 @@ impl MusicPlayer {
             icon: orig.icon,
             gradient: orig.gradient,
             cover_mode: orig.cover_mode,
+            image_crop: orig.image_crop,
+            image_filter: orig.image_filter,
             tracks: orig.tracks,
             sort: orig.sort,
             sort_descending: orig.sort_descending,

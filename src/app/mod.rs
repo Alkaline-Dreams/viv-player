@@ -50,7 +50,7 @@ use crate::{
         playback::{Repeat, Rng},
     },
     files::collect_audio_paths,
-    library::{self, LibraryStore, LibraryTrack},
+    library::{self, CustomCover, LibraryStore, LibraryTrack},
     lyrics::{anim::LyricsAnim, backdrop::LyricsBgState},
     settings::{self, Settings, palette},
     storage::{Health, LIBRARY, POSITION, QUEUE, SETTINGS},
@@ -58,6 +58,7 @@ use crate::{
     theme::BASE_REM,
     ui::{
         color_picker::ColorPickerState,
+        crop_editor::CropEditor,
         decoded_images::{self, DecodedImages},
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
@@ -144,8 +145,9 @@ pub(crate) struct MusicPlayer {
     /// The per-song lyrics timing panel is open on the Lyrics page.
     pub(crate) lyrics_sync_open: bool,
     pub(crate) picking_playlist_icon: Option<usize>,
-    /// Loaded custom playlist cover images keyed by their disk path.
-    pub(crate) playlist_custom_covers: HashMap<PathBuf, Arc<gpui::Image>>,
+    /// Custom playlist covers, loaded and cropped.
+    pub(crate) playlist_custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
+    pub(crate) crop_editor: Option<CropEditor>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
     /// Width of the window's content, as of the last frame.
@@ -365,6 +367,7 @@ impl MusicPlayer {
             lyrics_sync_open: false,
             picking_playlist_icon: None,
             playlist_custom_covers: HashMap::new(),
+            crop_editor: None,
             scrollbar_grab: 0.,
             window_width: 0.,
             table_slide: TableSlide::default(),

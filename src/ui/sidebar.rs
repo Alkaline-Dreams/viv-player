@@ -8,7 +8,6 @@ use crate::{
         state::{ActiveInput, ContextTarget, NavView},
     },
     format::format_count,
-    library::PlaylistCoverMode,
     settings::{self, palette},
     theme::{
         BUTTON, CORNER, MUTED, PAGE_MIN_WIDTH, PANEL, ROW_HOVER, SELECTED, TEXT, TRACK_BG, scaled,
@@ -141,12 +140,9 @@ impl MusicPlayer {
                                 .get(ix)
                                 .map(Vec::as_slice)
                                 .unwrap_or(&[]);
-                            let custom_img = match &pl.cover_mode {
-                                PlaylistCoverMode::Image(path) => {
-                                    self.playlist_custom_covers.get(path).cloned()
-                                }
-                                _ => None,
-                            };
+                            let custom_img = pl
+                                .custom_cover()
+                                .and_then(|cover| self.playlist_custom_covers.get(&cover).cloned());
                             let cover_px = scaled(58.);
                             let badge =
                                 render_playlist_cover_box(pl, grid_thumbs, custom_img, cover_px);

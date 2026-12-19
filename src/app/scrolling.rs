@@ -225,6 +225,7 @@ impl MusicPlayer {
                     self.apply_color_to_target(target, c, cx);
                 }
             }
+            Some(SliderKind::CropMove | SliderKind::CropZoom) => self.drag_crop(position, cx),
             Some(SliderKind::Scrollbar(target)) => {
                 let handle = self.scroll_handle_for(target);
                 if let Some(geom) = self.scrollbar_geom(target) {

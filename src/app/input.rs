@@ -141,6 +141,11 @@ impl MusicPlayer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.crop_editor.is_some() && ev.keystroke.key == "enter" {
+            self.save_crop(cx);
+            cx.stop_propagation();
+            return;
+        }
         let Some(input) = self.active_input.clone() else {
             return;
         };

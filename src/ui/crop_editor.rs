@@ -1,0 +1,656 @@
+//! The window for choosing which part of an image a playlist shows. The image
+//! file stays as it is; the playlist remembers the part.
+
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
+
+use gpui::{
+    AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
+    RenderImage, ScrollEvent, SharedString, Window, deferred, div, prelude::*, px, relative, rgb,
+};
+
+use image::RgbaImage;
+
+use crate::{
+    app::{MusicPlayer, state::SliderKind},
+    files::file_title,
+    library::{CropSquare, CustomCover, ImageFilter, PlaylistCoverMode},
+    tags::metadata::{self, CropSource},
+    theme::{BG, CORNER, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    ui::{
+        decoded_images::{large_art, passing_art, prepare_large_art, render_image},
+        settings_view::{pill, row, toggle},
+        widgets::{action_btn, fraction_in, slider},
+    },
+};
+
+/// The smallest part that can be chosen is this fraction of the largest one,
+/// but at least [`SMALLEST_PX`].
+const MOST_ZOOM: f32 = 8.;
+const SMALLEST_PX: f32 = 16.;
+/// How much a pixel of wheel movement zooms.
+const WHEEL_ZOOM: f32 = 0.0025;
+
+pub(crate) struct CropEditor {
+    pl_ix: usize,
+    path: PathBuf,
+    source: CropSource,
+    part: Part,
+    pub(crate) filter: ImageFilter,
+    /// What's shown with hard pixels, and of which part and at what size.
+    pixels: RefCell<Option<(PixelView, Arc<RenderImage>)>>,
+    /// Where the image was grabbed, and the middle of the part back then.
+    grab: (Point<Pixels>, (f32, f32)),
+    /// How large the frame was last drawn.
+    frame_px: Cell<f32>,
+    zoom_bounds: Rc<Cell<Bounds<Pixels>>>,
+    saving: bool,
+    problem: Option<SharedString>,
+}
+
+/// Which pixels of an image fill a picture.
+#[derive(Clone, Copy, PartialEq)]
+struct PixelView {
+    /// Where the picture's top left corner is in the image.
+    corner: (f32, f32),
+    /// How much of the image a pixel of the picture covers.
+    step: f32,
+    size: (u32, u32),
+}
+
+impl PixelView {
+    fn draw(&self, full: &RgbaImage) -> RgbaImage {
+        let at = |corner: f32, i: u32| (corner + (i as f32 + 0.5) * self.step).floor();
+        RgbaImage::from_fn(self.size.0, self.size.1, |x, y| {
+            let (x, y) = (at(self.corner.0, x), at(self.corner.1, y));
+            if x < 0. || y < 0. {
+                return image::Rgba([0; 4]);
+            }
+            full.get_pixel_checked(x as u32, y as u32)
+                .copied()
+                .unwrap_or(image::Rgba([0; 4]))
+        })
+    }
+}
+
+/// A square part of an image, in the image's pixels.
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    width: f32,
+    height: f32,
+    middle: (f32, f32),
+    side: f32,
+}
+
+impl Part {
+    fn new((width, height): (u32, u32), crop: Option<CropSquare>) -> Self {
+        let crop = crop.map_or_else(
+            || CropSquare::centered(width, height),
+            |crop| crop.within(width, height),
+        );
+        let half = crop.side as f32 / 2.;
+        Self {
+            width: width as f32,
+            height: height as f32,
+            middle: (crop.x as f32 + half, crop.y as f32 + half),
+            side: crop.side as f32,
+        }
+    }
+
+    fn largest(&self) -> f32 {
+        self.width.min(self.height)
+    }
+
+    fn smallest(&self) -> f32 {
+        let largest = self.largest();
+        (largest / MOST_ZOOM).max(SMALLEST_PX).min(largest)
+    }
+
+    fn move_to(&mut self, (x, y): (f32, f32)) {
+        let half = self.side / 2.;
+        self.middle = (
+            x.clamp(half, (self.width - half).max(half)),
+            y.clamp(half, (self.height - half).max(half)),
+        );
+    }
+
+    fn resize(&mut self, side: f32) {
+        self.side = side.clamp(self.smallest(), self.largest());
+        self.move_to(self.middle);
+    }
+
+    /// 0 for the largest part up to 1 for the smallest.
+    fn zoom(&self) -> f32 {
+        let range = (self.largest() / self.smallest()).ln();
+        if range > 0. {
+            (self.largest() / self.side).ln() / range
+        } else {
+            0.
+        }
+    }
+
+    fn set_zoom(&mut self, zoom: f32) {
+        let range = (self.largest() / self.smallest()).ln();
+        self.resize(self.largest() / (range * zoom.clamp(0., 1.)).exp());
+    }
+
+    /// `None` is the largest part from the middle, which is what's shown
+    /// without any cropping.
+    fn crop(&self) -> Option<CropSquare> {
+        let (width, height) = (self.width as u32, self.height as u32);
+        let side = self.side.round().max(1.);
+        let crop = CropSquare {
+            x: (self.middle.0 - side / 2.).round().max(0.) as u32,
+            y: (self.middle.1 - side / 2.).round().max(0.) as u32,
+            side: side as u32,
+        }
+        .within(width, height);
+        (crop != CropSquare::centered(width, height)).then_some(crop)
+    }
+}
+
+impl CropEditor {
+    fn pixels_for(&self, view: PixelView) -> Arc<RenderImage> {
+        let mut pixels = self.pixels.borrow_mut();
+        if let Some((drawn, image)) = &*pixels
+            && *drawn == view
+        {
+            return image.clone();
+        }
+        let image = render_image(view.draw(&self.source.full));
+        *pixels = Some((view, image.clone()));
+        image
+    }
+}
+
+impl MusicPlayer {
+    fn playlist_image(&self, pl_ix: usize) -> Option<CustomCover> {
+        self.library_store.playlists.get(pl_ix)?.custom_cover()
+    }
+
+    /// Open the window with the image a playlist has, or ask for one.
+    pub(crate) fn edit_playlist_image(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
+        match self.playlist_image(pl_ix) {
+            Some(cover) => self.open_crop_editor(pl_ix, cover, cx),
+            None => self.prompt_playlist_cover_image(pl_ix, cx),
+        }
+    }
+
+    /// Load an image and show the window. The playlist only changes when the
+    /// user saves.
+    pub(crate) fn open_crop_editor(
+        &mut self,
+        pl_ix: usize,
+        cover: CustomCover,
+        cx: &mut Context<Self>,
+    ) {
+        let CustomCover { path, crop, filter } = cover;
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { metadata::load_crop_source(&path) }
+        });
+        cx.spawn(async move |this, cx| {
+            let source = task.await;
+            this.update(cx, |this, cx| {
+                cx.notify();
+                if this.crop_editor.as_ref().is_some_and(|ed| ed.saving) {
+                    return;
+                }
+                let Some(source) = source else {
+                    let problem = SharedString::from("Couldn't load that image file.");
+                    if let Some(ed) = &mut this.crop_editor {
+                        ed.problem = Some(problem);
+                        return;
+                    }
+                    this.status = Some(problem);
+                    // The playlist's own image is gone, so ask for another.
+                    if this.playlist_image(pl_ix).is_some_and(|c| c.path == path) {
+                        this.prompt_playlist_cover_image(pl_ix, cx);
+                    }
+                    return;
+                };
+                if this.engine.is_some() {
+                    this.status = None;
+                }
+                this.crop_editor = Some(CropEditor {
+                    pl_ix,
+                    path,
+                    part: Part::new(source.size, crop),
+                    source,
+                    filter,
+                    pixels: RefCell::default(),
+                    grab: Default::default(),
+                    frame_px: Cell::new(1.),
+                    zoom_bounds: Rc::default(),
+                    saving: false,
+                    problem: None,
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn close_crop_editor(&mut self, cx: &mut Context<Self>) {
+        if self.crop_editor.take_if(|ed| !ed.saving).is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn save_crop(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = self.crop_editor.as_mut().filter(|ed| !ed.saving) else {
+            return;
+        };
+        ed.saving = true;
+        let pl_ix = ed.pl_ix;
+        let chosen = CustomCover {
+            path: ed.path.clone(),
+            crop: ed.part.crop(),
+            filter: ed.filter,
+        };
+        let task = cx.background_executor().spawn({
+            let chosen = chosen.clone();
+            async move { metadata::load_custom_cover(&chosen) }
+        });
+        cx.spawn(async move |this, cx| {
+            let cover = task.await;
+            this.update(cx, |this, cx| {
+                cx.notify();
+                let Some(cover) = cover else {
+                    if let Some(ed) = &mut this.crop_editor {
+                        ed.saving = false;
+                        ed.problem = Some("Couldn't load that image file.".into());
+                    }
+                    return;
+                };
+                this.crop_editor = None;
+                if let Some(pl) = this.library_store.playlists.get_mut(pl_ix) {
+                    pl.image_crop = chosen.crop;
+                    pl.image_filter = chosen.filter;
+                    let mode = PlaylistCoverMode::Image(chosen.path.clone());
+                    this.playlist_custom_covers.insert(chosen, cover);
+                    this.set_playlist_cover_mode(pl_ix, mode, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Follow the pointer while it moves the image or the zoom slider.
+    pub(crate) fn drag_crop(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let dragging = self.dragging;
+        let Some(ed) = self.crop_editor.as_mut().filter(|ed| !ed.saving) else {
+            return;
+        };
+        if dragging == Some(SliderKind::CropZoom) {
+            ed.part
+                .set_zoom(fraction_in(ed.zoom_bounds.get(), position));
+        } else {
+            let (from, (x, y)) = ed.grab;
+            let per_px = ed.part.side / ed.frame_px.get().max(1.);
+            ed.part.move_to((
+                x - f32::from(position.x - from.x) * per_px,
+                y - f32::from(position.y - from.y) * per_px,
+            ));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn render_crop_editor(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let ed = self.crop_editor.as_ref()?;
+        let part = &ed.part;
+
+        let view = window.viewport_size();
+        let stage_w = scaled(520.).min(f32::from(view.width) * 0.9);
+        let stage_h = scaled(400.)
+            .min(f32::from(view.height) - scaled(290.))
+            .max(120.);
+        let frame = (stage_h - scaled(56.)).round();
+        let (side_w, side_h) = ((stage_w - frame) / 2., (stage_h - frame) / 2.);
+        ed.frame_px.set(frame);
+
+        let scale = frame / part.side;
+        let (shown_w, shown_h) = (part.width * scale, part.height * scale);
+        let picture = match ed.filter {
+            ImageFilter::Smooth => {
+                preview_for(&ed.source, shown_w.max(shown_h), window, cx).map(|preview| {
+                    large_art(preview)
+                        .absolute()
+                        .left(px(stage_w / 2. - part.middle.0 * scale))
+                        .top(px(stage_h / 2. - part.middle.1 * scale))
+                        .w(px(shown_w))
+                        .h(px(shown_h))
+                        .object_fit(ObjectFit::Fill)
+                })
+            }
+            ImageFilter::Nearest => {
+                let dpi = window.scale_factor();
+                let view = PixelView {
+                    corner: (
+                        part.middle.0 - stage_w / 2. / scale,
+                        part.middle.1 - stage_h / 2. / scale,
+                    ),
+                    step: 1. / (scale * dpi),
+                    size: (
+                        (stage_w * dpi).round() as u32,
+                        (stage_h * dpi).round() as u32,
+                    ),
+                };
+                Some(
+                    passing_art(ed.pixels_for(view))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
+            }
+        };
+        let shade = || div().absolute().bg(with_alpha(BG, 0.72));
+        let moving = self.dragging == Some(SliderKind::CropMove);
+        let stage = div()
+            .id("crop-stage")
+            .relative()
+            .w(px(stage_w))
+            .h(px(stage_h))
+            .flex_none()
+            .overflow_hidden()
+            .bg(rgb(BG))
+            .map(|d| {
+                if moving {
+                    d.cursor_grabbing()
+                } else {
+                    d.cursor_grab()
+                }
+            })
+            .children(picture)
+            .child(shade().top_0().left_0().w_full().h(px(side_h)))
+            .child(shade().bottom_0().left_0().w_full().h(px(side_h)))
+            .child(shade().top(px(side_h)).left_0().w(px(side_w)).h(px(frame)))
+            .child(shade().top(px(side_h)).right_0().w(px(side_w)).h(px(frame)))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(side_h))
+                    .left(px(side_w))
+                    .size(px(frame))
+                    .border_1()
+                    .border_color(with_alpha(0xffffff, 0.9)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if let Some(ed) = &mut this.crop_editor {
+                        ed.grab = (ev.position, ed.part.middle);
+                    }
+                    this.begin_drag(SliderKind::CropMove, ev.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                let by = f32::from(ev.delta.pixel_delta(px(16.)).y);
+                if let Some(ed) = this.crop_editor.as_mut().filter(|ed| !ed.saving) {
+                    ed.part.resize(ed.part.side / (by * WHEEL_ZOOM).exp());
+                    // A drag goes on from here.
+                    ed.grab.1 = ed.part.middle;
+                    this.dragging = None;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }));
+
+        let can_zoom = part.largest() > part.smallest();
+        let zoom = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .px_5()
+            .pt_3()
+            .text_sm()
+            .child(div().flex_none().child("Zoom"))
+            .child(
+                slider(
+                    "crop-zoom",
+                    part.zoom(),
+                    5.,
+                    can_zoom,
+                    self.dragging == Some(SliderKind::CropZoom),
+                    rgb(TRACK_BG).into(),
+                    ed.zoom_bounds.clone(),
+                )
+                .flex_1()
+                .when(can_zoom, |d| {
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.begin_drag(SliderKind::CropZoom, ev.position, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                }),
+            );
+        let smoothing = toggle("crop-smoothing", ed.filter == ImageFilter::Smooth).on_click(
+            cx.listener(|this, _, _, cx| {
+                if let Some(ed) = this.crop_editor.as_mut().filter(|ed| !ed.saving) {
+                    ed.filter = match ed.filter {
+                        ImageFilter::Smooth => ImageFilter::Nearest,
+                        ImageFilter::Nearest => ImageFilter::Smooth,
+                    };
+                    cx.notify();
+                }
+            }),
+        );
+        let smoothing = div().px_5().pt_1p5().child(row(
+            "Image smoothing",
+            "Turn off to keep pixel art sharp.",
+            smoothing,
+        ));
+
+        let (note, note_color): (SharedString, u32) = match &ed.problem {
+            Some(problem) => (problem.clone(), ERROR),
+            None => ("Drag to move, scroll to zoom.".into(), MUTED),
+        };
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_5()
+            .py_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(rgb(note_color))
+                    .child(note),
+            )
+            .child(
+                action_btn("crop-cancel", None, "Cancel", false)
+                    .flex_none()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_crop_editor(cx))),
+            )
+            .child(
+                action_btn("crop-save", None, "Save", true)
+                    .flex_none()
+                    .when(ed.saving, |d| d.opacity(0.45))
+                    .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx))),
+            );
+
+        let card = div()
+            .id("crop-card")
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .rounded(px(CORNER))
+            .shadow_lg()
+            .text_color(rgb(TEXT))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .child(
+                div()
+                    .w(px(stage_w))
+                    .px_5()
+                    .py_4()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Edit image"),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child(file_title(&ed.path)),
+                            ),
+                    )
+                    .child(
+                        pill("crop-new-image", "New image…", false).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                if let Some(ed) = this.crop_editor.as_ref().filter(|ed| !ed.saving)
+                                {
+                                    this.prompt_playlist_cover_image(ed.pl_ix, cx);
+                                }
+                            },
+                        )),
+                    ),
+            )
+            .child(stage)
+            .child(zoom)
+            .child(smoothing)
+            .child(footer);
+
+        Some(
+            deferred(
+                div()
+                    .id("crop-backdrop")
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(relative(1.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(with_alpha(0x000000, 0.55))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_crop_editor(cx)),
+                    )
+                    .child(card),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+}
+
+/// The smallest copy of the image that's sharp at `shown_px`. Until that one
+/// is decoded, any that is.
+fn preview_for(
+    source: &CropSource,
+    shown_px: f32,
+    window: &mut Window,
+    cx: &mut Context<MusicPlayer>,
+) -> Option<Arc<gpui::Image>> {
+    let wanted = shown_px * window.scale_factor();
+    let mut best = None;
+    // Largest first.
+    for (longest, image) in &source.previews {
+        if prepare_large_art(image, window, cx) && (best.is_none() || *longest as f32 >= wanted) {
+            best = Some(image.clone());
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_untouched_image_is_not_cropped() {
+        for size in [(800, 600), (601, 1000), (500, 500), (30, 20)] {
+            assert_eq!(Part::new(size, None).crop(), None, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_saved_crop_opens_the_same() {
+        let crop = CropSquare {
+            x: 13,
+            y: 41,
+            side: 333,
+        };
+        assert_eq!(Part::new((801, 600), Some(crop)).crop(), Some(crop));
+    }
+
+    #[test]
+    fn the_part_never_leaves_the_image() {
+        let mut part = Part::new((800, 600), None);
+        part.move_to((-500., 9000.));
+        assert_eq!(part.middle, (300., 300.));
+        part.set_zoom(1.);
+        assert_eq!(part.side, 75.);
+        part.move_to((9000., 9000.));
+        let crop = part.crop().unwrap();
+        assert_eq!((crop.x + crop.side, crop.y + crop.side), (800, 600));
+        // Zooming out from a corner pushes it back inside.
+        part.set_zoom(0.);
+        assert_eq!(part.middle, (500., 300.));
+    }
+
+    #[test]
+    fn the_pixel_view_lines_up_with_the_image() {
+        let full = RgbaImage::from_fn(4, 4, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        // Two pixels outside on the left and top, at three times the size.
+        let view = PixelView {
+            corner: (-2., -2.),
+            step: 1. / 3.,
+            size: (24, 24),
+        };
+        let drawn = view.draw(&full);
+        assert_eq!(drawn.get_pixel(5, 10).0[3], 0);
+        assert_eq!(drawn.get_pixel(6, 6).0, [0, 0, 0, 255]);
+        assert_eq!(drawn.get_pixel(17, 11).0, [3, 1, 0, 255]);
+        assert_eq!(drawn.get_pixel(18, 11).0[3], 0);
+    }
+
+    #[test]
+    fn zoom_round_trips_and_small_images_have_none() {
+        let mut part = Part::new((800, 600), None);
+        part.set_zoom(0.4);
+        assert!((part.zoom() - 0.4).abs() < 1e-4);
+        let mut tiny = Part::new((16, 12), None);
+        tiny.set_zoom(1.);
+        assert_eq!((tiny.zoom(), tiny.side), (0., 12.));
+    }
+}

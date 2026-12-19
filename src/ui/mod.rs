@@ -4,6 +4,7 @@ mod albums;
 mod artists;
 pub mod color_picker;
 mod context_menu;
+pub mod crop_editor;
 pub mod decoded_images;
 pub mod full_view;
 pub mod icons;

@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AsyncApp, ClipboardItem, Context, Div, Hsla, Image, Keystroke, MouseButton,
-    MouseDownEvent, ObjectFit, PathPromptOptions, ScrollEvent, SharedString, WeakEntity, deferred,
-    div, point, prelude::*, px, relative, rgb,
+    AnyElement, AsyncApp, ClipboardItem, Context, Div, ExternalPaths, Hsla, Image, Keystroke,
+    MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, ScrollEvent, SharedString,
+    WeakEntity, deferred, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -164,7 +164,7 @@ const COVER_SIZE: f32 = 215.;
 impl MusicPlayer {
     /// A dialog that takes over the keyboard shortcuts is open.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.info_modal.is_some() || self.tag_editor.is_some()
+        self.info_modal.is_some() || self.tag_editor.is_some() || self.crop_editor.is_some()
     }
 
     // ---------- opening and closing ----------
@@ -860,6 +860,11 @@ impl MusicPlayer {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.request_close_tag_editor(cx)),
                     )
+                    .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+                        if let Some(image) = dropped.paths().first() {
+                            this.use_cover_file(image.clone(), cx);
+                        }
+                    }))
                     .child(card),
             )
             .with_priority(2)

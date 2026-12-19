@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use gpui::{
-    Context, DragMoveEvent, ExternalPaths, Hsla, MouseButton, MouseMoveEvent, NavigationDirection,
-    Window, WindowBounds, div, prelude::*, px, rgb,
+    Context, DispatchPhase, DragMoveEvent, ExternalPaths, Hsla, MouseButton, MouseMoveEvent,
+    NavigationDirection, Window, WindowBounds, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -158,7 +158,11 @@ impl Render for MusicPlayer {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
-                if !this.show_settings && this.tag_editor.is_none() && this.active_input.is_none() {
+                if !this.show_settings
+                    && this.tag_editor.is_none()
+                    && this.crop_editor.is_none()
+                    && this.active_input.is_none()
+                {
                     this.toggle_track_info_current(cx);
                 }
             }))
@@ -177,6 +181,10 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                if this.crop_editor.is_some() {
+                    this.close_crop_editor(cx);
+                    return;
+                }
                 if this.tag_editor.is_some() {
                     this.request_close_tag_editor(cx);
                     return;
@@ -204,7 +212,7 @@ impl Render for MusicPlayer {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                if this.tag_editor.is_none() {
+                if this.tag_editor.is_none() && this.crop_editor.is_none() {
                     this.toggle_settings(cx);
                 }
             }))
@@ -284,24 +292,13 @@ impl Render for MusicPlayer {
             )
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
                 this.external_drag_over = false;
-                if this.tag_editor.is_some() {
-                    if let Some(image) = dropped.paths().first() {
-                        this.use_cover_file(image.clone(), cx);
-                    }
-                } else {
-                    this.ingest_user_paths(dropped.paths().to_vec(), cx);
-                }
+                this.ingest_user_paths(dropped.paths().to_vec(), cx);
             }))
-            // Slider drag + seek hover tracking
+            .child(self.track_drags(cx))
+            // Seek hover tracking
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 this.note_pointer(ev.position);
-                if this.dragging.is_some() {
-                    if ev.pressed_button == Some(MouseButton::Left) {
-                        this.update_drag(ev.position, cx);
-                    } else {
-                        this.end_drag(cx);
-                    }
-                } else {
+                if this.dragging.is_none() {
                     let sb = this.seek_bounds.get();
                     let new_hover = if this.can_seek() && sb.contains(&ev.position) {
                         Some(fraction_in(sb, ev.position))
@@ -375,7 +372,7 @@ impl Render for MusicPlayer {
                 })
                 .child(self.render_player_bar(cx))
             })
-            .when(self.external_drag_over && self.tag_editor.is_none(), |d| {
+            .when(self.external_drag_over && !self.dialog_open(), |d| {
                 d.child(
                     div()
                         .absolute()
@@ -404,8 +401,42 @@ impl Render for MusicPlayer {
             .children(self.render_context_menu(cx))
             .children(self.render_track_info(cx))
             .children(self.render_tag_editor(cx))
+            .children(self.render_crop_editor(window, cx))
             .children(self.render_settings(cx));
         self.decoded_images.dispatch_pending(cx);
         out
+    }
+}
+
+impl MusicPlayer {
+    /// Follow the pointer during a drag, wherever it goes. An open dialog
+    /// keeps the pointer from everything under it, so this listens to the
+    /// window itself.
+    fn track_drags(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let player = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    player
+                        .update(cx, |this, cx| {
+                            if this.dragging.is_none() {
+                                return;
+                            }
+                            if ev.pressed_button == Some(MouseButton::Left) {
+                                this.update_drag(ev.position, cx);
+                            } else {
+                                this.end_drag(cx);
+                            }
+                        })
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 }

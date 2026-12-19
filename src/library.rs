@@ -288,6 +288,48 @@ pub enum PlaylistCoverMode {
     Image(PathBuf),
 }
 
+/// A square part of an image, in its pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CropSquare {
+    pub x: u32,
+    pub y: u32,
+    pub side: u32,
+}
+
+impl CropSquare {
+    /// The largest one in the middle.
+    pub fn centered(width: u32, height: u32) -> Self {
+        let side = width.min(height);
+        Self {
+            x: (width - side) / 2,
+            y: (height - side) / 2,
+            side,
+        }
+    }
+
+    /// Moved and shrunk as needed to fit an image this large. The file may
+    /// have been replaced by a smaller one.
+    pub fn within(self, width: u32, height: u32) -> Self {
+        let side = self.side.max(1).min(width).min(height);
+        Self {
+            x: self.x.min(width - side),
+            y: self.y.min(height - side),
+            side,
+        }
+    }
+}
+
+/// How an image is made larger or smaller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ImageFilter {
+    /// Lanczos, both ways.
+    #[default]
+    Smooth,
+    /// Keeps the hard edges of pixel art.
+    Nearest,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserPlaylist {
@@ -295,11 +337,36 @@ pub struct UserPlaylist {
     pub icon: PlaylistIcon,
     pub gradient: PlaylistGradient,
     pub cover_mode: PlaylistCoverMode,
+    /// The part of a [`PlaylistCoverMode::Image`] to show, if not its middle.
+    pub image_crop: Option<CropSquare>,
+    pub image_filter: ImageFilter,
     /// In the order the user put them.
     pub tracks: Vec<PathBuf>,
     /// The column to show and play them by, instead of in their own order.
     pub sort: Option<SongSort>,
     pub sort_descending: bool,
+}
+
+/// An image file, and how to show it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CustomCover {
+    pub path: PathBuf,
+    /// The part to show, if not its middle.
+    pub crop: Option<CropSquare>,
+    pub filter: ImageFilter,
+}
+
+impl UserPlaylist {
+    pub fn custom_cover(&self) -> Option<CustomCover> {
+        match &self.cover_mode {
+            PlaylistCoverMode::Image(path) => Some(CustomCover {
+                path: path.clone(),
+                crop: self.image_crop,
+                filter: self.image_filter,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// Everything persisted in `library.json`.
@@ -885,6 +952,12 @@ mod tests {
             icon: PlaylistIcon::Flame,
             gradient: PlaylistGradient::Sunset,
             cover_mode: PlaylistCoverMode::Grid,
+            image_crop: Some(CropSquare {
+                x: 1,
+                y: 2,
+                side: 3,
+            }),
+            image_filter: ImageFilter::Nearest,
             tracks: paths,
             sort: Some(SongSort::Artist),
             sort_descending: true,

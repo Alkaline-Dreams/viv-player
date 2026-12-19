@@ -193,7 +193,6 @@ impl MusicPlayer {
         cx: &mut Context<Self>,
     ) -> Div {
         let p = palette();
-        let cover_mode = playlist.cover_mode.clone();
         let picking_cover = self.picking_playlist_icon == Some(pl_ix);
 
         let count = cached.total_count;
@@ -219,10 +218,9 @@ impl MusicPlayer {
             .get(pl_ix)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let custom_img = match &cover_mode {
-            PlaylistCoverMode::Image(path) => self.playlist_custom_covers.get(path).cloned(),
-            _ => None,
-        };
+        let custom_img = playlist
+            .custom_cover()
+            .and_then(|cover| self.playlist_custom_covers.get(&cover).cloned());
 
         let cover_tile = div()
             .id("pl-hero-icon-tile")
@@ -462,7 +460,7 @@ impl MusicPlayer {
                                 pill(
                                     "pl-mode-image",
                                     if custom_image_name.is_some() {
-                                        "Change image…"
+                                        "Edit Image…"
                                     } else {
                                         "Image…"
                                     },
@@ -470,7 +468,7 @@ impl MusicPlayer {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        this.prompt_playlist_cover_image(pl_ix, cx);
+                                        this.edit_playlist_image(pl_ix, cx);
                                     },
                                 )),
                             ),

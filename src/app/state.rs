@@ -85,6 +85,9 @@ pub(crate) enum SliderKind {
     Volume,
     ColorSv,
     ColorHue,
+    /// Moving the image in the crop window.
+    CropMove,
+    CropZoom,
     /// Dragging the sidebar's right edge.
     Sidebar,
     /// Sliding a song table sideways by its header.
