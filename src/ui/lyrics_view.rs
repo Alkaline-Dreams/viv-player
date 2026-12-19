@@ -1,14 +1,17 @@
 //! The Lyrics page.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, Context, Div, Image, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
+    AnyElement, App, Context, Div, Image, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
     canvas, div, prelude::*, px, relative,
 };
 
 use crate::{
-    app::MusicPlayer,
+    app::{MusicPlayer, ShownSong},
     lyrics::{
         LoadedLyrics, Lyrics, anim,
         sweep::{self, EdgeFade},
@@ -16,7 +19,7 @@ use crate::{
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, ui_scale, with_alpha},
     ui::{
-        decoded_images::large_art,
+        decoded_images::{large_art, prepare_large_art},
         icons::{Icon, icon_tinted},
     },
 };
@@ -83,7 +86,46 @@ pub(crate) const STACK_NAMES_AT: f32 = 1.2;
 /// Any less and the tails of letters like y and g are cut off.
 pub(crate) const NAME_LINE_HEIGHT: f32 = 1.4;
 
+/// Longest the previous song stays up while the next one loads.
+const LONGEST_WAIT: Duration = Duration::from_millis(500);
+
 impl MusicPlayer {
+    /// Pick the song to show: the playing one once its lyrics and large cover
+    /// are ready. If that takes long, its small cover for now.
+    pub(crate) fn step_shown_song(&mut self, window: &mut Window, cx: &mut App) {
+        let track = self.current.and_then(|ix| self.tracks.get(ix));
+        let Some(track) = track.filter(|_| self.lyrics_showing()) else {
+            self.shown_song = None;
+            self.song_wait = None;
+            return;
+        };
+        let meta = self.meta.as_ref();
+        let has_lyrics = match (meta, &self.shown_song) {
+            (Some(meta), _) => meta.lyrics.is_some(),
+            (None, Some(shown)) => shown.has_lyrics,
+            (None, None) => true,
+        };
+        // The page shows the lyrics alone.
+        let cover_hidden = has_lyrics && !self.full_view.open;
+        let ready = meta.filter(|meta| match &meta.large_art {
+            Some(cover) if !cover_hidden => prepare_large_art(cover, window, cx),
+            _ => true,
+        });
+        if ready.is_some() {
+            self.song_wait = None;
+        } else if self.song_wait.get_or_insert_with(Instant::now).elapsed() < LONGEST_WAIT {
+            return;
+        }
+        self.shown_song = Some(ShownSong {
+            track: track.clone(),
+            cover: match ready {
+                Some(meta) => meta.large_art.clone(),
+                None => track.thumb.clone(),
+            },
+            has_lyrics,
+        });
+    }
+
     pub(crate) fn render_lyrics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let backdrop = self.lyrics_bg.render();
         let wrap = |content: AnyElement| {
@@ -110,12 +152,12 @@ impl MusicPlayer {
                     .into_any_element(),
             );
         }
-        let Some(meta) = &self.meta else {
-            // Only for a moment, so a message would just flash by.
-            return wrap(div().into_any_element());
-        };
-        let Some(loaded) = &meta.lyrics else {
-            return wrap(self.render_now_playing(meta.large_art.clone(), window));
+        let Some(loaded) = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref()) else {
+            return wrap(match &self.shown_song {
+                Some(song) if !song.has_lyrics => self.render_now_playing(song, window),
+                // Only for a moment, so a message would just flash by.
+                _ => div().into_any_element(),
+            });
         };
 
         let content = div()
@@ -283,15 +325,9 @@ impl MusicPlayer {
 
     /// The cover with the song's title, artist and album to its right, or under
     /// it in a tall window. For songs without lyrics.
-    pub(crate) fn render_now_playing(
-        &self,
-        cover: Option<Arc<Image>>,
-        window: &Window,
-    ) -> AnyElement {
+    fn render_now_playing(&self, song: &ShownSong, window: &Window) -> AnyElement {
+        let track = &song.track;
         let view = self.lyrics_bg.view_size();
-        let Some(track) = self.current.and_then(|ix| self.tracks.get(ix)) else {
-            return div().into_any_element();
-        };
         let scale = ui_scale();
         let margin = (40. * scale).round();
         let gap = (36. * scale).round();
@@ -312,9 +348,9 @@ impl MusicPlayer {
         let line_gap = (detail_size * 0.2).round();
         let (title_lines, detail_lines) = if stacked { (2, 1) } else { (4, 2) };
         // Under the cover, they need their height kept free.
+        let names_h =
+            2. * title_size * NAME_LINE_HEIGHT + 2. * (detail_size * NAME_LINE_HEIGHT + line_gap);
         let side = if stacked {
-            let names_h = 2. * title_size * NAME_LINE_HEIGHT
-                + 2. * (detail_size * NAME_LINE_HEIGHT + line_gap);
             side.min(room_h - gap - names_h)
         } else {
             side
@@ -334,7 +370,14 @@ impl MusicPlayer {
             })
         };
         let names = div()
-            .max_w(px(if stacked { room_w } else { room_w - side }))
+            // The same for every song, so that the cover stays where it is.
+            .map(|d| {
+                if stacked {
+                    d.w(px(room_w)).h(px(names_h))
+                } else {
+                    d.w(px((room_w - side).min(side)))
+                }
+            })
             .flex()
             .flex_col()
             .gap(px(line_gap))
@@ -360,7 +403,7 @@ impl MusicPlayer {
             .items_center()
             .justify_center()
             .gap(px(gap))
-            .child(cover_square(cover, side))
+            .child(cover_square(song.cover.clone(), side))
             .child(names)
             .into_any_element()
     }

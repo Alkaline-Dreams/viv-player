@@ -226,7 +226,7 @@ impl MusicPlayer {
             .into_any_element()
     }
 
-    /// Virtualized track list used by    /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
+    /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
     pub(crate) fn render_library_track_list(
         &self,
         indices: Vec<usize>,

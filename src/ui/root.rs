@@ -69,6 +69,7 @@ impl Render for MusicPlayer {
         }
         self.ensure_view_cache();
         self.sync_selection();
+        self.step_shown_song(window, cx);
         self.step_lyrics(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);

@@ -106,6 +106,9 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
     }
 }
 
+/// Height of a slider, which can be grabbed a little above and below its track.
+pub(crate) const SLIDER_HEIGHT: f32 = 22.;
+
 pub(crate) fn slider(
     id: &'static str,
     fraction: f32,
@@ -115,14 +118,13 @@ pub(crate) fn slider(
     track: Hsla,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 ) -> Stateful<Div> {
-    const HIT_HEIGHT: f32 = 22.;
     let thumb = if active { 17. } else { 15. };
     let fraction = fraction.clamp(0.0, 1.0);
 
     div()
         .id(id)
         .relative()
-        .h(px(HIT_HEIGHT))
+        .h(px(SLIDER_HEIGHT))
         .flex()
         .items_center()
         .when(enabled, gpui::Styled::cursor_pointer)
@@ -145,7 +147,7 @@ pub(crate) fn slider(
                 div()
                     .absolute()
                     .left(relative(fraction))
-                    .top(px((HIT_HEIGHT - thumb) / 2.))
+                    .top(px((SLIDER_HEIGHT - thumb) / 2.))
                     .ml(px(-thumb / 2.))
                     .size(px(thumb))
                     .rounded_full()

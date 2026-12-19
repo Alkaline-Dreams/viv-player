@@ -15,7 +15,7 @@ use crate::{
     ui::{
         icons::{Icon, icon_tinted},
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square},
-        widgets::TextTooltip,
+        widgets::{SLIDER_HEIGHT, TextTooltip},
     },
 };
 
@@ -52,7 +52,7 @@ impl MusicPlayer {
     }
 
     fn render_full_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(track) = self.current.and_then(|ix| self.tracks.get(ix)) else {
+        let Some(current) = self.current.and_then(|ix| self.tracks.get(ix)) else {
             return div()
                 .relative()
                 .flex_1()
@@ -63,14 +63,16 @@ impl MusicPlayer {
                 .child("Nothing playing")
                 .into_any_element();
         };
-        // The small cover fills in for the moment the large one takes to load.
-        let cover = match &self.meta {
-            Some(meta) => meta.large_art.clone(),
-            None => track.thumb.clone(),
+        let Some(shown) = &self.shown_song else {
+            // Only for a moment, just after opening.
+            return div().into_any_element();
         };
-        let lyrics = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref());
-        // Until it's known, assume there are some.
-        let has_lyrics = self.meta.is_none() || lyrics.is_some();
+        let (track, cover) = (&shown.track, &shown.cover);
+        let lyrics = self
+            .meta
+            .as_ref()
+            .filter(|_| track.id == current.id)
+            .and_then(|meta| meta.lyrics.as_ref());
 
         let screen = window.viewport_size();
         let (w, h) = (f32::from(screen.width), f32::from(screen.height));
@@ -95,67 +97,60 @@ impl MusicPlayer {
             .mx_auto()
             .px(px(margin))
             .flex();
-        // The cover with the player under it, and `names` in between if any.
-        let cover_and_player = |side: f32, names: Option<Div>, cx: &mut Context<Self>| {
-            div()
-                .flex_none()
-                .w(px(side))
-                .flex()
-                .flex_col()
-                .gap(px((side * 0.04).round()))
-                .child(cover_square(cover.clone(), side))
-                .children(names)
-                .child(self.render_full_player(side, cx))
-        };
 
-        match (tall, has_lyrics) {
-            (false, true) => {
-                let side = (w * 0.36).min(h * 0.55).min(max_side).floor();
-                let names = song_names(track, side * 0.065);
-                page.child(
+        // The cover is in the same place for every song, whether or not there
+        // are lyrics and however long the names are.
+        if tall {
+            // The cover, names and player along the top, then the lyrics.
+            let side = (w * 0.3).min(h * 0.25).min(max_side).floor();
+            page.flex_col()
+                .pt(px(margin))
+                .gap(px((margin * 0.5).round()))
+                .child(
                     div()
-                        .flex_1()
                         .flex()
+                        .flex_none()
+                        .h(px(side))
                         .items_center()
-                        .justify_center()
-                        .child(cover_and_player(side, Some(names), cx)),
+                        .gap(px((margin * 0.6).round()))
+                        .child(cover_square(cover.clone(), side))
+                        .child(song_names(track, name_sizes(side * 0.15)).flex_1()),
                 )
-                .child(lyrics)
-            }
-            (false, false) => {
-                let side = (w * 0.45).min(h * 0.66).min(max_side).floor();
-                page.items_center()
+                .child(self.render_full_player(w - 2. * margin, cx))
+                // Line the text up with the cover above it.
+                .child(lyrics.ml(px(-2.5 * BASE_REM * ui_scale())))
+        } else {
+            let side = (w * 0.36).min(h * 0.55).min(max_side).floor();
+            let gap = (side * 0.04).round();
+            let sizes = name_sizes(side * 0.065);
+            // Room for one line each. A longer title reaches further down.
+            let names_h = (sizes.0 + 2. * sizes.1) * NAME_LINE_HEIGHT;
+            page.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
                     .justify_center()
-                    .gap(px(margin))
-                    .child(cover_and_player(side, None, cx))
-                    .child(song_names(track, side * 0.075))
-            }
-            (true, true) => {
-                // The cover, names and player along the top, then the lyrics.
-                let side = (w * 0.3).min(h * 0.25).min(max_side).floor();
-                page.flex_col()
-                    .pt(px(margin))
-                    .gap(px((margin * 0.5).round()))
+                    .gap(px(gap))
+                    .child(cover_square(cover.clone(), side))
                     .child(
                         div()
-                            .flex()
                             .flex_none()
-                            .items_center()
-                            .gap(px((margin * 0.6).round()))
-                            .child(cover_square(cover.clone(), side))
-                            .child(song_names(track, side * 0.15).flex_1()),
-                    )
-                    .child(self.render_full_player(w - 2. * margin, cx))
-                    // Line the text up with the cover above it.
-                    .child(lyrics.ml(px(-2.5 * BASE_REM * ui_scale())))
-            }
-            (true, false) => {
-                let side = (w - 2. * margin).min(h * 0.6).min(max_side).floor();
-                let names = song_names(track, side * 0.065).text_center();
-                page.items_center()
-                    .justify_center()
-                    .child(cover_and_player(side, Some(names), cx))
-            }
+                            .w(px(side))
+                            .h(px((names_h + gap + player_height(side)).round()))
+                            .flex()
+                            .flex_col()
+                            .gap(px(gap))
+                            .child(
+                                song_names(track, sizes)
+                                    .flex_none()
+                                    .min_h(px(names_h.round())),
+                            )
+                            .child(self.render_full_player(side, cx)),
+                    ),
+            )
+            .child(lyrics)
         }
         .into_any_element()
     }
@@ -163,7 +158,7 @@ impl MusicPlayer {
     /// The seek bar with the times and buttons under it, `width` wide.
     fn render_full_player(&self, width: f32, cx: &mut Context<Self>) -> Div {
         // Grows with the cover.
-        let size = |v: f32| (v * (width / 560.).clamp(0.7, 1.4)).round();
+        let size = |v: f32| player_size(v, width);
         let (seek_bar, left_time, right_time) =
             self.render_seek_bar(size(6.), with_alpha(0xffffff, 0.25), cx);
         let accent = palette().accent;
@@ -198,7 +193,7 @@ impl MusicPlayer {
                 div()
                     .flex()
                     .justify_between()
-                    .text_size(px(size(17.).max(14.)))
+                    .text_size(px(times_size(width)))
                     .line_height(relative(NAME_LINE_HEIGHT))
                     .text_color(with_alpha(TEXT, 0.75))
                     .child(left_time)
@@ -228,7 +223,7 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
                     )
                     .child(
-                        glass_button("play", play_icon, size(84.), with_alpha(TEXT, 1.))
+                        glass_button("play", play_icon, size(PLAY_BUTTON), with_alpha(TEXT, 1.))
                             .tooltip(tip(play_tip))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                     )
@@ -246,6 +241,29 @@ impl MusicPlayer {
     }
 }
 
+const PLAY_BUTTON: f32 = 84.;
+
+/// `v` scaled to a full-screen player `width` wide.
+fn player_size(v: f32, width: f32) -> f32 {
+    (v * (width / 560.).clamp(0.7, 1.4)).round()
+}
+
+/// Text size of the times under the seek bar.
+fn times_size(width: f32) -> f32 {
+    player_size(17., width).max(14.)
+}
+
+/// Height of a full-screen player `width` wide.
+fn player_height(width: f32) -> f32 {
+    SLIDER_HEIGHT + times_size(width) * NAME_LINE_HEIGHT + player_size(PLAY_BUTTON, width)
+}
+
+/// Text sizes of the title, and of the artist and album under it.
+fn name_sizes(title_size: f32) -> (f32, f32) {
+    let title_size = title_size.clamp(20., 56.).round();
+    (title_size, (title_size * 0.62).max(16.).round())
+}
+
 /// A button that lets the moving background through.
 fn glass_button(id: &'static str, glyph: Icon, size: f32, color: Hsla) -> Stateful<Div> {
     div()
@@ -260,14 +278,13 @@ fn glass_button(id: &'static str, glyph: Icon, size: f32, color: Hsla) -> Statef
         .hover(|s| s.bg(with_alpha(0xffffff, 0.12)))
         .child(icon_tinted(glyph, (size * 0.55).round(), color))
 }
+
 /// Title, artist and album under each other.
-fn song_names(track: &Track, title_size: f32) -> Div {
-    let title_size = title_size.clamp(20., 56.).round();
-    let detail_size = (title_size * 0.62).max(16.).round();
+fn song_names(track: &Track, (title_size, detail_size): (f32, f32)) -> Div {
     let detail = |text: &Option<SharedString>, alpha: f32| {
         text.clone().map(|text| {
             div()
-                .line_clamp(2)
+                .truncate()
                 .text_size(px(detail_size))
                 .line_height(relative(NAME_LINE_HEIGHT))
                 .text_color(with_alpha(TEXT, alpha))

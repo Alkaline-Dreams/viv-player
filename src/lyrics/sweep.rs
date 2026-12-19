@@ -255,7 +255,7 @@ pub fn paint_lit(
     }
 }
 
-/// Width of each wrapped row of/// Width of each wrapped row of a shaped line, in pixels.
+/// Width of each wrapped row of a shaped line, in pixels.
 fn row_widths(line: &WrappedLine) -> Vec<f32> {
     let layout = &line.unwrapped_layout;
     // Each wrap boundary is the glyph that starts the next row.

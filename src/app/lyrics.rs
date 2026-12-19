@@ -39,6 +39,8 @@ impl MusicPlayer {
     pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {
         self.full_view.open = !self.full_view.open;
         self.full_view.pointer = None;
+        self.shown_song = None;
+        self.song_wait = None;
         self.context_menu = None;
         self.lyrics_sync_open = false;
         self.update_lyric_line();

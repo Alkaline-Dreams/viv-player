@@ -11,7 +11,7 @@
 
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
-use gpui::{App, Image, Img, img};
+use gpui::{App, Image, Img, Window, img};
 
 /// How many decoded covers to keep. Comfortably more than fit on screen at
 /// once (so nothing visible is ever dropped), ~25 MB at 192px.
@@ -20,8 +20,8 @@ pub const MAX_DECODED: usize = 180;
 thread_local! {
     /// Covers drawn since the last [`DecodedImages::collect`].
     static DRAWN: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
-    /// The same, for the one drawn with [large_art].
-    static DRAWN_LARGE: RefCell<Option<Arc<Image>>> = const { RefCell::new(None) };
+    /// The same, for those drawn with [large_art] or about to be.
+    static DRAWN_LARGE: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// An image element for cover art; use this instead of `img()` for any
@@ -34,8 +34,15 @@ pub fn art(image: Arc<Image>) -> Img {
 /// Like [`art`], for a cover that fills the view. These take megabytes, so one
 /// is forgotten as soon as it's off screen.
 pub fn large_art(image: Arc<Image>) -> Img {
-    DRAWN_LARGE.with(|d| d.replace(Some(image.clone())));
+    DRAWN_LARGE.with(|d| d.borrow_mut().push(image.clone()));
     img(image)
+}
+
+/// Decode a cover that [`large_art`] will draw soon. Returns whether it's
+/// done; until then it would draw as nothing.
+pub fn prepare_large_art(image: &Arc<Image>, window: &mut Window, cx: &mut App) -> bool {
+    DRAWN_LARGE.with(|d| d.borrow_mut().push(image.clone()));
+    image.clone().use_render_image(window, cx).is_some()
 }
 
 /// Least-recently-drawn tracking of decoded covers.
@@ -44,8 +51,8 @@ pub struct DecodedImages {
     max: usize,
     /// Image id -> (the image, tick it was last drawn).
     recent: HashMap<u64, (Arc<Image>, u64)>,
-    /// The large cover on screen.
-    large: Option<Arc<Image>>,
+    /// The large covers on screen.
+    large: Vec<Arc<Image>>,
 }
 
 impl DecodedImages {
@@ -54,7 +61,7 @@ impl DecodedImages {
             tick: 0,
             max,
             recent: HashMap::new(),
-            large: None,
+            large: Vec::new(),
         }
     }
 
@@ -90,18 +97,19 @@ impl DecodedImages {
             image.remove_asset(cx);
         }
         let large = DRAWN_LARGE.with(RefCell::take);
-        if let Some(gone) = self.note_large(large) {
+        for gone in self.note_large(large) {
             gone.remove_asset(cx);
         }
     }
 
-    /// Record the large cover the last frame drew, if any, and return the one
-    /// to forget.
-    fn note_large(&mut self, drawn: Option<Arc<Image>>) -> Option<Arc<Image>> {
-        let shown = drawn.as_ref().map(|i| i.id);
-        let before = std::mem::replace(&mut self.large, drawn)?;
+    /// Record the large covers the last frame used and return those to forget.
+    fn note_large(&mut self, drawn: Vec<Arc<Image>>) -> Vec<Arc<Image>> {
+        let mut gone = std::mem::replace(&mut self.large, drawn);
         // A small cover can be the same image, and still in use elsewhere.
-        (shown != Some(before.id) && !self.recent.contains_key(&before.id)).then_some(before)
+        gone.retain(|image| {
+            self.large.iter().all(|i| i.id != image.id) && !self.recent.contains_key(&image.id)
+        });
+        gone
     }
 
     #[cfg(test)]
@@ -147,10 +155,15 @@ mod tests {
     #[test]
     fn large_covers_are_forgotten_once_off_screen() {
         let mut d = DecodedImages::new(3);
-        assert!(d.note_large(Some(image(1))).is_none());
-        assert!(d.note_large(Some(image(1))).is_none());
-        assert_eq!(d.note_large(Some(image(2))).unwrap().id, image(1).id);
-        assert_eq!(d.note_large(None).unwrap().id, image(2).id);
-        assert!(d.note_large(None).is_none());
+        let mut forgotten = |drawn: &[u8]| -> Vec<u64> {
+            let drawn = drawn.iter().map(|&n| image(n)).collect();
+            d.note_large(drawn).iter().map(|i| i.id).collect()
+        };
+        assert!(forgotten(&[1]).is_empty());
+        // The next one is decoded while the first is still showing.
+        assert!(forgotten(&[1, 2]).is_empty());
+        assert_eq!(forgotten(&[2]), [image(1).id]);
+        assert_eq!(forgotten(&[]), [image(2).id]);
+        assert!(forgotten(&[]).is_empty());
     }
 }

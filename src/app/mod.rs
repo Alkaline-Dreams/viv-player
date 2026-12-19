@@ -157,6 +157,10 @@ pub(crate) struct MusicPlayer {
     /// The moving background of the Lyrics view.
     pub(crate) lyrics_bg: LyricsBgState,
     pub(crate) full_view: FullView,
+    pub(crate) shown_song: Option<ShownSong>,
+    /// When the wait for the playing song's lyrics and cover began, if they
+    /// aren't ready.
+    pub(crate) song_wait: Option<Instant>,
 
     // ---- play order ----
     pub(crate) queue_source: QueueSource,
@@ -194,6 +198,15 @@ pub(crate) struct FullView {
     /// Where the pointer is, and when it last moved. The way out shows for a
     /// while after that.
     pub(crate) pointer: Option<(Point<Pixels>, Instant)>,
+}
+
+/// The song that the Lyrics page and full-screen view show. Trails the playing
+/// one for the moment that takes to load, so everything changes at once.
+pub(crate) struct ShownSong {
+    pub(crate) track: Track,
+    pub(crate) cover: Option<Arc<gpui::Image>>,
+    /// Assumed until it's known.
+    pub(crate) has_lyrics: bool,
 }
 
 impl Drop for MusicPlayer {
@@ -331,6 +344,8 @@ impl MusicPlayer {
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
             full_view: FullView::default(),
+            shown_song: None,
+            song_wait: None,
             queue_source: QueueSource::default(),
             shuffle: settings.shuffle,
             repeat: settings.repeat,

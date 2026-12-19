@@ -161,6 +161,7 @@ impl MusicPlayer {
         let resume_pos = self.restored_resume_pos.take().filter(|_| same_track);
         if !same_track {
             self.meta = None;
+            self.song_wait = None;
         }
         let same_track = self.meta.is_some();
         self.current = Some(0);
