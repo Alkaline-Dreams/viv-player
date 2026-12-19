@@ -20,6 +20,8 @@ pub const MAX_DECODED: usize = 180;
 thread_local! {
     /// Covers drawn since the last [`DecodedImages::collect`].
     static DRAWN: RefCell<Vec<Arc<Image>>> = const { RefCell::new(Vec::new()) };
+    /// The same, for the one drawn with [large_art].
+    static DRAWN_LARGE: RefCell<Option<Arc<Image>>> = const { RefCell::new(None) };
 }
 
 /// An image element for cover art; use this instead of `img()` for any
@@ -29,12 +31,21 @@ pub fn art(image: Arc<Image>) -> Img {
     img(image)
 }
 
+/// Like [`art`], for a cover that fills the view. These take megabytes, so one
+/// is forgotten as soon as it's off screen.
+pub fn large_art(image: Arc<Image>) -> Img {
+    DRAWN_LARGE.with(|d| d.replace(Some(image.clone())));
+    img(image)
+}
+
 /// Least-recently-drawn tracking of decoded covers.
 pub struct DecodedImages {
     tick: u64,
     max: usize,
     /// Image id -> (the image, tick it was last drawn).
     recent: HashMap<u64, (Arc<Image>, u64)>,
+    /// The large cover on screen.
+    large: Option<Arc<Image>>,
 }
 
 impl DecodedImages {
@@ -43,6 +54,7 @@ impl DecodedImages {
             tick: 0,
             max,
             recent: HashMap::new(),
+            large: None,
         }
     }
 
@@ -77,6 +89,19 @@ impl DecodedImages {
         for image in self.note_drawn(drawn) {
             image.remove_asset(cx);
         }
+        let large = DRAWN_LARGE.with(RefCell::take);
+        if let Some(gone) = self.note_large(large) {
+            gone.remove_asset(cx);
+        }
+    }
+
+    /// Record the large cover the last frame drew, if any, and return the one
+    /// to forget.
+    fn note_large(&mut self, drawn: Option<Arc<Image>>) -> Option<Arc<Image>> {
+        let shown = drawn.as_ref().map(|i| i.id);
+        let before = std::mem::replace(&mut self.large, drawn)?;
+        // A small cover can be the same image, and still in use elsewhere.
+        (shown != Some(before.id) && !self.recent.contains_key(&before.id)).then_some(before)
     }
 
     #[cfg(test)]
@@ -117,5 +142,15 @@ mod tests {
         // Idle frames (nothing drawn) are free and forget nothing.
         assert!(d.note_drawn(Vec::new()).is_empty());
         assert_eq!(d.len(), 3);
+    }
+
+    #[test]
+    fn large_covers_are_forgotten_once_off_screen() {
+        let mut d = DecodedImages::new(3);
+        assert!(d.note_large(Some(image(1))).is_none());
+        assert!(d.note_large(Some(image(1))).is_none());
+        assert_eq!(d.note_large(Some(image(2))).unwrap().id, image(1).id);
+        assert_eq!(d.note_large(None).unwrap().id, image(2).id);
+        assert!(d.note_large(None).is_none());
     }
 }

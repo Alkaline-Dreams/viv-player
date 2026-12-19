@@ -151,7 +151,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) rename_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
     /// Which decoded covers to keep; the rest are freed.
     pub(crate) decoded_images: DecodedImages,
-    /// GPU-accelerated moving blurred album-art background for the Lyrics view.
+    /// The moving background of the Lyrics view.
     pub(crate) lyrics_bg: LyricsBgState,
 
     // ---- play order ----

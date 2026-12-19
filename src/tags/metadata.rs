@@ -39,6 +39,8 @@ const LEGACY_THUMB_DIRS: &[&str] = &["thumbs"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
 /// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
 const COVER_PX: u32 = 256;
+/// The cover shown in place of lyrics is up to this many pixels square.
+pub const LARGE_COVER_PX: u32 = 1000;
 
 /// Text tags, length and a small cover thumbnail, read for every library
 /// or queue entry.
@@ -261,12 +263,32 @@ fn codec_label(ft: FileType, path: &Path) -> String {
     }
 }
 
-/// Cover art, lyrics, and blurred ambient backdrop for the playing track.
+/// Cover art, lyrics, and lyrics background for the playing track.
 #[derive(Default)]
 pub struct TrackMeta {
     pub art: Option<Arc<Image>>,
+    /// A sharper cover to fill the lyrics view with, for songs without lyrics.
+    pub large_art: Option<Arc<Image>>,
     pub lyrics: Option<LoadedLyrics>,
     pub backdrop: Option<LyricsBackdrop>,
+}
+
+impl TrackMeta {
+    fn use_cover(&mut self, bytes: &[u8]) {
+        let Some((hash, art)) = cover_art_with_key(bytes) else {
+            return;
+        };
+        self.backdrop = lyrics_backdrop_for(hash, &art);
+        if self.lyrics.is_none() {
+            // Animated covers are kept whole already.
+            self.large_art = if art.format == ImageFormat::Gif {
+                Some(art.clone())
+            } else {
+                make_square_image(bytes, LARGE_COVER_PX, 92)
+            };
+        }
+        self.art = Some(art);
+    }
 }
 
 /// Blocking: read this on a background thread.
@@ -277,17 +299,13 @@ pub fn read(path: &Path) -> TrackMeta {
 
     if let Some(file) = &tagged
         && let Some(pic) = best_picture(file)
-        && let Some((hash, art)) = cover_art_with_key(pic.data())
     {
-        meta.backdrop = lyrics_backdrop_for(hash, &art);
-        meta.art = Some(art);
+        meta.use_cover(pic.data());
     }
     if meta.art.is_none()
         && let Some(bytes) = folder_cover_path(path).and_then(|p| std::fs::read(p).ok())
-        && let Some((hash, art)) = cover_art_with_key(&bytes)
     {
-        meta.backdrop = lyrics_backdrop_for(hash, &art);
-        meta.art = Some(art);
+        meta.use_cover(&bytes);
     }
     meta
 }
@@ -552,9 +570,9 @@ pub(crate) fn cover_art(bytes: &[u8]) -> Option<Arc<Image>> {
     cover_art_with_key(bytes).map(|(_, img)| img)
 }
 
-/// Build or reuse the blurred Lyrics background palette + tiny GPU washes for
-/// a 256×256 cover image. Cached by content hash so consecutive tracks from
-/// the same album share one backdrop without triggering a crossfade.
+/// Pick the Lyrics background colors from a cover, or reuse them. Cached by
+/// content hash so consecutive tracks from the same album share one backdrop
+/// without triggering a crossfade.
 fn lyrics_backdrop_for(hash: u64, cover: &Image) -> Option<LyricsBackdrop> {
     if let Some(hit) = BACKDROPS.lock().unwrap().get(hash) {
         return Some(hit);

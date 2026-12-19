@@ -91,24 +91,17 @@ impl MusicPlayer {
             return;
         }
         self.lyrics_bg.sync_accent_fallback(palette().accent);
-        for retired in self.lyrics_bg.step(self.is_playing()) {
+        if let Some(retired) = self.lyrics_bg.step(self.is_playing()) {
             let _ = window.drop_image(retired);
         }
         if self.is_playing() {
             self.update_lyric_line();
         }
-        let step = self.lyrics_anim.step();
-        if step.scrolled {
+        if self.lyrics_anim.step() {
             self.lyrics_smooth.sync();
         }
-        let sweeping = self.is_playing() && self.current_sweep().is_some_and(|p| p < 1.);
-        // Keep the blurred album-art background drifting smoothly while the
-        // Lyrics view is open (full speed when playing, gentle ambient drift
-        // when paused).
-        let bg_moving = self.lyrics_bg.is_animating();
-        if step.busy || sweeping || bg_moving {
-            window.request_animation_frame();
-        }
+        // The background never stops moving while this view is open.
+        window.request_animation_frame();
     }
 
     pub(crate) fn seek_to_lyric(&mut self, time: Duration, cx: &mut Context<Self>) {

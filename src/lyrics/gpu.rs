@@ -1,0 +1,250 @@
+//! Draws the liquid background of the Lyrics view on the graphics card.
+//!
+//! GPUI has no way to run a shader of our own, so this has its own small
+//! Direct3D device: it draws into an image no one sees and copies that back.
+
+use anyhow::{Context as _, Result};
+use image::RgbaImage;
+use windows::{
+    Win32::{
+        Foundation::HMODULE,
+        Graphics::{
+            Direct3D::{
+                D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+                Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile},
+                ID3DBlob,
+            },
+            Direct3D11::*,
+            Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+        },
+    },
+    core::{PCSTR, s},
+};
+
+use super::backdrop::{Lab, Motion, RIPPLES, SOFTNESS, SPOTS};
+
+const SHADER: &str = include_str!("swirl.hlsl");
+
+/// What the shader is told for each image. Matches `Params` in swirl.hlsl.
+#[repr(C)]
+struct Params {
+    spots: [[f32; 4]; SPOTS],
+    places: [[f32; 4]; SPOTS],
+    slants: [[f32; 4]; RIPPLES],
+    phases: [[f32; 4]; RIPPLES],
+    aspect: f32,
+    softness: f32,
+    sheen: f32,
+    unused: f32,
+    pixels: [f32; 2],
+    padding: [f32; 2],
+}
+
+pub struct GpuSwirl {
+    context: ID3D11DeviceContext,
+    params: ID3D11Buffer,
+    /// What the shader draws into, and a copy the processor can read.
+    target: ID3D11Texture2D,
+    readable: ID3D11Texture2D,
+    width: u32,
+    height: u32,
+}
+
+impl GpuSwirl {
+    /// Slow (it compiles the shader), so call this off the main thread.
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        Self::with_driver(D3D_DRIVER_TYPE_HARDWARE, width, height)
+    }
+
+    fn with_driver(driver: D3D_DRIVER_TYPE, width: u32, height: u32) -> Result<Self> {
+        let (mut device, mut context) = (None, None);
+        // SAFETY: plain Direct3D calls. The pointers are to locals that
+        // outlive each call, and everything stays on this one thread.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_SINGLETHREADED,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device: ID3D11Device = device.context("no graphics device")?;
+            let context: ID3D11DeviceContext = context.context("no graphics device")?;
+
+            let (mut vertex, mut pixel) = (None, None);
+            let code = compile(s!("vertex"), s!("vs_4_0"))?;
+            device.CreateVertexShader(bytes(&code), None, Some(&mut vertex))?;
+            let code = compile(s!("pixel"), s!("ps_4_0"))?;
+            device.CreatePixelShader(bytes(&code), None, Some(&mut pixel))?;
+
+            let mut params = None;
+            let desc = D3D11_BUFFER_DESC {
+                ByteWidth: size_of::<Params>() as u32,
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                ..Default::default()
+            };
+            device.CreateBuffer(&desc, None, Some(&mut params))?;
+            let params: ID3D11Buffer = params.context("no buffer")?;
+
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                // What GPUI wants, so the copy can go straight to it.
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                ..Default::default()
+            };
+            let mut target = None;
+            device.CreateTexture2D(&desc, None, Some(&mut target))?;
+            let target: ID3D11Texture2D = target.context("no image")?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..desc
+            };
+            let mut readable = None;
+            device.CreateTexture2D(&desc, None, Some(&mut readable))?;
+            let readable = readable.context("no image")?;
+
+            // Nothing else uses this device, so it can all stay set.
+            let mut view = None;
+            device.CreateRenderTargetView(&target, None, Some(&mut view))?;
+            context.OMSetRenderTargets(Some(&[view]), None);
+            context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                Width: width as f32,
+                Height: height as f32,
+                MaxDepth: 1.,
+                ..Default::default()
+            }]));
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(vertex.as_ref(), None);
+            context.PSSetShader(pixel.as_ref(), None);
+            context.PSSetConstantBuffers(0, Some(&[Some(params.clone())]));
+
+            Ok(Self {
+                context,
+                params,
+                target,
+                readable,
+                width,
+                height,
+            })
+        }
+    }
+
+    /// Draw one image and wait for it. The pixels are blue first, for GPUI.
+    /// `sheen` is how strongly the surface catches the light, from 0.
+    pub fn draw(&self, spots: &[Lab; SPOTS], motion: &Motion, sheen: f32) -> Result<RgbaImage> {
+        let params = Params {
+            spots: spots.map(|c| [c.l, c.a, c.b, 0.]),
+            places: motion.places.map(|(x, y)| [x, y, 0., 0.]),
+            slants: motion.ripples.map(|r| [r.sin, r.cos, r.tight, r.push]),
+            phases: motion.ripples.map(|r| [r.across, r.down, 0., 0.]),
+            aspect: motion.aspect,
+            softness: SOFTNESS,
+            sheen,
+            unused: 0.,
+            pixels: [self.width as f32, self.height as f32],
+            padding: [0.; 2],
+        };
+        let row = self.width as usize * 4;
+        let mut pixels = vec![0; row * self.height as usize];
+        // SAFETY: `params` is as big as the buffer it fills. While mapped, the
+        // image has `height` rows, `RowPitch` apart, of at least `row` bytes.
+        unsafe {
+            let source = (&raw const params).cast();
+            self.context
+                .UpdateSubresource(&self.params, 0, None, source, 0, 0);
+            self.context.Draw(3, 0);
+            self.context.CopyResource(&self.readable, &self.target);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&self.readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            for (y, out) in pixels.chunks_exact_mut(row).enumerate() {
+                let from = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+                out.copy_from_slice(std::slice::from_raw_parts(from, row));
+            }
+            self.context.Unmap(&self.readable, 0);
+        }
+        RgbaImage::from_raw(self.width, self.height, pixels).context("wrong image size")
+    }
+}
+
+fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
+    let (mut code, mut errors) = (None, None);
+    // SAFETY: the source is passed with its length, and the rest are locals.
+    let done = unsafe {
+        D3DCompile(
+            SHADER.as_ptr().cast(),
+            SHADER.len(),
+            s!("swirl.hlsl"),
+            None,
+            None,
+            entry,
+            target,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            &mut code,
+            Some(&mut errors),
+        )
+    };
+    if let Err(err) = done {
+        let why = errors.as_ref().map(|e| String::from_utf8_lossy(bytes(e)));
+        return Err(err).context(why.unwrap_or_default().into_owned());
+    }
+    code.context("no shader code")
+}
+
+fn bytes(blob: &ID3DBlob) -> &[u8] {
+    // SAFETY: the blob owns this many bytes for as long as it is borrowed.
+    unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+
+    use super::{super::backdrop::*, *};
+
+    #[test]
+    fn draws_the_same_as_without_a_graphics_card() {
+        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
+        // Windows' own software driver, so this runs on any computer.
+        let gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP, FIELD_W, FIELD_H).unwrap();
+        for (t, aspect) in [(3., 1.6), (500., 0.8), (90_000., 2.4)] {
+            let motion = Motion::at(t, aspect);
+            let a = gpu.draw(&spots, &motion, 0.).unwrap();
+            let b = draw_swirl(&spots, &motion);
+            for (a, b) in a.as_raw().iter().zip(b.as_raw()) {
+                assert!(a.abs_diff(*b) <= 2, "{a} and {b} at {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn sheen_keeps_colors_dark_enough_for_white_lyrics() {
+        let white = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            64,
+            image::Rgb([255; 3]),
+        ));
+        let spots = LyricsBackdrop::from_image(&white, 1).spots;
+        let gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP, FIELD_W, FIELD_H).unwrap();
+        let image = gpu.draw(&spots, &Motion::at(3., 1.6), SHEEN).unwrap();
+        let brightest = image.pixels().map(|p| p[1]).max().unwrap();
+        assert!((90..160).contains(&brightest), "{brightest}");
+    }
+}

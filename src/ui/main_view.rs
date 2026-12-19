@@ -19,7 +19,7 @@ impl MusicPlayer {
             NavView::ArtistDetail(key) => self.render_artist_detail(key.clone(), window, cx),
             NavView::Playlist(ix) => self.render_user_playlist(*ix, cx),
             NavView::Queue => self.render_queue(cx),
-            NavView::Lyrics => self.render_lyrics(cx),
+            NavView::Lyrics => self.render_lyrics(window, cx),
         }
     }
 

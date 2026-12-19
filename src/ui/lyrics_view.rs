@@ -1,12 +1,21 @@
 //! The Lyrics page.
 
-use gpui::{AnyElement, Context, ScrollEvent, SharedString, canvas, div, prelude::*, px, relative};
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Context, Image, ObjectFit, ScrollEvent, SharedString, Window, canvas, div,
+    prelude::*, px, relative,
+};
 
 use crate::{
     app::MusicPlayer,
     lyrics::{Lyrics, anim, sweep},
-    theme::{TEXT, lerp, ui_scale, with_alpha},
-    ui::icons::{Icon, icon_tinted},
+    tags::metadata::LARGE_COVER_PX,
+    theme::{CORNER, TEXT, lerp, ui_scale, with_alpha},
+    ui::{
+        decoded_images::large_art,
+        icons::{Icon, icon_tinted},
+    },
 };
 
 const LYRIC_ALPHA_UPCOMING: f32 = 0.40;
@@ -19,8 +28,15 @@ const LYRIC_ALPHA_HOVER: f32 = 0.70;
 
 const LYRIC_EDGE_FADE: f32 = 56.;
 
+/// For songs without lyrics: how many times taller than wide the view has to be
+/// for the names to go under the cover instead of beside it.
+const STACK_NAMES_AT: f32 = 1.2;
+
+/// Any less and the tails of letters like y and g are cut off.
+const NAME_LINE_HEIGHT: f32 = 1.4;
+
 impl MusicPlayer {
-    pub(crate) fn render_lyrics(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_lyrics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let backdrop = self.lyrics_bg.render();
         let wrap = |content: AnyElement| {
             div()
@@ -35,35 +51,23 @@ impl MusicPlayer {
                 .into_any_element()
         };
 
-        let message = |title: &str, hint: &str| {
-            div()
-                .relative()
-                .flex_1()
-                .px_10()
-                .py_8()
-                .text_color(with_alpha(TEXT, 0.9))
-                .child(title.to_string())
-                .child(
-                    div()
-                        .text_sm()
-                        .max_w(px(520. * ui_scale()))
-                        .text_color(with_alpha(TEXT, 0.65))
-                        .child(hint.to_string()),
-                )
-                .into_any_element()
-        };
         if self.current.is_none() || (!self.active && self.meta.is_none()) {
-            return wrap(message("Nothing playing", ""));
+            return wrap(
+                div()
+                    .relative()
+                    .px_10()
+                    .py_8()
+                    .text_color(with_alpha(TEXT, 0.9))
+                    .child("Nothing playing")
+                    .into_any_element(),
+            );
         }
         let Some(meta) = &self.meta else {
-            return wrap(message("Loading lyrics…", ""));
+            // Only for a moment, so a message would just flash by.
+            return wrap(div().into_any_element());
         };
         let Some(loaded) = &meta.lyrics else {
-            return wrap(message(
-                "No lyrics for this song",
-                "Put a .lrc or .txt file with the same name next to the song, \
-                 or add lyrics to its tags.",
-            ));
+            return wrap(self.render_now_playing(meta.large_art.clone(), window));
         };
 
         let label = loaded.describe();
@@ -208,5 +212,104 @@ impl MusicPlayer {
             .into_any_element();
 
         wrap(content)
+    }
+
+    /// The cover with the song's title, artist and album to its right, or under
+    /// it in a tall window. For songs without lyrics.
+    fn render_now_playing(&self, cover: Option<Arc<Image>>, window: &Window) -> AnyElement {
+        let view = self.lyrics_bg.view_size();
+        let Some(track) = self.current.and_then(|ix| self.tracks.get(ix)) else {
+            return div().into_any_element();
+        };
+        let scale = ui_scale();
+        let margin = (40. * scale).round();
+        let gap = (36. * scale).round();
+
+        let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
+        let stacked = view_h > view_w * STACK_NAMES_AT;
+        // Never drawn with more pixels than it has been loaded with.
+        let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
+
+        // Beside the cover, the names get about half the width.
+        let room_w = view_w - 2. * margin - if stacked { 0. } else { gap };
+        let room_h = view_h - 2. * margin;
+        let widest = if stacked { room_w } else { room_w * 0.54 };
+        let side = widest.min(room_h).min(max_side);
+        // The names grow with the cover.
+        let title_size = (side * 0.075).clamp(22. * scale, 44. * scale).round();
+        let detail_size = (title_size * 0.6).max(16. * scale).round();
+        let line_gap = (detail_size * 0.2).round();
+        let (title_lines, detail_lines) = if stacked { (2, 1) } else { (4, 2) };
+        // Under the cover, they need their height kept free.
+        let side = if stacked {
+            let names_h = 2. * title_size * NAME_LINE_HEIGHT
+                + 2. * (detail_size * NAME_LINE_HEIGHT + line_gap);
+            side.min(room_h - gap - names_h)
+        } else {
+            side
+        }
+        .floor();
+        if side <= 0. {
+            return div().into_any_element();
+        }
+        let detail = |text: &Option<SharedString>, alpha: f32| {
+            text.clone().map(|text| {
+                div()
+                    .line_clamp(detail_lines)
+                    .text_size(px(detail_size))
+                    .line_height(relative(NAME_LINE_HEIGHT))
+                    .text_color(with_alpha(TEXT, alpha))
+                    .child(text)
+            })
+        };
+        let names = div()
+            .max_w(px(if stacked { room_w } else { room_w - side }))
+            .flex()
+            .flex_col()
+            .gap(px(line_gap))
+            .when(stacked, gpui::Styled::text_center)
+            .child(
+                div()
+                    .line_clamp(title_lines)
+                    .text_size(px(title_size))
+                    .line_height(relative(NAME_LINE_HEIGHT))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(with_alpha(TEXT, 1.))
+                    .child(track.title.clone()),
+            )
+            .children(detail(&track.artist, 0.9))
+            .children(detail(&track.album, 0.7));
+
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .when(stacked, gpui::Styled::flex_col)
+            .items_center()
+            .justify_center()
+            .gap(px(gap))
+            .child(
+                div()
+                    .size(px(side))
+                    .flex_none()
+                    .rounded(px(CORNER))
+                    .map(|d| match cover {
+                        Some(cover) => d.child(
+                            large_art(cover)
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .rounded(px(CORNER)),
+                        ),
+                        None => d
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(with_alpha(0x000000, 0.25))
+                            .child(icon_tinted(Icon::Music, side * 0.3, with_alpha(TEXT, 0.5))),
+                    }),
+            )
+            .child(names)
+            .into_any_element()
     }
 }

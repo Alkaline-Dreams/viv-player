@@ -10,6 +10,8 @@
 
 pub mod anim;
 pub mod backdrop;
+#[cfg(windows)]
+mod gpu;
 pub mod sweep;
 pub mod sync;
 

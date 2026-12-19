@@ -1,203 +1,519 @@
-//! GPU-accelerated moving blurred album-art background for the Lyrics view.
+//! The moving background of the Lyrics view: the cover's main colors, swirled
+//! together like liquid.
 //!
-//! GPUI's built-in shaders give us two hardware-accelerated primitives that
-//! compose into a fluid, Apple-Music-style ambient color field with zero CPU
-//! pixel work per frame:
-//!
-//! 1. **Hardware bilinear ultra-blurred cover washes** (`paint_image`): once
-//!    per track (on the metadata worker thread), the cover art is shrunk,
-//!    heavily Gaussian-blurred, color-graded for lyrics contrast, and uploaded
-//!    as two tiny 32×32 BGRA `RenderImage` tiles (~4 KB each — one normal, one
-//!    rotated 180°). At paint time they are drawn oversized and clipped to the
-//!    lyrics viewport via `ContentMask`, drifting and breathing along counter-
-//!    rotating Lissajous paths with sub-pixel GPU bilinear interpolation.
-//! 2. **Analytical GPU Gaussian color orbs** (`paint_drop_shadows`): six
-//!    regional + chroma-weighted swatches extracted from the cover art orbit
-//!    slowly across the canvas as huge `BoxShadow` circles, evaluated directly
-//!    by GPUI's analytical `blurred_rounded_rect` fragment shader (both D3D11
-//!    and WGPU) with zero banding and O(1) GPU cost per pixel.
-//!
-//! Switching tracks crossfades smoothly between the previous and next backdrop
-//! over ~0.9s and queues expired `RenderImage` tiles for atlas eviction.
+//! [`LyricsBackdrop`] holds the colors, picked once per cover on a background
+//! thread. [`LyricsBgState`] moves them: 30 times a second it has a small
+//! image of the swirl drawn, which is stretched smoothly over the view. The
+//! graphics card draws it, on a thread of its own so nothing waits for it;
+//! without one that works, the processor draws a smaller image.
 
 use std::{
-    sync::Arc,
+    cell::Cell,
+    rc::Rc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender, TryRecvError},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, ColorSpace, ContentMask, Corners, Hsla, Pixels, RenderImage,
-    Window, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, prelude::*, px,
-    rgb, size,
+    AnyElement, Bounds, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size, canvas, point,
+    prelude::*, px, rgb, size,
 };
 use image::{DynamicImage, Frame, RgbaImage, imageops};
 
-/// Resolution of the tiny ultra-blurred wash texture uploaded to the GPU atlas.
-/// 32×32 BGRA is only 4 KB and magnified with hardware bilinear filtering.
-const WASH_PX: u32 = 32;
-/// Strong blur sigma on the 32×32 grid (equivalent to ~200+ px on screen).
-const WASH_BLUR_SIGMA: f32 = 4.6;
+#[cfg(windows)]
+use super::gpu::GpuSwirl;
+
+/// Size of the swirl image when the processor draws it.
+pub(super) const FIELD_W: u32 = 128;
+pub(super) const FIELD_H: u32 = 80;
+/// And when the graphics card does.
+#[cfg(windows)]
+const GPU_FIELD: (u32, u32) = (512, 320);
+/// How strongly the liquid catches the light. Only the graphics card draws it.
+#[cfg(windows)]
+pub(super) const SHEEN: f32 = 1.;
+/// After this long without drawing, the graphics device is freed.
+const IDLE: Duration = Duration::from_secs(10);
+/// How often the swirl image is redone. It moves slowly and is stretched a
+/// lot, so more often looks the same.
+const FIELD_INTERVAL: f64 = 1. / 30.;
+/// Spots of color that get swirled. Main colors cover several.
+pub(super) const SPOTS: usize = 18;
+/// How softly one color gives way to the next.
+pub(super) const SOFTNESS: f32 = 0.022;
+/// Layers of ripples that push the colors about.
+pub(super) const RIPPLES: usize = 4;
+/// The most colors to pick from a cover.
+const MAX_COLORS: usize = 6;
+/// Covers are shrunk to this many pixels square to pick colors from.
+const SAMPLE_PX: u32 = 32;
 /// Crossfade duration when changing tracks or when cover art arrives.
 const CROSSFADE_SECS: f32 = 0.9;
-/// Animation speed multiplier while paused (gentle ambient breathing).
-const PAUSED_SPEED: f32 = 0.25;
+/// Animation speed multiplier while paused.
+const PAUSED_SPEED: f32 = 0.12;
+/// And while playing. Slow enough not to distract from the lyrics.
+const PLAYING_SPEED: f32 = 0.45;
 /// How quickly animation speed eases between playing and paused.
 const SPEED_EASE_RATE: f32 = 3.5;
 
-/// Extracted visual palette + tiny GPU wash textures for one track's cover art.
+/// A color in Oklab, where equal distances look about equally different and
+/// blends stay clean.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Lab {
+    pub(super) l: f32,
+    pub(super) a: f32,
+    pub(super) b: f32,
+}
+
+impl Lab {
+    /// From sRGB channels in `0..=1`.
+    fn from_rgb([r, g, b]: [f32; 3]) -> Self {
+        let linear = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (linear(r), linear(g), linear(b));
+        let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        Self {
+            l: 0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+            a: 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+            b: 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+        }
+    }
+
+    fn to_linear(self) -> [f32; 3] {
+        let l = (self.l + 0.396_337_78 * self.a + 0.215_803_76 * self.b).powi(3);
+        let m = (self.l - 0.105_561_346 * self.a - 0.063_854_17 * self.b).powi(3);
+        let s = (self.l - 0.089_484_18 * self.a - 1.291_485_5 * self.b).powi(3);
+        [
+            4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+            -1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s,
+            -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+        ]
+    }
+
+    /// To sRGB channels in `0..=1`.
+    fn to_rgb(self) -> [f32; 3] {
+        self.to_linear().map(|c| {
+            let c = c.clamp(0., 1.);
+            if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1. / 2.4) - 0.055
+            }
+        })
+    }
+
+    fn chroma(self) -> f32 {
+        self.a.hypot(self.b)
+    }
+
+    /// How different two colors look, minding hue more than brightness.
+    fn distance(self, other: Self) -> f32 {
+        let l = (self.l - other.l) * 0.5;
+        (l * l + (self.a - other.a).powi(2) + (self.b - other.b).powi(2)).sqrt()
+    }
+
+    fn mix(self, other: Self, t: f32) -> Self {
+        Self {
+            l: self.l + (other.l - self.l) * t,
+            a: self.a + (other.a - self.a) * t,
+            b: self.b + (other.b - self.b) * t,
+        }
+    }
+
+    /// Dark enough to read white lyrics on, and a little more colorful.
+    fn graded(self) -> Self {
+        let l = 0.20 + 0.33 * self.l.clamp(0., 1.);
+        // Nearly gray colors would look tinted if they only got darker.
+        let vivid = (self.chroma() / 0.08).min(1.);
+        let gray = (l / self.l.max(l)) * 0.8;
+        let mut scale = gray + (1.15 - gray) * vivid;
+        loop {
+            let color = Self {
+                l,
+                a: self.a * scale,
+                b: self.b * scale,
+            };
+            // Ease off colors the screen can't show at this brightness.
+            let fits = |c: f32| (-0.001..=1.).contains(&c);
+            if scale < 0.05 || color.to_linear().into_iter().all(fits) {
+                return color;
+            }
+            scale *= 0.94;
+        }
+    }
+}
+
+/// The cover's main colors, each with the share of the cover it stands for.
+fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
+    /// Pixels this close count as the same color.
+    const SAME: f32 = 0.065;
+    /// Picked colors are at least this far apart.
+    const APART: f32 = 0.085;
+    /// Ignore colors with less of the cover than this.
+    const MIN_SHARE: f32 = 0.012;
+
+    let pixels: Vec<Lab> = img
+        .resize_exact(SAMPLE_PX, SAMPLE_PX, imageops::FilterType::Triangle)
+        .to_rgb8()
+        .pixels()
+        .map(|p| Lab::from_rgb(p.0.map(|c| f32::from(c) / 255.)))
+        .collect();
+    let total = pixels.len() as f32;
+    // How much of the cover looks like each pixel. Colorful parts count for
+    // more than black, white and gray ones.
+    let scores: Vec<(f32, f32)> = pixels
+        .iter()
+        .map(|p| {
+            let alike = pixels.iter().filter(|q| p.distance(**q) < SAME).count();
+            let share = alike as f32 / total;
+            (share, share.sqrt() * (0.06 + p.chroma()))
+        })
+        .collect();
+
+    let mut picked: Vec<Lab> = Vec::new();
+    while picked.len() < MAX_COLORS {
+        let best = pixels
+            .iter()
+            .zip(&scores)
+            .filter_map(|(p, &(share, score))| {
+                let nearest = picked
+                    .iter()
+                    .map(|c| p.distance(*c))
+                    .fold(f32::MAX, f32::min);
+                // Prefer colors unlike the ones already picked.
+                (share >= MIN_SHARE && nearest >= APART).then(|| (*p, score * nearest.min(0.3)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match best {
+            Some((color, _)) => picked.push(color),
+            None => break,
+        }
+    }
+    if picked.is_empty() {
+        // Confetti: no color has a real share, so use the average.
+        let sum = pixels.iter().fold(Lab::default(), |s, p| Lab {
+            l: s.l + p.l / total,
+            a: s.a + p.a / total,
+            b: s.b + p.b / total,
+        });
+        picked.push(sum);
+    }
+
+    let mut shares = vec![0.; picked.len()];
+    for p in &pixels {
+        let nearest = (0..picked.len())
+            .min_by(|&a, &b| p.distance(picked[a]).total_cmp(&p.distance(picked[b])))
+            .unwrap_or(0);
+        shares[nearest] += 1. / total;
+    }
+    picked.into_iter().zip(shares).collect()
+}
+
+/// Hand the spots out to the colors: one each, then more to the main ones.
+fn fill_spots(colors: &[(Lab, f32)]) -> [Lab; SPOTS] {
+    let mut counts = vec![0_usize; colors.len()];
+    std::array::from_fn(|spot| {
+        let ix = if spot < colors.len() {
+            spot
+        } else {
+            // The square root keeps a big background from taking over.
+            let want = |ix: usize| colors[ix].1.sqrt() / (counts[ix] + 1) as f32;
+            (0..colors.len())
+                .max_by(|&a, &b| want(a).total_cmp(&want(b)))
+                .unwrap_or(0)
+        };
+        counts[ix] += 1;
+        colors[ix].0
+    })
+}
+
+/// The colors to swirl for one cover.
 #[derive(Clone)]
 pub struct LyricsBackdrop {
-    /// Deep atmospheric base gradient stops (top / bottom).
-    pub base_top: Hsla,
-    pub base_bottom: Hsla,
-    /// Six regional + vibrancy-weighted colors for orbiting GPU Gaussian orbs.
-    pub orbs: [Hsla; 6],
-    /// Adaptive readability scrim opacity (stronger on very bright covers).
-    pub scrim_alpha: f32,
-    /// Primary ultra-blurred cover wash (straight-alpha BGRA).
-    pub wash_a: Option<Arc<RenderImage>>,
-    /// 180°-rotated ultra-blurred cover wash for organic counter-swirl.
-    pub wash_b: Option<Arc<RenderImage>>,
+    pub(super) spots: [Lab; SPOTS],
     /// Stable identity key so identical covers don't restart crossfades.
-    pub key: u64,
+    key: u64,
 }
 
 impl LyricsBackdrop {
-    /// Build a blurred moving backdrop from decoded album artwork (call on a
-    /// background thread during metadata loading).
+    /// Pick the colors of a cover. Call this on a background thread.
     pub fn from_image(img: &DynamicImage, key: u64) -> Self {
-        let small = img
-            .resize_exact(WASH_PX, WASH_PX, imageops::FilterType::Triangle)
-            .to_rgba8();
-
-        // Measure overall brightness and colorfulness so monochrome or bright
-        // white covers stay tasteful and legible.
-        let mut luma_sum = 0.0_f32;
-        let mut sat_sum = 0.0_f32;
-        let pixel_count = (WASH_PX * WASH_PX) as f32;
-        for p in small.pixels() {
-            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
-            let (_, s, l) = rgb_to_hsl(r, g, b);
-            luma_sum += l;
-            sat_sum += s;
+        let mut colors = main_colors(img);
+        for (color, _) in &mut colors {
+            *color = color.graded();
         }
-        let mean_luma = luma_sum / pixel_count;
-        let mean_sat = sat_sum / pixel_count;
-        let is_monochrome = mean_sat < 0.08;
-
-        // Extract 6 distinct regional swatches (3×2 overlapping grid) weighted
-        // toward chromatic pixels so vivid highlights aren't drowned out by
-        // black/white margins.
-        const ZONES: [(f32, f32, f32, f32); 6] = [
-            (0.00, 0.00, 0.58, 0.58), // top-left
-            (0.42, 0.00, 1.00, 0.58), // top-right
-            (0.00, 0.25, 0.62, 0.78), // mid-left
-            (0.38, 0.22, 1.00, 0.75), // mid-right
-            (0.00, 0.45, 0.58, 1.00), // bottom-left
-            (0.42, 0.45, 1.00, 1.00), // bottom-right
-        ];
-        let mut orbs = [hsla(0., 0., 0.2, 1.); 6];
-        for (i, &(x0, y0, x1, y1)) in ZONES.iter().enumerate() {
-            let (r, g, b) = sample_zone(&small, x0, y0, x1, y1);
-            orbs[i] = grade_orb_color(r, g, b, is_monochrome);
+        // Covers with one or two colors get darker and lighter shades of them,
+        // so there is still something to swirl.
+        if colors.len() < 3 {
+            for (color, share) in colors.clone() {
+                for shade in [0.62, 1.2] {
+                    let shaded = Lab {
+                        l: color.l * shade,
+                        a: color.a * shade.min(1.),
+                        b: color.b * shade.min(1.),
+                    };
+                    colors.push((shaded, share * 0.5));
+                }
+            }
         }
-
-        // Deep base tones from top half and bottom half of the cover.
-        let (tr, tg, tb) = sample_zone(&small, 0.0, 0.0, 1.0, 0.55);
-        let (br, bg, bb) = sample_zone(&small, 0.0, 0.45, 1.0, 1.0);
-        let base_top = grade_base_color(tr, tg, tb, is_monochrome, 0.11);
-        let base_bottom = grade_base_color(br, bg, bb, is_monochrome, 0.07);
-
-        // Heavily blur the 32×32 cover and color-grade it into two tiny BGRA
-        // RenderImages (primary + 180°-rotated counter-swirl).
-        let blurred = imageops::blur(&small, WASH_BLUR_SIGMA);
-        let wash_a = build_wash_texture(&blurred, is_monochrome, false, 214);
-        let wash_b = build_wash_texture(&blurred, is_monochrome, true, 128);
-
-        // Stronger readability scrim for very bright covers; lighter for moody
-        // dark covers so their colors breathe.
-        let scrim_alpha = (0.18 + mean_luma * 0.22).clamp(0.18, 0.40);
-
         Self {
-            base_top,
-            base_bottom,
-            orbs,
-            scrim_alpha,
-            wash_a: Some(wash_a),
-            wash_b: Some(wash_b),
+            spots: fill_spots(&colors),
             key: key & !(1_u64 << 63),
         }
     }
 
-    /// Fallback moody moving gradient derived from the user's accent colour
-    /// when no album art is available.
+    /// Shades around the accent color, for songs without a cover.
     pub fn from_accent(accent_rgb: u32) -> Self {
         let accent: Hsla = rgb(accent_rgb).into();
-        let h = accent.h;
-        let s = accent.s.clamp(0.28, 0.78);
-        let shift = |dh: f32, ds: f32, l: f32| {
-            hsla((h + dh).rem_euclid(1.0), (s * ds).clamp(0.18, 0.85), l, 1.0)
+        let shade = |turn: f32, light: f32, share: f32| {
+            let color = Rgba::from(Hsla {
+                h: (accent.h + turn).rem_euclid(1.),
+                l: light,
+                ..accent
+            });
+            let color = Lab::from_rgb([color.r, color.g, color.b]);
+            (color.graded(), share)
         };
         Self {
-            base_top: shift(-0.04, 0.55, 0.10),
-            base_bottom: shift(0.06, 0.45, 0.06),
-            orbs: [
-                shift(0.00, 1.05, 0.36),
-                shift(0.06, 0.90, 0.30),
-                shift(-0.07, 0.95, 0.34),
-                shift(0.13, 0.75, 0.26),
-                shift(-0.14, 0.80, 0.28),
-                shift(0.03, 0.65, 0.22),
-            ],
-            scrim_alpha: 0.22,
-            wash_a: None,
-            wash_b: None,
+            spots: fill_spots(&[
+                shade(0., 0.5, 0.35),
+                shade(0., 0.08, 0.35),
+                shade(0.07, 0.45, 0.15),
+                shade(-0.08, 0.3, 0.15),
+            ]),
             key: u64::from(accent_rgb) | (1_u64 << 63),
         }
     }
 
-    pub fn is_accent_fallback(&self) -> bool {
+    fn is_accent_fallback(&self) -> bool {
         (self.key & (1_u64 << 63)) != 0
     }
+}
 
-    fn render_images(&self) -> Vec<Arc<RenderImage>> {
-        let mut out = Vec::with_capacity(2);
-        if let Some(a) = &self.wash_a {
-            out.push(a.clone());
+/// Pushes everything sideways along a wave, in two directions.
+#[derive(Clone, Copy)]
+pub(super) struct Ripple {
+    /// The direction it runs in.
+    pub(super) sin: f32,
+    pub(super) cos: f32,
+    /// How close together the waves are, and how far they push.
+    pub(super) tight: f32,
+    pub(super) push: f32,
+    /// How far along each of the two waves is.
+    pub(super) across: f32,
+    pub(super) down: f32,
+}
+
+/// Where everything is at one moment.
+pub(super) struct Motion {
+    pub(super) places: [(f32, f32); SPOTS],
+    pub(super) ripples: [Ripple; RIPPLES],
+    /// How many times as wide as tall the view is.
+    pub(super) aspect: f32,
+}
+
+impl Motion {
+    pub(super) fn at(t: f64, aspect: f32) -> Self {
+        let wave = |speed: f64, start: f64| (t * speed + start).sin() as f32;
+        let aspect = aspect.clamp(0.4, 4.);
+
+        // Spots start spread out evenly, like sunflower seeds. Each wanders on its
+        // own; the speeds never line up, so the paths don't repeat.
+        let places: [(f32, f32); SPOTS] = std::array::from_fn(|i| {
+            let n = i as f32 + 0.5;
+            let far = (n / SPOTS as f32).sqrt() * 0.62;
+            let angle = n * 2.399_963;
+            let seed = f64::from(n);
+            let pace = 1. + 0.45 * (seed * 4.7).sin();
+            let drift = |a: f64, b: f64| {
+                0.17 * wave(a * pace, seed * 2.3 + a * 40.) + 0.10 * wave(b * pace, seed * 5.1)
+            };
+            (
+                (far * angle.cos() + drift(0.17, 0.41)) * aspect,
+                far * angle.sin() + drift(0.21, 0.37),
+            )
+        });
+        // Ripples from broad to fine, each at its own slant, that push the colors
+        // about and fold them into each other: (direction, tightness, push, and
+        // how far along it is across and down).
+        let ripples = [
+            (0.4_f32, 3.7_f32, 0.210_f32, 0.19, 0.23),
+            (1.7, 6.6, 0.140, 0.27, 0.21),
+            (2.9, 11., 0.080, 0.33, 0.38),
+            (4.4, 18., 0.036, 0.43, 0.36),
+        ]
+        .map(|(slant, tight, push, across, down)| {
+            // Surging and easing off, rather than sliding by evenly.
+            let along = |speed: f64| {
+                let t = t * speed + f64::from(slant) * 3. + 1.1 * (t * speed * 0.61).sin();
+                t.rem_euclid(std::f64::consts::TAU) as f32
+            };
+            let (sin, cos) = slant.sin_cos();
+            Ripple {
+                sin,
+                cos,
+                tight,
+                push,
+                across: along(across),
+                down: along(down),
+            }
+        });
+
+        Self {
+            places,
+            ripples,
+            aspect,
         }
-        if let Some(b) = &self.wash_b {
-            out.push(b.clone());
+    }
+}
+
+/// Draw the swirl without the graphics card. The same as swirl.hlsl, minus the
+/// sheen; keep the two in step.
+pub(super) fn draw_swirl(spots: &[Lab; SPOTS], motion: &Motion) -> RgbaImage {
+    let aspect = motion.aspect;
+    RgbaImage::from_fn(FIELD_W, FIELD_H, |px, py| {
+        let mut x = ((px as f32 + 0.5) / FIELD_W as f32 - 0.5) * aspect;
+        let mut y = (py as f32 + 0.5) / FIELD_H as f32 - 0.5;
+        for r in &motion.ripples {
+            let (u, v) = (x * r.cos + y * r.sin, y * r.cos - x * r.sin);
+            let du = r.push * (v * r.tight + r.across).sin();
+            let dv = r.push * (u * r.tight + r.down).sin();
+            x += du * r.cos - dv * r.sin;
+            y += du * r.sin + dv * r.cos;
         }
-        out
+        let mut sum = Lab::default();
+        let mut total = 1e-9;
+        for (spot, (sx, sy)) in spots.iter().zip(motion.places) {
+            let (dx, dy) = (x - sx, y - sy);
+            let weight = (SOFTNESS / (SOFTNESS + dx * dx + dy * dy)).powi(4);
+            sum.l += spot.l * weight;
+            sum.a += spot.a * weight;
+            sum.b += spot.b * weight;
+            total += weight;
+        }
+        let color = Lab {
+            l: sum.l / total,
+            a: sum.a / total,
+            b: sum.b / total,
+        };
+        // Speckle by less than one step, so slow blends don't show bands.
+        let speckle = ((px * 37 + py * 91) % 16) as f32 / 16.;
+        let [r, g, b] = color.to_rgb().map(|c| (c * 255. + speckle) as u8);
+        // GPUI wants blue first.
+        image::Rgba([b, g, r, 255])
+    })
+}
+
+/// What to draw.
+struct Request {
+    spots: [Lab; SPOTS],
+    phase: f64,
+    aspect: f32,
+}
+
+/// Draws images on its own thread, one at a time. The thread ends when there
+/// has been nothing to draw for a while, freeing the graphics device.
+struct Painter {
+    requests: Sender<Request>,
+    images: Receiver<RgbaImage>,
+    busy: bool,
+}
+
+impl Painter {
+    fn start() -> Self {
+        let (requests, to_draw) = mpsc::channel::<Request>();
+        let (done, images) = mpsc::channel();
+        thread::spawn(move || {
+            #[cfg(windows)]
+            let mut gpu = GpuSwirl::new(GPU_FIELD.0, GPU_FIELD.1).ok();
+            while let Ok(Request {
+                spots,
+                phase,
+                aspect,
+            }) = to_draw.recv_timeout(IDLE)
+            {
+                let motion = Motion::at(phase, aspect);
+                #[cfg(windows)]
+                let image = {
+                    let drawn = gpu
+                        .as_ref()
+                        .and_then(|gpu| gpu.draw(&spots, &motion, SHEEN).ok());
+                    if drawn.is_none() {
+                        // The driver may have restarted. The next thread
+                        // tries the graphics card again.
+                        gpu = None;
+                    }
+                    drawn
+                };
+                #[cfg(not(windows))]
+                let image = None;
+                let image = image.unwrap_or_else(|| draw_swirl(&spots, &motion));
+                if done.send(image).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            requests,
+            images,
+            busy: false,
+        }
     }
 }
 
 /// Live animation & crossfade state for the Lyrics background.
 pub struct LyricsBgState {
     current: LyricsBackdrop,
-    prev: Option<LyricsBackdrop>,
+    /// The colors being blended away from.
+    from: [Lab; SPOTS],
     mix: f32,
-    /// Continuous animation clock (in seconds) driving all drift & orbit paths.
-    phase: f32,
+    /// Seconds of movement so far.
+    phase: f64,
     /// Smoothed playback-aware speed multiplier.
     speed: f32,
     last_tick: Option<Instant>,
-    /// Expired `RenderImage`s waiting to be dropped from the GPU atlas.
-    retired: Vec<Arc<RenderImage>>,
+    since_drawn: f64,
+    painter: Option<Painter>,
+    /// How big the view was when last drawn.
+    view: Rc<Cell<Size<Pixels>>>,
+    image: Option<Arc<RenderImage>>,
+    /// The image before that, kept until the new one is on screen.
+    retired: Option<Arc<RenderImage>>,
 }
 
 impl LyricsBgState {
     pub fn new(accent_rgb: u32) -> Self {
+        let current = LyricsBackdrop::from_accent(accent_rgb);
         Self {
-            current: LyricsBackdrop::from_accent(accent_rgb),
-            prev: None,
+            from: current.spots,
+            current,
             mix: 1.0,
-            // Start at a pleasant non-zero phase so orbs aren't clustered at origin.
             phase: 7.3,
             speed: PAUSED_SPEED,
             last_tick: None,
-            retired: Vec::new(),
+            since_drawn: 0.,
+            painter: None,
+            view: Rc::default(),
+            image: None,
+            retired: None,
         }
+    }
+
+    /// The colors right now, part way through a crossfade or not.
+    fn spots(&self) -> [Lab; SPOTS] {
+        let t = smoothstep(self.mix);
+        std::array::from_fn(|i| self.from[i].mix(self.current.spots[i], t))
     }
 
     /// Transition smoothly to a new backdrop (no-op if its key already matches).
@@ -205,11 +521,8 @@ impl LyricsBgState {
         if self.current.key == next.key {
             return;
         }
-        if let Some(old_prev) = self.prev.take() {
-            self.retired.extend(old_prev.render_images());
-        }
-        let old_curr = std::mem::replace(&mut self.current, next);
-        self.prev = Some(old_curr);
+        self.from = self.spots();
+        self.current = next;
         self.mix = 0.0;
     }
 
@@ -218,8 +531,7 @@ impl LyricsBgState {
     /// backdrop while the next track's metadata is still loading).
     pub fn sync_accent_fallback(&mut self, accent_rgb: u32) {
         if self.current.is_accent_fallback() {
-            let fallback = LyricsBackdrop::from_accent(accent_rgb);
-            self.set_backdrop(fallback);
+            self.set_backdrop(LyricsBackdrop::from_accent(accent_rgb));
         }
     }
 
@@ -229,9 +541,15 @@ impl LyricsBgState {
         self.last_tick = None;
     }
 
-    /// Advance animation phase and crossfade progress. Returns any retired
-    /// `RenderImage` tiles that can now be freed from the GPU atlas.
-    pub fn step(&mut self, playing: bool) -> Vec<Arc<RenderImage>> {
+    /// Move on to the current frame. Returns an image that is no longer shown
+    /// and can be freed.
+    pub fn step(&mut self, playing: bool) -> Option<Arc<RenderImage>> {
+        let view = self.view.get();
+        let aspect = if view.height > px(0.) {
+            view.width / view.height
+        } else {
+            1.6
+        };
         let now = Instant::now();
         let dt = self
             .last_tick
@@ -240,389 +558,101 @@ impl LyricsBgState {
             .as_secs_f32()
             .min(0.05);
         self.last_tick = Some(now);
-
         self.advance_dt(dt, playing);
-        std::mem::take(&mut self.retired)
+
+        self.since_drawn += f64::from(dt);
+        let drawn = match self.painter.as_mut().map(|p| p.images.try_recv()) {
+            Some(Ok(image)) => {
+                if let Some(painter) = &mut self.painter {
+                    painter.busy = false;
+                }
+                Some(image)
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.painter = None;
+                None
+            }
+            Some(Err(TryRecvError::Empty)) | None => None,
+        };
+        // Starting up takes a moment, so the very first one is drawn here.
+        let drawn = drawn.or_else(|| {
+            let first = self.image.is_none();
+            first.then(|| draw_swirl(&self.spots(), &Motion::at(self.phase, aspect)))
+        });
+        self.request_image(aspect);
+        self.show(drawn?)
+    }
+
+    /// Have the next image drawn, if it's time and the last one is done.
+    fn request_image(&mut self, aspect: f32) {
+        if self.since_drawn < FIELD_INTERVAL || self.painter.as_ref().is_some_and(|p| p.busy) {
+            return;
+        }
+        let request = Request {
+            spots: self.spots(),
+            phase: self.phase,
+            aspect,
+        };
+        let painter = self.painter.get_or_insert_with(Painter::start);
+        if painter.requests.send(request).is_ok() {
+            painter.busy = true;
+            self.since_drawn = 0.;
+        } else {
+            // It just ended. Start another next time.
+            self.painter = None;
+        }
+    }
+
+    /// Switch to a new image. Returns one that can be freed.
+    fn show(&mut self, image: RgbaImage) -> Option<Arc<RenderImage>> {
+        let next = Arc::new(RenderImage::new(vec![Frame::new(image)]));
+        std::mem::replace(&mut self.retired, self.image.replace(next))
     }
 
     /// Pure deterministic step helper (used by unit tests as well as `step`).
     fn advance_dt(&mut self, dt: f32, playing: bool) {
-        let target_speed = if playing { 1.0 } else { PAUSED_SPEED };
+        let target_speed = if playing { PLAYING_SPEED } else { PAUSED_SPEED };
         let blend = (dt * SPEED_EASE_RATE).min(1.0);
         self.speed += (target_speed - self.speed) * blend;
-        self.phase += dt * self.speed;
-        // Keep phase bounded over multi-day sessions without visible seams.
-        if self.phase > 10_000.0 {
-            self.phase -= 10_000.0;
-        }
-
-        if self.prev.is_some() {
-            self.mix = (self.mix + dt / CROSSFADE_SECS).min(1.0);
-            if self.mix >= 1.0
-                && let Some(done) = self.prev.take()
-            {
-                self.retired.extend(done.render_images());
-            }
-        }
+        self.phase += f64::from(dt * self.speed);
+        self.mix = (self.mix + dt / CROSSFADE_SECS).min(1.0);
     }
 
-    /// Whether the backdrop needs another animation frame (always true while
-    /// visible so the blurred gradient drifts and breathes continuously).
-    pub fn is_animating(&self) -> bool {
-        self.speed > 0.0 || self.prev.is_some()
+    /// The size of the Lyrics view; zero until it has been drawn once.
+    pub fn view_size(&self) -> Size<Pixels> {
+        self.view.get()
     }
 
-    /// Build the full-bleed GPU backdrop element to place behind the lyrics.
+    /// The background, to place behind the lyrics.
     pub fn render(&self) -> AnyElement {
-        let phase = self.phase;
-        let curr = self.current.clone();
-        let prev = self.prev.clone();
-        let mix = smoothstep(self.mix);
-
-        let mut container = div().absolute().inset_0().size_full().overflow_hidden();
-
-        if let Some(prev_bd) = prev {
-            // Paint outgoing backdrop at full opacity underneath, then fade in
-            // the incoming backdrop cleanly on top.
-            container = container.child(backdrop_canvas(prev_bd, phase)).child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .opacity(mix)
-                    .child(backdrop_canvas(curr, phase)),
-            );
-        } else {
-            container = container.child(backdrop_canvas(curr, phase));
-        }
-
-        container.into_any_element()
-    }
-}
-
-/// One GPU-painted backdrop layer (base gradient + drifting blurred washes +
-/// 6 orbiting analytical Gaussian orbs + adaptive readability scrim).
-fn backdrop_canvas(backdrop: LyricsBackdrop, phase: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            paint_backdrop(&backdrop, phase, bounds, window);
-        },
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
-}
-
-/// Paint all GPU primitives for a single backdrop inside a clipped `ContentMask`.
-fn paint_backdrop(backdrop: &LyricsBackdrop, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
-    let w = f32::from(bounds.size.width);
-    let h = f32::from(bounds.size.height);
-    if w <= 1.0 || h <= 1.0 {
-        return;
-    }
-
-    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        // 1. Slowly rotating deep Oklab base gradient.
-        let angle = 135.0 + 38.0 * (t * 0.13).sin();
-        let base_grad = linear_gradient(
-            angle,
-            linear_color_stop(backdrop.base_top, 0.0),
-            linear_color_stop(backdrop.base_bottom, 1.0),
+        let image = self.image.clone();
+        let view = self.view.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                view.set(bounds.size);
+                let Some(image) = image else { return };
+                // A little oversized, so the soft outer edge is cut off.
+                let edge_x = bounds.size.width / FIELD_W as f32;
+                let edge_y = bounds.size.height / FIELD_H as f32;
+                let stretched = Bounds {
+                    origin: point(bounds.origin.x - edge_x, bounds.origin.y - edge_y),
+                    size: size(
+                        bounds.size.width + edge_x * 2.,
+                        bounds.size.height + edge_y * 2.,
+                    ),
+                };
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let corners = Corners::all(px(0.));
+                    let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
+                });
+            },
         )
-        .color_space(ColorSpace::Oklab);
-        window.paint_quad(fill(bounds, base_grad));
-
-        let max_dim = w.max(h);
-
-        // 2. Counter-drifting, breathing ultra-blurred album art washes.
-        // Passing `image_bounds == draw_bounds` lets GPUI take its sub-pixel
-        // GPU bilinear `SIMPLE_PRIMITIVE_FLAG` fast path clipped to `bounds`.
-        if let Some(wash_a) = &backdrop.wash_a {
-            let scale = 1.72 + 0.12 * (t * 0.19).sin();
-            let side = max_dim * scale;
-            let dx = w * 0.20 * (t * 0.16).sin();
-            let dy = h * 0.20 * (t * 0.123 + 1.1).cos();
-            let wash_bounds = Bounds {
-                origin: point(
-                    bounds.origin.x + px((w - side) * 0.5 + dx),
-                    bounds.origin.y + px((h - side) * 0.5 + dy),
-                ),
-                size: size(px(side), px(side)),
-            };
-            let _ = window.paint_image(
-                wash_bounds,
-                wash_bounds,
-                Corners::default(),
-                wash_a.clone(),
-                0,
-                false,
-            );
-        }
-
-        if let Some(wash_b) = &backdrop.wash_b {
-            let scale = 1.84 + 0.14 * (t * 0.15 + 2.4).cos();
-            let side = max_dim * scale;
-            let dx = -w * 0.22 * (t * 0.131 + 2.2).cos();
-            let dy = h * 0.19 * (t * 0.173 + 0.5).sin();
-            let wash_bounds = Bounds {
-                origin: point(
-                    bounds.origin.x + px((w - side) * 0.5 + dx),
-                    bounds.origin.y + px((h - side) * 0.5 + dy),
-                ),
-                size: size(px(side), px(side)),
-            };
-            let _ = window.paint_image(
-                wash_bounds,
-                wash_bounds,
-                Corners::default(),
-                wash_b.clone(),
-                0,
-                false,
-            );
-        }
-
-        // 3. Six analytical GPU Gaussian-blurred color orbs moving along
-        // mutually irrational harmonic orbits so the motion never feels
-        // repetitive or mechanical.
-        struct OrbTrack {
-            cx: f32,
-            cy: f32,
-            ax: f32,
-            ay: f32,
-            fx: f32,
-            fy: f32,
-            px_phase: f32,
-            py_phase: f32,
-            size_frac: f32,
-            blur_frac: f32,
-            alpha_base: f32,
-            alpha_amp: f32,
-            alpha_freq: f32,
-        }
-        const TRACKS: [OrbTrack; 6] = [
-            OrbTrack {
-                cx: 0.26,
-                cy: 0.28,
-                ax: 0.30,
-                ay: 0.24,
-                fx: 0.23,
-                fy: 0.17,
-                px_phase: 0.0,
-                py_phase: 0.9,
-                size_frac: 0.44,
-                blur_frac: 0.32,
-                alpha_base: 0.56,
-                alpha_amp: 0.10,
-                alpha_freq: 0.29,
-            },
-            OrbTrack {
-                cx: 0.74,
-                cy: 0.30,
-                ax: 0.28,
-                ay: 0.28,
-                fx: 0.19,
-                fy: 0.25,
-                px_phase: 1.7,
-                py_phase: 0.3,
-                size_frac: 0.48,
-                blur_frac: 0.36,
-                alpha_base: 0.52,
-                alpha_amp: 0.10,
-                alpha_freq: 0.21,
-            },
-            OrbTrack {
-                cx: 0.50,
-                cy: 0.52,
-                ax: 0.34,
-                ay: 0.26,
-                fx: 0.15,
-                fy: 0.21,
-                px_phase: 3.1,
-                py_phase: 1.8,
-                size_frac: 0.50,
-                blur_frac: 0.38,
-                alpha_base: 0.48,
-                alpha_amp: 0.09,
-                alpha_freq: 0.24,
-            },
-            OrbTrack {
-                cx: 0.24,
-                cy: 0.74,
-                ax: 0.30,
-                ay: 0.24,
-                fx: 0.27,
-                fy: 0.16,
-                px_phase: 4.4,
-                py_phase: 2.7,
-                size_frac: 0.42,
-                blur_frac: 0.31,
-                alpha_base: 0.54,
-                alpha_amp: 0.10,
-                alpha_freq: 0.31,
-            },
-            OrbTrack {
-                cx: 0.76,
-                cy: 0.72,
-                ax: 0.29,
-                ay: 0.26,
-                fx: 0.17,
-                fy: 0.29,
-                px_phase: 2.3,
-                py_phase: 4.1,
-                size_frac: 0.46,
-                blur_frac: 0.35,
-                alpha_base: 0.50,
-                alpha_amp: 0.09,
-                alpha_freq: 0.18,
-            },
-            OrbTrack {
-                cx: 0.52,
-                cy: 0.22,
-                ax: 0.36,
-                ay: 0.34,
-                fx: 0.13,
-                fy: 0.18,
-                px_phase: 5.2,
-                py_phase: 3.5,
-                size_frac: 0.38,
-                blur_frac: 0.30,
-                alpha_base: 0.44,
-                alpha_amp: 0.11,
-                alpha_freq: 0.26,
-            },
-        ];
-
-        for (i, tr) in TRACKS.iter().enumerate() {
-            let breathe = 1.0 + 0.12 * (t * tr.alpha_freq + tr.px_phase).sin();
-            let diam = (max_dim * tr.size_frac * breathe).max(120.0);
-            let blur = (max_dim * tr.blur_frac).max(96.0);
-
-            let x = w * (tr.cx + tr.ax * (t * tr.fx + tr.px_phase).sin());
-            let y = h * (tr.cy + tr.ay * (t * tr.fy + tr.py_phase).cos());
-
-            let orb_bounds = Bounds {
-                origin: point(
-                    bounds.origin.x + px(x - diam * 0.5),
-                    bounds.origin.y + px(y - diam * 0.5),
-                ),
-                size: size(px(diam), px(diam)),
-            };
-            let alpha = (tr.alpha_base + tr.alpha_amp * (t * tr.alpha_freq + tr.py_phase).cos())
-                .clamp(0.15, 0.80);
-            let mut color = backdrop.orbs[i];
-            color.a = alpha;
-
-            let shadow = BoxShadow {
-                color,
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(blur),
-                spread_radius: px(0.0),
-                inset: false,
-            };
-            window.paint_drop_shadows(orb_bounds, Corners::all(px(diam * 0.5)), &[shadow]);
-        }
-
-        // 4. Adaptive readability scrim so white lyrics stay crisp on any cover.
-        let scrim = hsla(0.0, 0.0, 0.0, backdrop.scrim_alpha);
-        window.paint_quad(fill(bounds, scrim));
-    });
-}
-
-/// Chroma-weighted mean RGB over a normalized rectangle `[x0, x1] × [y0, y1]`.
-fn sample_zone(img: &RgbaImage, x0: f32, y0: f32, x1: f32, y1: f32) -> (f32, f32, f32) {
-    let w = img.width() as f32;
-    let h = img.height() as f32;
-    let px0 = ((x0 * w).floor() as u32).min(img.width().saturating_sub(1));
-    let py0 = ((y0 * h).floor() as u32).min(img.height().saturating_sub(1));
-    let px1 = ((x1 * w).ceil() as u32).clamp(px0 + 1, img.width());
-    let py1 = ((y1 * h).ceil() as u32).clamp(py0 + 1, img.height());
-
-    let (mut sr, mut sg, mut sb, mut sw) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-    for y in py0..py1 {
-        for x in px0..px1 {
-            let p = img.get_pixel(x, y);
-            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
-            let (_, s, l) = rgb_to_hsl(r, g, b);
-            // Favour chromatic mid-tones over near-black / near-white borders.
-            let mid_weight = 1.0 - (2.0 * l - 1.0).abs() * 0.65;
-            let weight = 0.15 + s * 2.4 * mid_weight;
-            sr += r * weight;
-            sg += g * weight;
-            sb += b * weight;
-            sw += weight;
-        }
+        .absolute()
+        .inset_0()
+        .size_full()
+        .into_any_element()
     }
-    if sw <= 1e-6 {
-        (0.15, 0.15, 0.18)
-    } else {
-        (sr / sw, sg / sw, sb / sw)
-    }
-}
-
-/// Grade an extracted orb swatch so it glows richly without washing out white text.
-fn grade_orb_color(r: f32, g: f32, b: f32, is_monochrome: bool) -> Hsla {
-    let (h, s, l) = rgb_to_hsl(r, g, b);
-    let out_s = if is_monochrome {
-        (s * 1.1).clamp(0.0, 0.12)
-    } else {
-        (s * 1.38 + 0.10).clamp(0.18, 0.90)
-    };
-    // Soft-compress luminance into a lush dark-mode glow band.
-    let out_l = (0.20 + 0.30 * (l / (l + 0.45))).clamp(0.18, 0.48);
-    hsla(h, out_s, out_l, 1.0)
-}
-
-/// Grade a deep atmospheric base tone derived from the cover.
-fn grade_base_color(r: f32, g: f32, b: f32, is_monochrome: bool, target_l: f32) -> Hsla {
-    let (h, s, l) = rgb_to_hsl(r, g, b);
-    let out_s = if is_monochrome {
-        (s * 0.8).clamp(0.0, 0.08)
-    } else {
-        (s * 0.85 + 0.08).clamp(0.12, 0.62)
-    };
-    let out_l = (target_l * (0.7 + 0.6 * l)).clamp(0.05, 0.15);
-    hsla(h, out_s, out_l, 1.0)
-}
-
-/// Convert a blurred RGBA cover into a color-graded straight-alpha BGRA
-/// `RenderImage` ready for GPUI's texture atlas.
-fn build_wash_texture(
-    blurred: &RgbaImage,
-    is_monochrome: bool,
-    rotate_180: bool,
-    alpha: u8,
-) -> Arc<RenderImage> {
-    let (w, h) = blurred.dimensions();
-    let mut bgra = RgbaImage::new(w, h);
-    for y in 0..h {
-        let sy = if rotate_180 { h - 1 - y } else { y };
-        for x in 0..w {
-            let sx = if rotate_180 { w - 1 - x } else { x };
-            let p = blurred.get_pixel(sx, sy);
-            let (r, g, b) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
-            let (hue, sat, lit) = rgb_to_hsl(r, g, b);
-            let gs = if is_monochrome {
-                (sat * 1.05).clamp(0.0, 0.10)
-            } else {
-                (sat * 1.35 + 0.06).clamp(0.10, 0.88)
-            };
-            let gl = (0.09 + 0.34 * (lit / (lit + 0.50))).clamp(0.08, 0.42);
-            let (or, og, ob) = hsl_to_rgb(hue, gs, gl);
-            // GPUI `RenderImage` pixels are BGRA (straight alpha).
-            bgra.put_pixel(
-                x,
-                y,
-                image::Rgba([
-                    (ob * 255.0).round() as u8,
-                    (og * 255.0).round() as u8,
-                    (or * 255.0).round() as u8,
-                    alpha,
-                ]),
-            );
-        }
-    }
-    Arc::new(RenderImage::new(vec![Frame::new(bgra)]))
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -630,155 +660,153 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Convert sRGB `[0, 1]` channels to HSL (`h`, `s`, `l` all in `[0, 1]`).
-fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) * 0.5;
-    let d = max - min;
-    if d < 1e-6 {
-        return (0.0, 0.0, l);
-    }
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let h = if (max - r).abs() < 1e-6 {
-        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
-    } else if (max - g).abs() < 1e-6 {
-        ((b - r) / d + 2.0) / 6.0
-    } else {
-        ((r - g) / d + 4.0) / 6.0
-    };
-    (h.rem_euclid(1.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
-}
-
-/// Convert HSL (`[0, 1]`) back to sRGB (`[0, 1]`).
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
-    if s < 1e-6 {
-        return (l, l, l);
-    }
-    let q = if l < 0.5 {
-        l * (1.0 + s)
-    } else {
-        l + s - l * s
-    };
-    let p = 2.0 * l - q;
-    let hue_ch = |mut t: f32| {
-        t = t.rem_euclid(1.0);
-        if t < 1.0 / 6.0 {
-            p + (q - p) * 6.0 * t
-        } else if t < 0.5 {
-            q
-        } else if t < 2.0 / 3.0 {
-            p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        } else {
-            p
-        }
-    };
-    (hue_ch(h + 1.0 / 3.0), hue_ch(h), hue_ch(h - 1.0 / 3.0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn solid_image(r: u8, g: u8, b: u8) -> DynamicImage {
-        let buf = RgbaImage::from_pixel(64, 64, image::Rgba([r, g, b, 255]));
-        DynamicImage::ImageRgba8(buf)
-    }
-
-    #[test]
-    fn bright_white_cover_stays_dark_and_monochrome_for_lyrics_legibility() {
-        let img = solid_image(255, 255, 255);
-        let bd = LyricsBackdrop::from_image(&img, 1);
-        assert!(bd.base_top.l <= 0.16);
-        assert!(bd.base_bottom.l <= 0.16);
-        assert!(bd.scrim_alpha >= 0.35);
-        for orb in &bd.orbs {
-            assert!(
-                orb.s <= 0.12,
-                "white cover should stay monochrome, got s={}",
-                orb.s
-            );
-            assert!(orb.l <= 0.50, "orb too bright for white text: l={}", orb.l);
+    /// A cover with vertical stripes of these colors and widths, 64 in all.
+    fn striped(stripes: &[([u8; 3], u32)]) -> DynamicImage {
+        let mut row = Vec::new();
+        for &([r, g, b], width) in stripes {
+            row.extend(std::iter::repeat_n(
+                image::Rgba([r, g, b, 255]),
+                width as usize,
+            ));
         }
-        assert!(bd.wash_a.is_some() && bd.wash_b.is_some());
+        assert_eq!(row.len(), 64);
+        DynamicImage::ImageRgba8(RgbaImage::from_fn(64, 64, |x, _| row[x as usize]))
+    }
+
+    fn lab([r, g, b]: [u8; 3]) -> Lab {
+        Lab::from_rgb([r, g, b].map(|c| f32::from(c) / 255.))
     }
 
     #[test]
-    fn vibrant_split_cover_preserves_distinct_regional_hues() {
-        let mut buf = RgbaImage::new(64, 64);
-        for y in 0..64 {
-            for x in 0..64 {
-                let px = if x < 32 {
-                    image::Rgba([230, 35, 50, 255]) // crimson left
-                } else {
-                    image::Rgba([30, 175, 240, 255]) // cyan right
-                };
-                buf.put_pixel(x, y, px);
+    fn oklab_roundtrip_is_accurate() {
+        for rgb in [[0.9, 0.2, 0.3], [0.1, 0.8, 0.5], [0.5; 3], [0.; 3], [1.; 3]] {
+            for (was, is) in rgb.into_iter().zip(Lab::from_rgb(rgb).to_rgb()) {
+                assert!((was - is).abs() < 2e-3, "{was} became {is}");
             }
         }
-        let bd = LyricsBackdrop::from_image(&DynamicImage::ImageRgba8(buf), 42);
-        // Top-left orb (0) vs top-right orb (1) should have very different hues.
-        let dh = (bd.orbs[0].h - bd.orbs[1].h).abs();
-        let hue_dist = dh.min(1.0 - dh);
-        assert!(
-            hue_dist > 0.25,
-            "expected distinct regional hues, got dist={hue_dist}"
-        );
-        assert!(bd.orbs[0].s > 0.45 && bd.orbs[1].s > 0.45);
     }
 
     #[test]
-    fn crossfade_completes_and_retires_old_textures() {
-        let mut state = LyricsBgState::new(0x7c3aed);
-        let bd1 = LyricsBackdrop::from_image(&solid_image(200, 40, 80), 10);
-        let bd2 = LyricsBackdrop::from_image(&solid_image(40, 120, 220), 20);
-
-        state.set_backdrop(bd1);
-        // Replacing while previous was accent (no RenderImages) retires nothing yet.
-        state.advance_dt(1.0, true);
-        assert!(state.prev.is_none());
-
-        state.set_backdrop(bd2);
-        assert!(state.prev.is_some());
-        // Mid-transition: still crossfading.
-        state.advance_dt(0.3, true);
-        assert!(state.prev.is_some());
-        assert!(state.mix > 0.2 && state.mix < 0.5);
-
-        // Finish transition: old bd1's two wash RenderImages should be retired.
-        state.advance_dt(0.8, true);
-        assert!(state.prev.is_none());
-        assert_eq!(state.retired.len(), 2);
-    }
-
-    #[test]
-    fn same_key_does_not_restart_crossfade() {
-        let mut state = LyricsBgState::new(0x7c3aed);
-        let bd1 = LyricsBackdrop::from_image(&solid_image(120, 40, 200), 99);
-        state.set_backdrop(bd1.clone());
-        state.advance_dt(1.2, true);
-        assert!(state.prev.is_none());
-        state.set_backdrop(bd1);
-        assert!(state.prev.is_none());
-    }
-
-    #[test]
-    fn hsl_roundtrip_is_accurate() {
-        for &(r, g, b) in &[
-            (0.9, 0.2, 0.3),
-            (0.1, 0.8, 0.5),
-            (0.2, 0.3, 0.95),
-            (0.5, 0.5, 0.5),
-        ] {
-            let (h, s, l) = rgb_to_hsl(r, g, b);
-            let (rr, gg, bb) = hsl_to_rgb(h, s, l);
-            assert!((r - rr).abs() < 1e-4);
-            assert!((g - gg).abs() < 1e-4);
-            assert!((b - bb).abs() < 1e-4);
+    fn finds_every_main_color_even_small_bright_ones() {
+        let stripes = [
+            ([12, 12, 14], 34),
+            ([220, 40, 50], 10),
+            ([30, 120, 230], 8),
+            ([240, 200, 40], 8),
+            ([40, 170, 80], 4),
+        ];
+        let colors = main_colors(&striped(&stripes));
+        for (stripe, _) in stripes {
+            let nearest = colors
+                .iter()
+                .map(|(c, _)| c.distance(lab(stripe)))
+                .fold(f32::MAX, f32::min);
+            assert!(nearest < 0.07, "{stripe:?} missing from {colors:?}");
         }
+        let shares: f32 = colors.iter().map(|(_, share)| share).sum();
+        assert!((shares - 1.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn colors_stay_dark_enough_for_white_lyrics() {
+        for color in [[255, 255, 255], [255, 240, 0], [0, 255, 255], [255, 0, 255]] {
+            let backdrop = LyricsBackdrop::from_image(&striped(&[(color, 64)]), 1);
+            for pixel in draw_swirl(&backdrop.spots, &Motion::at(3., 1.6)).pixels() {
+                let [b, g, r, _] = pixel.0;
+                assert!(lab([r, g, b]).l < 0.66, "{color:?} gave {:?}", pixel.0);
+            }
+        }
+    }
+
+    #[test]
+    fn gray_covers_stay_gray() {
+        let cover = striped(&[([255; 3], 20), ([128; 3], 24), ([5; 3], 20)]);
+        for spot in LyricsBackdrop::from_image(&cover, 1).spots {
+            assert!(spot.chroma() < 0.01, "{spot:?}");
+        }
+    }
+
+    #[test]
+    fn one_color_covers_still_have_shades_to_swirl() {
+        let backdrop = LyricsBackdrop::from_image(&striped(&[([200, 40, 80], 64)]), 1);
+        let lights = backdrop.spots.map(|s| s.l);
+        let spread =
+            lights.iter().copied().fold(0., f32::max) - lights.iter().copied().fold(1., f32::min);
+        assert!(spread > 0.1, "{lights:?}");
+    }
+
+    #[test]
+    fn the_swirl_shows_all_colors_and_moves() {
+        let spots = fill_spots(&[
+            (lab([160, 20, 30]), 0.6),
+            (lab([20, 60, 150]), 0.3),
+            (lab([20, 120, 40]), 0.1),
+        ]);
+        let first = draw_swirl(&spots, &Motion::at(10., 1.6));
+        for want in [[160, 20, 30], [20, 60, 150], [20, 120, 40]] {
+            let near = first
+                .pixels()
+                .filter(|p| lab([p[2], p[1], p[0]]).distance(lab(want)) < 0.05)
+                .count();
+            assert!(near > 60, "only {near} pixels of {want:?}");
+        }
+        assert_ne!(first, draw_swirl(&spots, &Motion::at(11., 1.6)));
+    }
+
+    #[test]
+    fn crossfade_is_smooth_even_when_interrupted() {
+        let mut state = LyricsBgState::new(0x7c3aed);
+        let cover = |rgb, key| LyricsBackdrop::from_image(&striped(&[(rgb, 64)]), key);
+        state.set_backdrop(cover([200, 40, 80], 10));
+        state.advance_dt(0.4, true);
+        let before = state.spots();
+        state.set_backdrop(cover([40, 120, 220], 20));
+        for (was, is) in before.iter().zip(state.spots()) {
+            assert!(was.distance(is) < 1e-4);
+        }
+        let end = cover([40, 120, 220], 20);
+        state.advance_dt(1.0, true);
+        assert!(state.spots()[0].distance(end.spots[0]) < 1e-4);
+        // The same cover again changes nothing.
+        state.set_backdrop(end);
+        assert_eq!(state.mix, 1.);
+    }
+
+    #[test]
+    fn an_image_is_freed_only_after_the_next_one_is_up() {
+        let mut state = LyricsBgState::new(0x7c3aed);
+        let mut redraw = || {
+            let freed = state.show(RgbaImage::new(4, 4)).map(|i| i.id);
+            (state.image.as_ref().unwrap().id, freed)
+        };
+        let (first, freed) = redraw();
+        assert_eq!(freed, None);
+        assert_eq!(redraw().1, None);
+        assert_eq!(redraw().1, Some(first));
+    }
+
+    #[test]
+    fn the_background_thread_keeps_new_images_coming() {
+        let mut state = LyricsBgState::new(0x7c3aed);
+        state.step(true);
+        let first = state.image.as_ref().unwrap().id;
+        let started = Instant::now();
+        while state.image.as_ref().unwrap().id == first {
+            assert!(started.elapsed() < Duration::from_secs(20), "nothing drawn");
+            thread::sleep(Duration::from_millis(5));
+            state.step(true);
+        }
+        // One that ended is replaced.
+        state.painter = Some(Painter {
+            requests: mpsc::channel().0,
+            images: mpsc::channel().1,
+            busy: true,
+        });
+        state.step(true);
+        assert!(state.painter.as_ref().is_none_or(|p| p.busy));
     }
 }

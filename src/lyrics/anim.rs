@@ -19,14 +19,6 @@ const SCROLL_OMEGA: f32 = 9.5;
 /// Where the current line sits, as a fraction of the view height.
 pub const ANCHOR: f32 = 0.4;
 
-/// Result of advancing the lyrics animation by one frame.
-pub struct LyricsStep {
-    /// True while anything is still moving and another frame is needed.
-    pub busy: bool,
-    /// True if the scroll offset was updated this frame.
-    pub scrolled: bool,
-}
-
 /// Opacity of a line spanning `top..bottom` in a view `view_h` tall (both
 /// measured from the view's top edge). It eases to 0 over `fade` pixels, so a
 /// line is invisible by the time the view's edge would cut through it.
@@ -133,7 +125,7 @@ impl LyricsAnim {
     }
 
     /// Advance one frame.
-    pub fn step(&mut self) -> LyricsStep {
+    pub fn step(&mut self) -> bool {
         let now = Instant::now();
         // After an idle period, start from a nominal 60fps frame.
         let dt = self
@@ -225,7 +217,7 @@ impl LyricsAnim {
         }
 
         self.last_frame = busy.then_some(now);
-        LyricsStep { busy, scrolled }
+        scrolled
     }
 
     /// Scroll distance that puts `line` at the anchor, from the previous
