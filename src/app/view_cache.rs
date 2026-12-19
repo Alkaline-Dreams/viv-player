@@ -19,10 +19,6 @@ impl MusicPlayer {
         self.view_cache.albums_filter_dirty = true;
         self.view_cache.artists_dirty = true;
         self.view_cache.artists_filter_dirty = true;
-        self.view_cache.genres_dirty = true;
-        self.view_cache.genres_filter_dirty = true;
-        self.view_cache.years_dirty = true;
-        self.view_cache.years_filter_dirty = true;
         self.view_cache.playlist_dirty = true;
         self.view_cache.playlist_grids_dirty = true;
     }
@@ -33,8 +29,6 @@ impl MusicPlayer {
         self.view_cache.songs_dirty = true;
         self.view_cache.albums_filter_dirty = true;
         self.view_cache.artists_filter_dirty = true;
-        self.view_cache.genres_filter_dirty = true;
-        self.view_cache.years_filter_dirty = true;
         self.view_cache.playlist_dirty = true;
     }
 
@@ -111,32 +105,6 @@ impl MusicPlayer {
                 self.view_cache.filtered_artists = (!self.search_query.trim().is_empty())
                     .then(|| library::group_artists(&self.library_tracks, &self.search_query));
                 self.view_cache.artists_filter_dirty = false;
-            }
-        }
-
-        if matches!(self.nav, NavView::Genres | NavView::GenreDetail(_)) {
-            if self.view_cache.genres_dirty {
-                self.view_cache.all_genres = library::group_genres(&self.library_tracks, "");
-                self.view_cache.genres_dirty = false;
-                self.view_cache.genres_filter_dirty = true;
-            }
-            if self.view_cache.genres_filter_dirty {
-                self.view_cache.filtered_genres = (!self.search_query.trim().is_empty())
-                    .then(|| library::group_genres(&self.library_tracks, &self.search_query));
-                self.view_cache.genres_filter_dirty = false;
-            }
-        }
-
-        if matches!(self.nav, NavView::Years | NavView::YearDetail(_)) {
-            if self.view_cache.years_dirty {
-                self.view_cache.all_years = library::group_years(&self.library_tracks, "");
-                self.view_cache.years_dirty = false;
-                self.view_cache.years_filter_dirty = true;
-            }
-            if self.view_cache.years_filter_dirty {
-                self.view_cache.filtered_years = (!self.search_query.trim().is_empty())
-                    .then(|| library::group_years(&self.library_tracks, &self.search_query));
-                self.view_cache.years_filter_dirty = false;
             }
         }
 

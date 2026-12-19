@@ -50,7 +50,6 @@ pub struct BasicTags {
     pub artist: Option<String>,
     pub album_artist: Option<String>,
     pub album: Option<String>,
-    pub genre: Option<String>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub year: Option<u32>,
@@ -101,7 +100,6 @@ fn extract_text_tags(file: &lofty::file::TaggedFile) -> BasicTags {
         tags.artist = non_empty(tag.artist()).or_else(|| album_artist.clone());
         tags.album_artist = album_artist;
         tags.album = non_empty(tag.album());
-        tags.genre = non_empty(tag.genre());
         tags.track_number = tag.track().filter(|&n| n > 0);
         tags.disc_number = tag.disk().filter(|&n| n > 0);
         tags.year = tag

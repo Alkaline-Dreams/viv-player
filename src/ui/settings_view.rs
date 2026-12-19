@@ -8,10 +8,7 @@ use gpui::{
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
-    audio::{
-        engine,
-        eq::{EQ_BANDS, EQ_LABELS, EQ_MAX_DB, EQ_MIN_DB, EqPreset},
-    },
+    audio::engine,
     format::format_count,
     library,
     settings::{
@@ -70,7 +67,6 @@ impl MusicPlayer {
         let old_offset = self.settings.lyrics_offset_ms;
         let old_normalize = self.settings.normalize;
         let old_crossfade = self.settings.crossfade_secs;
-        let old_eq = (self.settings.eq_enabled, self.settings.eq_bands);
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -85,9 +81,6 @@ impl MusicPlayer {
         }
         if self.settings.crossfade_secs != old_crossfade {
             self.cancel_gapless();
-        }
-        if (self.settings.eq_enabled, self.settings.eq_bands) != old_eq {
-            self.sync_eq();
         }
         cx.notify();
     }
@@ -219,85 +212,81 @@ impl MusicPlayer {
             .to_string()
             .into();
         let p = palette();
-        let device_menu = self.device_dropdown_open.then(|| {
-            let option_row = |id: gpui::ElementId,
-                              label: SharedString,
-                              selected: bool,
-                              target: Option<String>| {
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .map(|d| {
-                        if selected {
-                            d.bg(rgb(p.tint))
-                        } else {
-                            d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                        }
-                    })
-                    .child(div().min_w_0().truncate().child(label))
-                    .when(selected, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(p.accent))
-                                .child("✓"),
+        let device_menu =
+            self.device_dropdown_open.then(|| {
+                let option_row = |id: gpui::ElementId,
+                                  label: SharedString,
+                                  selected: bool,
+                                  target: Option<String>| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(CORNER))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(rgb(TEXT))
+                        .map(|d| {
+                            if selected {
+                                d.bg(rgb(p.tint))
+                            } else {
+                                d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
+                            }
+                        })
+                        .child(div().min_w_0().truncate().child(label))
+                        .when(selected, |d| {
+                            d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
                         )
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.device_dropdown_open = false;
-                        this.switch_output_device(target.clone(), cx);
-                    }))
-            };
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.device_dropdown_open = false;
+                            this.switch_output_device(target.clone(), cx);
+                        }))
+                };
 
-            deferred(
-                div()
-                    .id("audio-dev-menu")
-                    .occlude()
-                    .absolute()
-                    .top_full()
-                    .mt_1()
-                    .left_0()
-                    .w_full()
-                    .max_h(px(scaled(220.)))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .p_1()
-                    .rounded(px(CORNER))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(Hsla::from(rgb(TRACK_BG)))
-                    .shadow_lg()
-                    .child(option_row(
-                        "audio-dev-opt-default".into(),
-                        "System default".into(),
-                        s.output_device.is_none(),
-                        None,
-                    ))
-                    .children(self.output_devices.iter().cloned().enumerate().map(
-                        |(i, name)| {
-                            let selected = s.output_device.as_deref() == Some(name.as_str());
-                            let label: SharedString = name.clone().into();
-                            option_row(("audio-dev-opt", i).into(), label, selected, Some(name))
-                        },
-                    )),
-            )
-            .with_priority(3)
-        });
+                deferred(
+                    div()
+                        .id("audio-dev-menu")
+                        .occlude()
+                        .absolute()
+                        .top_full()
+                        .mt_1()
+                        .left_0()
+                        .w_full()
+                        .max_h(px(scaled(220.)))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .p_1()
+                        .rounded(px(CORNER))
+                        .bg(rgb(PANEL))
+                        .border_1()
+                        .border_color(Hsla::from(rgb(TRACK_BG)))
+                        .shadow_lg()
+                        .child(option_row(
+                            "audio-dev-opt-default".into(),
+                            "System default".into(),
+                            s.output_device.is_none(),
+                            None,
+                        ))
+                        .children(self.output_devices.iter().cloned().enumerate().map(
+                            |(i, name)| {
+                                let selected = s.output_device.as_deref() == Some(name.as_str());
+                                let label: SharedString = name.clone().into();
+                                option_row(("audio-dev-opt", i).into(), label, selected, Some(name))
+                            },
+                        )),
+                )
+                .with_priority(3)
+            });
 
         let device_dropdown = div()
             .relative()
@@ -325,12 +314,13 @@ impl MusicPlayer {
                     .text_xs()
                     .text_color(rgb(TEXT))
                     .child(div().min_w_0().truncate().child(current_device_label))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(rgb(MUTED))
-                            .child(if self.device_dropdown_open { "▴" } else { "▾" }),
-                    )
+                    .child(div().flex_none().text_color(rgb(MUTED)).child(
+                        if self.device_dropdown_open {
+                            "▴"
+                        } else {
+                            "▾"
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -344,148 +334,6 @@ impl MusicPlayer {
                     })),
             )
             .children(device_menu);
-
-        let eq_toggle = toggle("eq-toggle", s.eq_enabled)
-            .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.eq_enabled = !s.eq_enabled, cx)));
-        let active_preset = EqPreset::matching(&s.eq_bands);
-        let eq_panel = s.eq_enabled.then(|| {
-            let p = palette();
-            let presets = div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .pb_2()
-                .children(EqPreset::ALL.into_iter().enumerate().map(|(i, preset)| {
-                    pill(("eq-preset", i), preset.label(), active_preset == Some(preset)).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.change(|s| s.eq_bands = preset.bands(), cx);
-                        }),
-                    )
-                }));
-
-            let bar_h = scaled(76.);
-            let bands_row = div()
-                .flex()
-                .items_end()
-                .justify_between()
-                .gap_1()
-                .p_2()
-                .rounded(px(CORNER))
-                .bg(rgb(BG))
-                .children((0..EQ_BANDS).map(|ix| {
-                    let db = s.eq_bands[ix];
-                    let norm = ((db - EQ_MIN_DB) / (EQ_MAX_DB - EQ_MIN_DB)).clamp(0., 1.);
-                    let fill_h = (norm * bar_h).round();
-                    let db_label = if db.abs() < 0.05 {
-                        "0".to_string()
-                    } else if db > 0. {
-                        format!("+{db:.0}")
-                    } else {
-                        format!("{db:.0}")
-                    };
-                    div()
-                        .id(("eq-band", ix))
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .on_scroll(cx.listener(move |this, ev: &gpui::ScrollEvent, _, cx| {
-                            let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
-                            let step = if dy > 0. { 1. } else if dy < 0. { -1. } else { 0. };
-                            if step != 0. {
-                                this.change(
-                                    |s| {
-                                        s.eq_bands[ix] =
-                                            (s.eq_bands[ix] + step).clamp(EQ_MIN_DB, EQ_MAX_DB);
-                                    },
-                                    cx,
-                                );
-                            }
-                            cx.stop_propagation();
-                        }))
-                        .child(
-                            div()
-                                .id(("eq-up", ix))
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .cursor_pointer()
-                                .hover(|st| st.text_color(rgb(TEXT)))
-                                .child("+")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change(
-                                        |s| {
-                                            s.eq_bands[ix] =
-                                                (s.eq_bands[ix] + 1.).clamp(EQ_MIN_DB, EQ_MAX_DB);
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id(("eq-bar", ix))
-                                .relative()
-                                .w(px(scaled(14.)))
-                                .h(px(bar_h))
-                                .rounded(px(CORNER))
-                                .bg(rgb(TRACK_BG))
-                                .overflow_hidden()
-                                .cursor_pointer()
-                                // Center 0 dB hairline
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .top(px((bar_h * 0.5).round()))
-                                        .h(px(1.))
-                                        .bg(with_alpha(TEXT, 0.2)),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom_0()
-                                        .h(px(fill_h))
-                                        .bg(rgb(p.accent)),
-                                )
-                                // Click resets band to 0 dB
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change(|s| s.eq_bands[ix] = 0., cx);
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id(("eq-dn", ix))
-                                .text_xs()
-                                .text_color(rgb(MUTED))
-                                .cursor_pointer()
-                                .hover(|st| st.text_color(rgb(TEXT)))
-                                .child("−")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change(
-                                        |s| {
-                                            s.eq_bands[ix] =
-                                                (s.eq_bands[ix] - 1.).clamp(EQ_MIN_DB, EQ_MAX_DB);
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .child(div().text_xs().text_color(rgb(TEXT)).child(db_label))
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(EQ_LABELS[ix]))
-                }));
-
-            div()
-                .flex()
-                .flex_col()
-                .pt_1()
-                .pb_2()
-                .child(presets)
-                .child(bands_row)
-        });
 
         // ---- lyrics ----
         let karaoke = toggle("karaoke", s.karaoke)
@@ -666,8 +514,6 @@ impl MusicPlayer {
                 crossfade,
             ))
             .child(row("Output device", "", device_dropdown))
-            .child(row("Equalizer", "", eq_toggle))
-            .children(eq_panel)
             .child(section("Lyrics"))
             .child(row(
                 "Karaoke wipe",

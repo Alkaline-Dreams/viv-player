@@ -61,9 +61,8 @@ impl MusicPlayer {
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.decoded_images.dispatch_pending(cx);
         self.sync_media_keys(cx);
-        if self.swapping_file {
-            self.folder_watcher.clear_pending();
-        } else if self.scanning_library == 0 && self.folder_watcher.take_due() {
+        // Tags being saved are known already, and a scan could read half of them.
+        if self.scanning_library == 0 && !self.saving_tags() && self.folder_watcher.take_due() {
             self.rescan_library(cx);
         }
         self.save_countdown = self.save_countdown.saturating_sub(1);
@@ -80,10 +79,7 @@ impl MusicPlayer {
         }
         if let Some(transition) = engine.take_gapless_started() {
             self.on_gapless_started(transition, cx);
-            cx.notify();
-            return;
-        }
-        if engine.is_empty() {
+        } else if engine.is_empty() {
             self.active = false;
             self.gapless_preparing = None;
             self.track_ended(cx);
@@ -120,11 +116,7 @@ impl MusicPlayer {
         if self.engine.is_some() {
             return true;
         }
-        match AudioEngine::new(
-            self.settings.output_device.as_deref(),
-            self.settings.eq_enabled,
-            self.settings.eq_bands,
-        ) {
+        match AudioEngine::new(self.settings.output_device.as_deref()) {
             Ok(engine) => {
                 engine.set_volume(self.settings.volume);
                 self.engine = Some(engine);
@@ -138,12 +130,18 @@ impl MusicPlayer {
         }
     }
 
-    pub(crate) fn sync_eq(&self) {
-        if let Some(engine) = &self.engine {
-            engine.set_eq(self.settings.eq_enabled, self.settings.eq_bands);
-        }
+    /// If the next song has started by itself, show it. Returns whether it had.
+    fn catch_up_gapless(&mut self, cx: &mut Context<Self>) -> bool {
+        let started = self.engine.as_ref();
+        let Some(transition) = started.and_then(AudioEngine::take_gapless_started) else {
+            return false;
+        };
+        self.on_gapless_started(transition, cx);
+        true
     }
 
+    /// Take back the song lined up to play next, because it may not be next
+    /// any more.
     pub(crate) fn cancel_gapless(&mut self) {
         self.gapless_preparing = None;
         if let Some(engine) = &self.engine {
@@ -151,17 +149,18 @@ impl MusicPlayer {
         }
     }
 
-    /// Switch the audio output device and seamlessly resume the playing song at
-    /// its current position.
+    /// Play through another output device, going on from the same place.
     pub(crate) fn switch_output_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
         if self.settings.output_device == device {
             return;
         }
-        let was_active = self.active;
+        self.catch_up_gapless(cx);
         let was_paused = self.engine.as_ref().is_some_and(AudioEngine::is_paused);
         let resume_pos = self.position;
-        let vol = self.volume();
-        let muted = self.engine.as_ref().is_some_and(AudioEngine::is_muted);
+        if self.engine.is_some() {
+            // The new engine starts out at the volume in the settings.
+            self.settings.volume = self.volume();
+        }
 
         self.settings.output_device = device;
         self.cancel_gapless();
@@ -172,16 +171,15 @@ impl MusicPlayer {
             cx.notify();
             return;
         }
-        if let Some(engine) = &self.engine {
-            engine.set_volume(vol);
-            engine.mute(muted);
-        }
-        if was_active
+        // A song whose file is being replaced is started again after that.
+        if self.active
+            && !self.swapping_file
             && let Some(track) = self.current.and_then(|ix| self.tracks.get(ix))
         {
             let path = track.path.clone();
             let gain = self.gain_for(&path);
             if let Some(engine) = &self.engine {
+                engine.mute(was_paused);
                 match engine.load(&path, gain, Duration::ZERO) {
                     Ok(duration) => {
                         if duration.is_some() {
@@ -200,13 +198,20 @@ impl MusicPlayer {
                     }
                 }
             }
+            if let Some(engine) = &self.engine {
+                engine.mute(false);
+            }
         }
         cx.notify();
     }
 
-    /// Which track should play next when crossfading is off (for gapless pre-queue).
+    /// The song that should follow the playing one without a gap.
     fn gapless_target(&self) -> Option<(u64, PathBuf)> {
-        if self.settings.crossfade_secs > 0 || self.dragging == Some(SliderKind::Seek) {
+        if self.settings.crossfade_secs > 0
+            || self.dragging == Some(SliderKind::Seek)
+            // An open file can't be replaced.
+            || self.saving_tags()
+        {
             return None;
         }
         if self.repeat == Repeat::One {
@@ -217,8 +222,7 @@ impl MusicPlayer {
             .map(|t| (t.id, t.path.clone()))
     }
 
-    /// Pre-decode and append the next track to rodio's `Player` ~5 s before the
-    /// current song ends so the transition is sample-accurate (0 ms gap).
+    /// Line up the next song when the playing one is about to end.
     fn maybe_prepare_gapless(&mut self, cx: &mut Context<Self>) {
         let Some(duration) = self.duration else {
             return;
@@ -242,26 +246,24 @@ impl MusicPlayer {
             return;
         }
         self.gapless_preparing = Some(next_id);
-        let task = cx
-            .background_executor()
-            .spawn(async move { engine::prepare_track(next_id, next_path) });
+        let task = cx.background_executor().spawn({
+            let path = next_path.clone();
+            async move { engine::prepare_track(next_id, path) }
+        });
         cx.spawn(async move |this, cx| {
             let prepared = task.await;
             this.update(cx, |this, _| {
                 if this.gapless_preparing != Some(next_id) {
                     return;
                 }
+                // One that can't be opened stays marked, so it isn't tried
+                // over and over. Playing it in turn shows what's wrong.
+                let Ok(prepared) = prepared else { return };
                 this.gapless_preparing = None;
                 let still_wanted =
                     this.active && this.gapless_target().is_some_and(|(id, _)| id == next_id);
-                if !still_wanted {
-                    return;
-                }
-                if let Ok(prepared) = prepared {
-                    let gain = this.gain_for(&prepared.path);
-                    if let Some(engine) = &this.engine {
-                        engine.queue_gapless(prepared, gain);
-                    }
+                if still_wanted && let Some(engine) = &this.engine {
+                    engine.queue_gapless(prepared, this.gain_for(&next_path));
                 }
             })
             .ok();
@@ -269,8 +271,7 @@ impl MusicPlayer {
         .detach();
     }
 
-    /// Called on the first tick after a pre-queued gapless track begins playing
-    /// on the audio thread: advances queue, metadata, and lyrics seamlessly.
+    /// Move the queue, song info and lyrics on to a song that started by itself.
     fn on_gapless_started(&mut self, transition: GaplessTransition, cx: &mut Context<Self>) {
         self.gapless_preparing = None;
         let same_track = self.repeat == Repeat::One
@@ -280,6 +281,8 @@ impl MusicPlayer {
                 .is_some_and(|t| t.id == transition.track_id);
         if !same_track {
             let Some(ix) = self.tracks.iter().position(|t| t.id == transition.track_id) else {
+                // Taken out of the queue just as it started.
+                self.next(cx);
                 return;
             };
             self.skip_queue_to(ix);
@@ -303,6 +306,7 @@ impl MusicPlayer {
         } else {
             self.load_metadata(transition.track_id, transition.path, cx);
         }
+        cx.notify();
     }
 
     /// Play queue entry `ix`. It moves to the top, and the songs above it
@@ -544,6 +548,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn prev(&mut self, cx: &mut Context<Self>) {
+        self.catch_up_gapless(cx);
         if self.active && self.position > Duration::from_secs(3) {
             self.seek_to(Duration::ZERO, cx);
             return;
@@ -560,6 +565,7 @@ impl MusicPlayer {
             self.play_index(self.current.unwrap_or(0), cx);
         }
     }
+
     pub(crate) fn seek_relative(&mut self, delta_secs: i32, cx: &mut Context<Self>) {
         if !self.can_seek() {
             return;
@@ -605,6 +611,10 @@ impl MusicPlayer {
     }
 
     pub(crate) fn seek_to(&mut self, pos: Duration, cx: &mut Context<Self>) {
+        if self.catch_up_gapless(cx) {
+            // `pos` was meant for the song that just ended.
+            return;
+        }
         let Some(engine) = &self.engine else { return };
         if !self.active {
             return;

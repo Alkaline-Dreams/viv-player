@@ -566,9 +566,14 @@ impl MusicPlayer {
         }
     }
 
+    pub(crate) fn saving_tags(&self) -> bool {
+        self.tag_editor.as_ref().is_some_and(TagEditor::saving)
+    }
+
     /// Close the audio file if `path` is the one playing, so Windows lets it
     /// be replaced.
     fn release_playing(&mut self, path: &Path) -> Option<Paused> {
+        self.cancel_gapless();
         if let Some(engine) = &self.engine {
             engine.end_crossfade();
         }

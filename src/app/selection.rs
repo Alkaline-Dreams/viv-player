@@ -167,20 +167,6 @@ impl MusicPlayer {
                 .find(|a| a.key == *key)
                 .map(|a| matching(&a.track_indices))
                 .unwrap_or_default(),
-            NavView::GenreDetail(key) => self
-                .view_cache
-                .all_genres
-                .iter()
-                .find(|g| g.key == *key)
-                .map(|g| matching(&g.track_indices))
-                .unwrap_or_default(),
-            NavView::YearDetail(year) => self
-                .view_cache
-                .all_years
-                .iter()
-                .find(|y| y.year == *year)
-                .map(|y| matching(&y.track_indices))
-                .unwrap_or_default(),
             NavView::Playlist(pl_ix) => self
                 .view_cache
                 .playlist
@@ -201,11 +187,7 @@ impl MusicPlayer {
                     (RowKey::Queued(t.id), t.path.clone())
                 })
                 .collect(),
-            NavView::Albums
-            | NavView::Artists
-            | NavView::Genres
-            | NavView::Years
-            | NavView::Lyrics => Vec::new(),
+            NavView::Albums | NavView::Artists | NavView::Lyrics => Vec::new(),
         }
     }
 
@@ -218,11 +200,7 @@ impl MusicPlayer {
         }
         let selected = |key: RowKey| self.selection.contains(&key);
         match &self.nav {
-            NavView::Albums
-            | NavView::Artists
-            | NavView::Genres
-            | NavView::Years
-            | NavView::Lyrics => 0,
+            NavView::Albums | NavView::Artists | NavView::Lyrics => 0,
             // Songs leave the queue when they end.
             NavView::Queue => {
                 let queued = self.tracks.iter();

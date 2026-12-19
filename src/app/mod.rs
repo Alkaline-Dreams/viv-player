@@ -241,11 +241,7 @@ impl MusicPlayer {
         let mut settings = loaded.value;
         let saved_settings = settings_saved.then(|| settings.clone());
 
-        let (engine, status) = match AudioEngine::new(
-            settings.output_device.as_deref(),
-            settings.eq_enabled,
-            settings.eq_bands,
-        ) {
+        let (engine, status) = match AudioEngine::new(settings.output_device.as_deref()) {
             Ok(engine) => (Some(engine), None),
             Err(err) => (None, Some(format!("{err:#}").into())),
         };
