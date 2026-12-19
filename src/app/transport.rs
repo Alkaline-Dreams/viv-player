@@ -12,7 +12,7 @@ use crate::{
         state::{NavView, SliderKind},
     },
     audio::{
-        engine::AudioEngine,
+        engine::{self, AudioEngine, GaplessTransition},
         media_keys::{MediaKey, NowPlaying, PlayState},
         playback::{self, Repeat},
     },
@@ -61,6 +61,11 @@ impl MusicPlayer {
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.decoded_images.dispatch_pending(cx);
         self.sync_media_keys(cx);
+        if self.swapping_file {
+            self.folder_watcher.clear_pending();
+        } else if self.scanning_library == 0 && self.folder_watcher.take_due() {
+            self.rescan_library(cx);
+        }
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
             self.save_countdown = 10;
@@ -73,8 +78,14 @@ impl MusicPlayer {
         if !self.active || self.swapping_file {
             return;
         }
+        if let Some(transition) = engine.take_gapless_started() {
+            self.on_gapless_started(transition, cx);
+            cx.notify();
+            return;
+        }
         if engine.is_empty() {
             self.active = false;
+            self.gapless_preparing = None;
             self.track_ended(cx);
             cx.notify();
         } else if !engine.is_paused() {
@@ -83,6 +94,7 @@ impl MusicPlayer {
             if let Some(fade) = self.crossfade_due() {
                 self.advance(fade, cx);
             } else {
+                self.maybe_prepare_gapless(cx);
                 self.update_lyric_line();
             }
             cx.notify();
@@ -108,7 +120,11 @@ impl MusicPlayer {
         if self.engine.is_some() {
             return true;
         }
-        match AudioEngine::new() {
+        match AudioEngine::new(
+            self.settings.output_device.as_deref(),
+            self.settings.eq_enabled,
+            self.settings.eq_bands,
+        ) {
             Ok(engine) => {
                 engine.set_volume(self.settings.volume);
                 self.engine = Some(engine);
@@ -119,6 +135,173 @@ impl MusicPlayer {
                 self.status = Some(format!("{err:#}").into());
                 false
             }
+        }
+    }
+
+    pub(crate) fn sync_eq(&self) {
+        if let Some(engine) = &self.engine {
+            engine.set_eq(self.settings.eq_enabled, self.settings.eq_bands);
+        }
+    }
+
+    pub(crate) fn cancel_gapless(&mut self) {
+        self.gapless_preparing = None;
+        if let Some(engine) = &self.engine {
+            engine.cancel_gapless();
+        }
+    }
+
+    /// Switch the audio output device and seamlessly resume the playing song at
+    /// its current position.
+    pub(crate) fn switch_output_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        if self.settings.output_device == device {
+            return;
+        }
+        let was_active = self.active;
+        let was_paused = self.engine.as_ref().is_some_and(AudioEngine::is_paused);
+        let resume_pos = self.position;
+        let vol = self.volume();
+        let muted = self.engine.as_ref().is_some_and(AudioEngine::is_muted);
+
+        self.settings.output_device = device;
+        self.cancel_gapless();
+        self.engine = None;
+
+        if !self.ensure_engine() {
+            self.active = false;
+            cx.notify();
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            engine.set_volume(vol);
+            engine.mute(muted);
+        }
+        if was_active
+            && let Some(track) = self.current.and_then(|ix| self.tracks.get(ix))
+        {
+            let path = track.path.clone();
+            let gain = self.gain_for(&path);
+            if let Some(engine) = &self.engine {
+                match engine.load(&path, gain, Duration::ZERO) {
+                    Ok(duration) => {
+                        if duration.is_some() {
+                            self.duration = duration;
+                        }
+                        if resume_pos > Duration::ZERO && engine.seek(resume_pos).is_ok() {
+                            self.position = resume_pos;
+                        }
+                        if was_paused {
+                            engine.pause();
+                        }
+                    }
+                    Err(err) => {
+                        self.active = false;
+                        self.status = Some(format!("{err:#}").into());
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Which track should play next when crossfading is off (for gapless pre-queue).
+    fn gapless_target(&self) -> Option<(u64, PathBuf)> {
+        if self.settings.crossfade_secs > 0 || self.dragging == Some(SliderKind::Seek) {
+            return None;
+        }
+        if self.repeat == Repeat::One {
+            return self.tracks.first().map(|t| (t.id, t.path.clone()));
+        }
+        self.next_index()
+            .and_then(|ix| self.tracks.get(ix))
+            .map(|t| (t.id, t.path.clone()))
+    }
+
+    /// Pre-decode and append the next track to rodio's `Player` ~5 s before the
+    /// current song ends so the transition is sample-accurate (0 ms gap).
+    fn maybe_prepare_gapless(&mut self, cx: &mut Context<Self>) {
+        let Some(duration) = self.duration else {
+            return;
+        };
+        if duration.saturating_sub(self.position) > Duration::from_secs(5) {
+            return;
+        }
+        let Some((next_id, next_path)) = self.gapless_target() else {
+            self.cancel_gapless();
+            return;
+        };
+        if let Some(engine) = &self.engine {
+            if engine.gapless_track_id() == Some(next_id) {
+                return;
+            }
+            if engine.gapless_track_id().is_some() {
+                engine.cancel_gapless();
+            }
+        }
+        if self.gapless_preparing == Some(next_id) {
+            return;
+        }
+        self.gapless_preparing = Some(next_id);
+        let task = cx
+            .background_executor()
+            .spawn(async move { engine::prepare_track(next_id, next_path) });
+        cx.spawn(async move |this, cx| {
+            let prepared = task.await;
+            this.update(cx, |this, _| {
+                if this.gapless_preparing != Some(next_id) {
+                    return;
+                }
+                this.gapless_preparing = None;
+                let still_wanted =
+                    this.active && this.gapless_target().is_some_and(|(id, _)| id == next_id);
+                if !still_wanted {
+                    return;
+                }
+                if let Ok(prepared) = prepared {
+                    let gain = this.gain_for(&prepared.path);
+                    if let Some(engine) = &this.engine {
+                        engine.queue_gapless(prepared, gain);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Called on the first tick after a pre-queued gapless track begins playing
+    /// on the audio thread: advances queue, metadata, and lyrics seamlessly.
+    fn on_gapless_started(&mut self, transition: GaplessTransition, cx: &mut Context<Self>) {
+        self.gapless_preparing = None;
+        let same_track = self.repeat == Repeat::One
+            && self
+                .tracks
+                .first()
+                .is_some_and(|t| t.id == transition.track_id);
+        if !same_track {
+            let Some(ix) = self.tracks.iter().position(|t| t.id == transition.track_id) else {
+                return;
+            };
+            self.skip_queue_to(ix);
+            self.meta = None;
+            self.song_wait = None;
+        }
+        self.current = Some(0);
+        self.position = self
+            .engine
+            .as_ref()
+            .map_or(Duration::ZERO, AudioEngine::position);
+        self.duration = transition
+            .duration
+            .or_else(|| self.tracks.first().and_then(|t| t.duration));
+        self.seek_preview = None;
+        self.lyrics_anim.reset();
+        self.lyrics_smooth.sync();
+        self.measure_loudness(cx);
+        if same_track {
+            self.update_lyric_line();
+        } else {
+            self.load_metadata(transition.track_id, transition.path, cx);
         }
     }
 

@@ -79,7 +79,11 @@ impl Render for MusicPlayer {
         // (avoids burning 60-144 FPS when scrolled away or on another view).
         let shows_playing_bars = !matches!(
             self.nav,
-            NavView::Lyrics | NavView::Albums | NavView::Artists
+            NavView::Lyrics
+                | NavView::Albums
+                | NavView::Artists
+                | NavView::Genres
+                | NavView::Years
         );
         let was_bar_visible = self.playing_bar_drawn.replace(false);
         if shows_playing_bars && self.is_playing() && was_bar_visible {

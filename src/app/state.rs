@@ -184,6 +184,10 @@ pub(crate) struct ViewCache {
     pub(crate) albums_filter_dirty: bool,
     pub(crate) artists_dirty: bool,
     pub(crate) artists_filter_dirty: bool,
+    pub(crate) genres_dirty: bool,
+    pub(crate) genres_filter_dirty: bool,
+    pub(crate) years_dirty: bool,
+    pub(crate) years_filter_dirty: bool,
     pub(crate) playlist_dirty: bool,
     pub(crate) playlist_grids_dirty: bool,
 
@@ -193,6 +197,10 @@ pub(crate) struct ViewCache {
     pub(crate) all_albums: Vec<library::AlbumSummary>,
     pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
     pub(crate) all_artists: Vec<library::ArtistSummary>,
+    pub(crate) filtered_genres: Option<Vec<library::GenreSummary>>,
+    pub(crate) all_genres: Vec<library::GenreSummary>,
+    pub(crate) filtered_years: Option<Vec<library::YearSummary>>,
+    pub(crate) all_years: Vec<library::YearSummary>,
     pub(crate) playlist: Option<PlaylistViewCache>,
     /// Up to 4 distinct album-art thumbnails per playlist (indexed by `pl_ix`)
     /// for O(1) rendering of 2x2 collage covers in the sidebar and header.
@@ -207,6 +215,10 @@ impl Default for ViewCache {
             albums_filter_dirty: true,
             artists_dirty: true,
             artists_filter_dirty: true,
+            genres_dirty: true,
+            genres_filter_dirty: true,
+            years_dirty: true,
+            years_filter_dirty: true,
             playlist_dirty: true,
             playlist_grids_dirty: true,
             songs: Arc::from([]),
@@ -215,6 +227,10 @@ impl Default for ViewCache {
             all_albums: Vec::new(),
             filtered_artists: None,
             all_artists: Vec::new(),
+            filtered_genres: None,
+            all_genres: Vec::new(),
+            filtered_years: None,
+            all_years: Vec::new(),
             playlist: None,
             playlist_grid_thumbs: Vec::new(),
         }
@@ -230,6 +246,14 @@ impl ViewCache {
         self.filtered_artists
             .as_deref()
             .unwrap_or(&self.all_artists)
+    }
+
+    pub(crate) fn visible_genres(&self) -> &[library::GenreSummary] {
+        self.filtered_genres.as_deref().unwrap_or(&self.all_genres)
+    }
+
+    pub(crate) fn visible_years(&self) -> &[library::YearSummary] {
+        self.filtered_years.as_deref().unwrap_or(&self.all_years)
     }
 }
 
@@ -257,6 +281,10 @@ pub(crate) enum NavView {
     AlbumDetail(AlbumKey),
     Artists,
     ArtistDetail(String),
+    Genres,
+    GenreDetail(String),
+    Years,
+    YearDetail(u32),
     Favorites,
     Playlist(usize),
     Queue,

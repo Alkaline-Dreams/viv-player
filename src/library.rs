@@ -38,6 +38,7 @@ pub struct CachedTags {
     pub artist: Option<String>,
     pub album_artist: Option<String>,
     pub album: Option<String>,
+    pub genre: Option<String>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub year: Option<u32>,
@@ -58,6 +59,7 @@ impl CachedTags {
             artist: tags.artist.clone(),
             album_artist: tags.album_artist.clone(),
             album: tags.album.clone(),
+            genre: tags.genre.clone(),
             track_number: tags.track_number,
             disc_number: tags.disc_number,
             year: tags.year,
@@ -77,6 +79,7 @@ impl CachedTags {
             artist: self.artist.clone(),
             album_artist: self.album_artist.clone(),
             album: self.album.clone(),
+            genre: self.genre.clone(),
             track_number: self.track_number,
             disc_number: self.disc_number,
             year: self.year,
@@ -290,6 +293,7 @@ pub struct LibraryTrack {
     pub artist: Option<SharedString>,
     pub album_artist: Option<SharedString>,
     pub album: Option<SharedString>,
+    pub genre: Option<SharedString>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub year: Option<u32>,
@@ -314,6 +318,7 @@ impl LibraryTrack {
             artist: None,
             album_artist: None,
             album: None,
+            genre: None,
             track_number: None,
             disc_number: None,
             year: None,
@@ -333,6 +338,7 @@ impl LibraryTrack {
         self.artist = tags.artist.map(Into::into);
         self.album_artist = tags.album_artist.map(Into::into);
         self.album = tags.album.map(Into::into);
+        self.genre = tags.genre.map(Into::into);
         self.track_number = tags.track_number;
         self.disc_number = tags.disc_number;
         self.year = tags.year;
@@ -488,6 +494,10 @@ pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
                 .is_some_and(|s| contains_ignore_case(s, token))
             || track
                 .album
+                .as_deref()
+                .is_some_and(|s| contains_ignore_case(s, token))
+            || track
+                .genre
                 .as_deref()
                 .is_some_and(|s| contains_ignore_case(s, token))
             || year_buf.as_deref().is_some_and(|s| s.contains(token))
@@ -660,6 +670,102 @@ pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary>
     artists
 }
 
+#[derive(Clone)]
+pub struct GenreSummary {
+    pub key: String,
+    pub name: SharedString,
+    pub track_indices: Vec<usize>,
+    pub total_duration: Duration,
+    pub thumb: Option<Arc<Image>>,
+}
+
+#[derive(Clone)]
+pub struct YearSummary {
+    pub year: u32,
+    pub track_indices: Vec<usize>,
+    pub total_duration: Duration,
+    pub thumb: Option<Arc<Image>>,
+}
+
+pub fn group_genres(tracks: &[LibraryTrack], query: &str) -> Vec<GenreSummary> {
+    let mut map: HashMap<String, GenreSummary> = HashMap::new();
+    for (ix, track) in tracks.iter().enumerate() {
+        if !matches_query(track, query) {
+            continue;
+        }
+        let Some(raw) = track.genre.as_deref() else {
+            continue;
+        };
+        let key = raw.to_lowercase();
+        let entry = map.entry(key.clone()).or_insert_with(|| GenreSummary {
+            key,
+            name: raw.to_string().into(),
+            track_indices: Vec::new(),
+            total_duration: Duration::ZERO,
+            thumb: track.thumb.clone(),
+        });
+        entry.track_indices.push(ix);
+        if let Some(d) = track.duration {
+            entry.total_duration += d;
+        }
+        if entry.thumb.is_none() && track.thumb.is_some() {
+            entry.thumb = track.thumb.clone();
+        }
+    }
+    let mut genres: Vec<GenreSummary> = map.into_values().collect();
+    for g in &mut genres {
+        g.track_indices.sort_by(|&ia, &ib| {
+            let (ta, tb) = (&tracks[ia], &tracks[ib]);
+            natural_cmp(ta.display_artist(), tb.display_artist())
+                .then_with(|| natural_cmp(ta.display_album(), tb.display_album()))
+                .then_with(|| album_track_cmp(ta, tb))
+        });
+    }
+    genres.sort_by(|a, b| {
+        b.track_indices
+            .len()
+            .cmp(&a.track_indices.len())
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
+    genres
+}
+
+pub fn group_years(tracks: &[LibraryTrack], query: &str) -> Vec<YearSummary> {
+    let mut map: HashMap<u32, YearSummary> = HashMap::new();
+    for (ix, track) in tracks.iter().enumerate() {
+        if !matches_query(track, query) {
+            continue;
+        }
+        let Some(year) = track.year else {
+            continue;
+        };
+        let entry = map.entry(year).or_insert_with(|| YearSummary {
+            year,
+            track_indices: Vec::new(),
+            total_duration: Duration::ZERO,
+            thumb: track.thumb.clone(),
+        });
+        entry.track_indices.push(ix);
+        if let Some(d) = track.duration {
+            entry.total_duration += d;
+        }
+        if entry.thumb.is_none() && track.thumb.is_some() {
+            entry.thumb = track.thumb.clone();
+        }
+    }
+    let mut years: Vec<YearSummary> = map.into_values().collect();
+    for y in &mut years {
+        y.track_indices.sort_by(|&ia, &ib| {
+            let (ta, tb) = (&tracks[ia], &tracks[ib]);
+            natural_cmp(ta.display_artist(), tb.display_artist())
+                .then_with(|| natural_cmp(ta.display_album(), tb.display_album()))
+                .then_with(|| album_track_cmp(ta, tb))
+        });
+    }
+    years.sort_by_key(|y| std::cmp::Reverse(y.year));
+    years
+}
+
 /// Collect up to 4 distinct album-art thumbnails from a playlist's tracks
 /// for its 2x2 collage cover.
 pub fn collect_playlist_grid_thumbs(
@@ -714,6 +820,7 @@ mod tests {
             artist: Some(artist.into()),
             album_artist: None,
             album: Some(album.into()),
+            genre: None,
             track_number: track_no,
             disc_number: disc,
             year,
@@ -785,6 +892,7 @@ mod tests {
             artist: Some("Artist".into()),
             album_artist: Some("Album Artist".into()),
             album: Some("Album".into()),
+            genre: Some("Electronic".into()),
             track_number: Some(4),
             disc_number: Some(1),
             year: Some(2025),

@@ -63,6 +63,7 @@ impl MusicPlayer {
             .and_then(|d| self.tracks.get(d.from))
             .map(|t| t.id);
         let result = change(self);
+        self.cancel_gapless();
         if let Some(id) = dragged {
             match (&mut self.drag, self.tracks.iter().position(|t| t.id == id)) {
                 (Some(drag), Some(ix)) => drag.from = ix,

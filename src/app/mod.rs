@@ -19,6 +19,7 @@ mod session;
 pub mod state;
 mod transport;
 mod view_cache;
+mod watcher;
 
 use std::{
     cell::Cell,
@@ -185,6 +186,14 @@ pub(crate) struct MusicPlayer {
     /// Set during `render` when the animated 3-bar playing indicator is
     /// actually visible on screen, so off-screen playback doesn't burn 60-144 FPS.
     pub(crate) playing_bar_drawn: std::cell::Cell<bool>,
+    /// Track id currently being opened off-thread for gapless pre-queueing.
+    pub(crate) gapless_preparing: Option<u64>,
+    /// Available audio output device names, refreshed when opening Settings.
+    pub(crate) output_devices: Vec<String>,
+    /// Whether the audio output device dropdown in Settings is expanded.
+    pub(crate) device_dropdown_open: bool,
+    /// Watches library folders for added/removed/changed files.
+    pub(crate) folder_watcher: watcher::FolderWatcher,
 }
 
 /// How far a song table too wide for the window is slid sideways.
@@ -225,7 +234,18 @@ impl Drop for MusicPlayer {
 
 impl MusicPlayer {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (engine, status) = match AudioEngine::new() {
+        let session = session::load();
+        let (queue, position) = (session.queue, session.position);
+        let loaded = Settings::load();
+        let settings_saved = loaded.health == Health::Good && !session.moved;
+        let mut settings = loaded.value;
+        let saved_settings = settings_saved.then(|| settings.clone());
+
+        let (engine, status) = match AudioEngine::new(
+            settings.output_device.as_deref(),
+            settings.eq_enabled,
+            settings.eq_bands,
+        ) {
             Ok(engine) => (Some(engine), None),
             Err(err) => (None, Some(format!("{err:#}").into())),
         };
@@ -245,13 +265,6 @@ impl MusicPlayer {
         let focus_handle = cx.focus_handle();
         window.set_rem_size(px(BASE_REM));
         window.focus(&focus_handle, cx);
-
-        let session = session::load();
-        let (queue, position) = (session.queue, session.position);
-        let loaded = Settings::load();
-        let settings_saved = loaded.health == Health::Good && !session.moved;
-        let mut settings = loaded.value;
-        let saved_settings = settings_saved.then(|| settings.clone());
         let loaded = LIBRARY.load::<LibraryStore>();
         let library_health = loaded.health;
         let mut library_store = loaded.value;
@@ -383,6 +396,10 @@ impl MusicPlayer {
             show_settings: false,
             save_countdown: 10,
             playing_bar_drawn: std::cell::Cell::new(false),
+            gapless_preparing: None,
+            output_devices: Vec::new(),
+            device_dropdown_open: false,
+            folder_watcher: watcher::FolderWatcher::default(),
         };
         if let Some(engine) = &player.engine {
             engine.set_volume(settings.volume);

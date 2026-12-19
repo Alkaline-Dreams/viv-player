@@ -91,7 +91,9 @@ impl MusicPlayer {
             _ if self.full_view.open => self.lyrics_smooth.step(),
             NavView::Queue => self.playlist_smooth.step(),
             NavView::Lyrics => self.lyrics_smooth.step(),
-            NavView::Albums | NavView::Artists => self.grid_smooth.step(),
+            NavView::Albums | NavView::Artists | NavView::Genres | NavView::Years => {
+                self.grid_smooth.step()
+            }
             _ => self.library_smooth.step(),
         };
         moving |= self.sidebar_smooth.step();

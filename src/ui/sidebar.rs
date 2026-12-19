@@ -76,6 +76,10 @@ impl MusicPlayer {
 
         let is_albums = matches!(self.nav, NavView::Albums | NavView::AlbumDetail(_));
         let is_artists = matches!(self.nav, NavView::Artists | NavView::ArtistDetail(_));
+        let is_genres = matches!(
+            self.nav,
+            NavView::Genres | NavView::GenreDetail(_) | NavView::Years | NavView::YearDetail(_)
+        );
 
         let playlists_list = if self.library_store.playlists.is_empty() {
             div()
@@ -357,6 +361,14 @@ impl MusicPlayer {
                                 "Artists",
                                 is_artists,
                                 NavView::Artists,
+                                cx,
+                            ))
+                            .child(nav_item(
+                                "nav-genres",
+                                Icon::Compass,
+                                "Genres",
+                                is_genres,
+                                NavView::Genres,
                                 cx,
                             ))
                             .child(

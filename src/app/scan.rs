@@ -130,6 +130,8 @@ impl MusicPlayer {
         self.library_scan_gen += 1;
         let scan_gen = self.library_scan_gen;
         let folders = self.library_store.folders.clone();
+        self.folder_watcher.sync(&folders);
+        self.folder_watcher.clear_pending();
         let standalone = self.library_store.standalone_files.clone();
         let cache_snapshot = self.library_store.tag_cache.clone();
 

@@ -1,23 +1,159 @@
-//! Thin wrapper around rodio that owns the output device, the playing song
-//! and, during a crossfade, the one fading out.
+//! Thin wrapper around rodio that owns the output device, the playing song,
+//! live 10-band EQ, sample-accurate gapless transitions, and crossfade voices.
 
 use std::{
     cell::{Cell, RefCell},
     fs::File,
-    path::Path,
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use anyhow::{Context as _, Result};
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use rodio::{
+    ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Sample, SampleRate, Source,
+    cpal::{
+        self,
+        traits::{DeviceTrait, HostTrait},
+    },
+    source::SeekError,
+};
 
-use crate::audio::levels::{Leveled, Levels};
+use crate::audio::{
+    eq::{EQ_BANDS, EqParams, Equalized},
+    levels::{Leveled, Levels},
+};
 
 /// One song on its way to the speakers.
 struct Voice {
     player: Player,
     levels: Arc<Levels>,
+}
+
+/// A pre-decoded next track already appended to the active `Player` for a
+/// 0.0 ms gapless transition.
+struct GaplessSlot {
+    track_id: u64,
+    path: PathBuf,
+    duration: Option<Duration>,
+    levels: Arc<Levels>,
+    started: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// Information returned once a gapless next track begins playing.
+pub struct GaplessTransition {
+    pub track_id: u64,
+    pub path: PathBuf,
+    pub duration: Option<Duration>,
+}
+
+/// Decoded audio ready to be appended gaplessly on the UI thread (opened and
+/// probed on a background thread so playback never stutters).
+pub struct PreparedTrack {
+    pub track_id: u64,
+    pub path: PathBuf,
+    pub duration: Option<Duration>,
+    decoder: Decoder<std::io::BufReader<File>>,
+}
+
+/// Open and probe an audio file off the UI thread for gapless pre-queueing.
+pub fn prepare_track(track_id: u64, path: PathBuf) -> Result<PreparedTrack> {
+    let file = File::open(&path).with_context(|| format!("could not open {}", path.display()))?;
+    let decoder = Decoder::try_from(file)
+        .with_context(|| format!("unsupported or corrupt file: {}", path.display()))?;
+    let duration = decoder.total_duration();
+    Ok(PreparedTrack {
+        track_id,
+        path,
+        duration,
+        decoder,
+    })
+}
+
+/// List available audio output device names on the default host.
+pub fn list_output_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let Ok(devices) = host.output_devices() else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for dev in devices {
+        if let Ok(desc) = dev.description() {
+            let name = desc.name().to_string();
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+fn open_sink(device_name: Option<&str>) -> Result<MixerDeviceSink> {
+    if let Some(wanted) = device_name
+        && let Ok(devices) = cpal::default_host().output_devices()
+    {
+        for dev in devices {
+            if dev
+                .description()
+                .is_ok_and(|desc| desc.name() == wanted)
+                && let Ok(sink) =
+                    DeviceSinkBuilder::from_device(dev).and_then(|b| b.open_sink_or_fallback())
+            {
+                return Ok(sink);
+            }
+        }
+    }
+    DeviceSinkBuilder::open_default_sink().context("could not open audio output device")
+}
+
+/// Wraps a gaplessly-queued source so we know the exact sample it starts
+/// playing and can drop it silently if the user changes the queue beforehand.
+struct Notifying<S> {
+    inner: S,
+    started: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    fired: bool,
+}
+
+impl<S: Source> Iterator for Notifying<S> {
+    type Item = Sample;
+
+    fn next(&mut self) -> Option<Sample> {
+        if !self.fired {
+            if self.cancelled.load(Ordering::Acquire) {
+                return None;
+            }
+            self.fired = true;
+            self.started.store(true, Ordering::Release);
+        }
+        self.inner.next()
+    }
+}
+
+impl<S: Source> Source for Notifying<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+
+    fn channels(&self) -> ChannelCount {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.inner.try_seek(pos)
+    }
 }
 
 pub struct AudioEngine {
@@ -26,6 +162,10 @@ pub struct AudioEngine {
     playing: RefCell<Voice>,
     /// The previous song while it fades out under the playing one.
     leaving: RefCell<Option<Voice>>,
+    /// Next song already appended to `playing.player` for gapless playback.
+    gapless: RefCell<Option<GaplessSlot>>,
+    /// Shared live 10-band EQ state for every active voice.
+    eq: Arc<EqParams>,
     /// User-facing slider volume in `[0.0, 1.0]`, mapped through a perceptual
     /// quadratic curve so 10%–70% feels natural to human hearing.
     ui_volume: Cell<f32>,
@@ -33,9 +173,12 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    pub fn new() -> Result<Self> {
-        let mut sink =
-            DeviceSinkBuilder::open_default_sink().context("could not open audio output device")?;
+    pub fn new(
+        device_name: Option<&str>,
+        eq_enabled: bool,
+        eq_bands: [f32; EQ_BANDS],
+    ) -> Result<Self> {
+        let mut sink = open_sink(device_name)?;
         sink.log_on_drop(false);
         let playing = RefCell::new(Voice {
             player: Player::connect_new(sink.mixer()),
@@ -45,6 +188,8 @@ impl AudioEngine {
             _sink: sink,
             playing,
             leaving: RefCell::new(None),
+            gapless: RefCell::new(None),
+            eq: EqParams::new(eq_enabled, eq_bands),
             ui_volume: Cell::new(0.7),
             muted: Cell::new(false),
         };
@@ -76,12 +221,16 @@ impl AudioEngine {
             .with_context(|| format!("unsupported or corrupt file: {}", path.display()))?;
         let duration = decoder.total_duration();
 
+        self.cancel_gapless();
         let voice = Voice {
             player: Player::connect_new(self._sink.mixer()),
             levels: Levels::new(gain),
         };
         voice.player.set_volume(self.output_volume());
-        let song = Leveled::new(decoder, voice.levels.clone(), crossfade);
+        let song = Equalized::new(
+            Leveled::new(decoder, voice.levels.clone(), crossfade),
+            self.eq.clone(),
+        );
         voice.player.append(song);
 
         let previous = self.playing.replace(voice);
@@ -92,6 +241,66 @@ impl AudioEngine {
         // Dropping a voice stops it.
         self.leaving.replace(leaving);
         Ok(duration)
+    }
+
+    /// Append a pre-decoded next song directly to the active `Player` so it
+    /// starts on the very next sample after the current track ends.
+    pub fn queue_gapless(&self, prepared: PreparedTrack, gain: f32) {
+        self.cancel_gapless();
+        let levels = Levels::new(gain);
+        let started = Arc::new(AtomicBool::new(false));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let source = Notifying {
+            inner: Equalized::new(
+                Leveled::new(prepared.decoder, levels.clone(), Duration::ZERO),
+                self.eq.clone(),
+            ),
+            started: started.clone(),
+            cancelled: cancelled.clone(),
+            fired: false,
+        };
+        self.playing.borrow().player.append(source);
+        *self.gapless.borrow_mut() = Some(GaplessSlot {
+            track_id: prepared.track_id,
+            path: prepared.path,
+            duration: prepared.duration,
+            levels,
+            started,
+            cancelled,
+        });
+    }
+
+    /// Silently discard any pre-queued gapless track without interrupting the
+    /// currently playing song.
+    pub fn cancel_gapless(&self) {
+        if let Some(slot) = self.gapless.borrow_mut().take() {
+            slot.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    /// The `track_id` currently queued for gapless transition, if any.
+    pub fn gapless_track_id(&self) -> Option<u64> {
+        self.gapless.borrow().as_ref().map(|s| s.track_id)
+    }
+
+    /// If the pre-queued gapless track has started playing, promote its `Levels`
+    /// to active and return its metadata so the app can advance its state.
+    pub fn take_gapless_started(&self) -> Option<GaplessTransition> {
+        let started = self
+            .gapless
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.started.load(Ordering::Acquire));
+        if !started {
+            return None;
+        }
+        let slot = self.gapless.borrow_mut().take()?;
+        self.playing.borrow_mut().levels = slot.levels;
+        Some(GaplessTransition {
+            track_id: slot.track_id,
+            path: slot.path,
+            duration: slot.duration,
+        })
     }
 
     pub fn play(&self) {
@@ -114,6 +323,7 @@ impl AudioEngine {
 
     /// Stop playback and close the files.
     pub fn stop(&self) {
+        self.cancel_gapless();
         self.end_crossfade();
         self.playing.borrow().player.clear();
     }
@@ -135,6 +345,7 @@ impl AudioEngine {
     }
 
     pub fn seek(&self, pos: Duration) -> Result<()> {
+        self.cancel_gapless();
         self.end_crossfade();
         self.playing
             .borrow()
@@ -158,8 +369,17 @@ impl AudioEngine {
         self.sync_volume();
     }
 
+    pub fn is_muted(&self) -> bool {
+        self.muted.get()
+    }
+
     /// Glide the playing song to a new loudness correction.
     pub fn set_gain(&self, gain: f32) {
         self.playing.borrow().levels.set_gain(gain);
+    }
+
+    /// Update the live 10-band equalizer immediately on the audio thread.
+    pub fn set_eq(&self, enabled: bool, bands: [f32; EQ_BANDS]) {
+        self.eq.update(enabled, bands);
     }
 }

@@ -86,12 +86,24 @@ impl MusicPlayer {
                 let n = self.view_cache.visible_artists().len();
                 Some(("Artists", (n > 0).then(|| n.to_string())))
             }
+            NavView::Genres => {
+                let n = self.view_cache.visible_genres().len();
+                Some(("Genres", (n > 0).then(|| n.to_string())))
+            }
+            NavView::Years => {
+                let n = self.view_cache.visible_years().len();
+                Some(("Years", (n > 0).then(|| n.to_string())))
+            }
             NavView::Queue => {
                 let place = (!self.tracks.is_empty()).then(|| self.tracks.len().to_string());
                 Some(("Queue", place))
             }
             NavView::Lyrics => Some(("Lyrics", None)),
-            NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
+            NavView::AlbumDetail(_)
+            | NavView::ArtistDetail(_)
+            | NavView::GenreDetail(_)
+            | NavView::YearDetail(_)
+            | NavView::Playlist(_) => None,
         };
         let left = div()
             .flex()

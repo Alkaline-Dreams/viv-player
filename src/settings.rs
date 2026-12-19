@@ -8,7 +8,10 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::playback::Repeat,
+    audio::{
+        eq::{EQ_BANDS, EQ_MAX_DB, EQ_MIN_DB},
+        playback::Repeat,
+    },
     library::SongSort,
     storage::{Loaded, SETTINGS},
     theme::{PANEL, text_on},
@@ -29,6 +32,12 @@ pub struct Settings {
     pub normalize: bool,
     /// Seconds one song overlaps the next; 0 turns crossfading off.
     pub crossfade_secs: u32,
+    /// Preferred audio output device name (`None` = system default).
+    pub output_device: Option<String>,
+    /// Whether the 10-band equalizer is active.
+    pub eq_enabled: bool,
+    /// 10-band equalizer gains in dB (`-12.0..=12.0`).
+    pub eq_bands: [f32; EQ_BANDS],
     pub song_sort: SongSort,
     pub song_sort_asc: bool,
     pub show_remaining_time: bool,
@@ -84,6 +93,9 @@ impl Default for Settings {
             restore_playlist: true,
             normalize: false,
             crossfade_secs: 0,
+            output_device: None,
+            eq_enabled: false,
+            eq_bands: [0.; EQ_BANDS],
             song_sort: SongSort::Title,
             song_sort_asc: true,
             show_remaining_time: false,
@@ -132,6 +144,13 @@ impl Settings {
             0.7
         };
         self.crossfade_secs = self.crossfade_secs.min(CROSSFADE_MAX);
+        for db in &mut self.eq_bands {
+            *db = if db.is_finite() {
+                db.clamp(EQ_MIN_DB, EQ_MAX_DB)
+            } else {
+                0.
+            };
+        }
         self.karaoke_pace = if self.karaoke_pace.is_finite() {
             self.karaoke_pace.clamp(PACE_MIN, PACE_MAX)
         } else {
