@@ -1,7 +1,7 @@
 //! Persistent music library: watched folders, tag cache, albums, artists,
 //! favorites, user playlists, sorting and multi-word search.
 //!
-//! Stored at `%APPDATA%\V.IV Player\library.json` alongside `settings.json`.
+//! Stored as `library.json` in the app-data folder.
 //! Caching parsed text tags + file timestamps lets multi-thousand-track
 //! libraries open instantaneously on subsequent launches while only re-reading
 //! new or modified files.
@@ -9,12 +9,8 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    io::Write as _,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering as AtomicOrdering},
-    },
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -277,69 +273,6 @@ pub struct LibraryStore {
     pub own_art: BTreeSet<PathBuf>,
     /// How loud each song is, for playing them all at the same level.
     pub loudness: BTreeMap<PathBuf, Loudness>,
-}
-
-impl LibraryStore {
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
-        Some(base.join("V.IV Player").join("library.json"))
-    }
-
-    pub fn exists_on_disk() -> bool {
-        Self::path().is_some_and(|p| p.exists())
-    }
-
-    pub fn load() -> Self {
-        Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<LibraryStore>(&s).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = Self::path() else {
-            return Ok(());
-        };
-        self.save_to(&path)
-    }
-
-    pub(crate) fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        static SAVE_LOCK: Mutex<()> = Mutex::new(());
-        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-        let _guard = SAVE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_string(self).map_err(std::io::Error::other)?;
-        let seq = TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-        let pid = std::process::id();
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("library.json");
-        let tmp = path.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
-        let write_res = (|| -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(err) = write_res {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err);
-        }
-        if let Err(err) = std::fs::rename(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err);
-        }
-        Ok(())
-    }
 }
 
 /// The user's OS `Music` directory (`%USERPROFILE%\Music` on Windows), if present.
@@ -932,43 +865,6 @@ mod tests {
         assert_eq!(up, [2, 4, 3, 0, 1]);
         let down = sorted_rows(&tracks, &rows, SongSort::Title, false);
         assert_eq!(down, [0, 3, 2, 4, 1]);
-    }
-
-    #[test]
-    fn concurrent_library_saves_remain_valid_json() {
-        let dir = std::env::temp_dir().join(format!("viv_save_race_{}", std::process::id()));
-        let path = dir.join("library.json");
-        let _ = std::fs::remove_dir_all(&dir);
-
-        let mut store = LibraryStore::default();
-        store.favorites.insert(PathBuf::from("a.flac"));
-        store.tag_cache.insert(
-            PathBuf::from("a.flac"),
-            CachedTags {
-                mtime_secs: 100,
-                file_size: 200,
-                no_art: true,
-                ..Default::default()
-            },
-        );
-
-        let handles: Vec<_> = (0..6)
-            .map(|_| {
-                let s = store.clone();
-                let p = path.clone();
-                std::thread::spawn(move || s.save_to(&p).unwrap())
-            })
-            .collect();
-        for h in handles {
-            h.join().unwrap();
-        }
-
-        let raw = std::fs::read_to_string(&path).unwrap();
-        let loaded: LibraryStore = serde_json::from_str(&raw).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-
-        assert_eq!(loaded, store);
-        assert!(loaded.tag_cache[&PathBuf::from("a.flac")].no_art);
     }
 
     #[test]

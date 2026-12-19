@@ -312,7 +312,7 @@ impl MusicPlayer {
 
         let accent_picker = self.render_color_picker(ColorPickerTarget::Accent, "Custom color", cx);
 
-        let cant_save = Settings::path().is_none().then(|| {
+        let cant_save = crate::storage::app_data_dir().is_none().then(|| {
             div()
                 .pt_4()
                 .text_xs()

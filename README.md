@@ -46,7 +46,7 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 
 Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the same name next to the song.
 
-Settings and the library index are saved to `%APPDATA%\V.IV Player\`.
+Settings, the library, the queue and your place in it are saved to `%APPDATA%\V.IV Player\`. Settings and the library keep a backup next to them, used if the file is ever damaged.
 
 ## Finding your way around the code
 
@@ -58,7 +58,8 @@ Settings and the library index are saved to `%APPDATA%\V.IV Player\`.
 | `src/audio/` | Decoding and output, repeat, media keys |
 | `src/lyrics/` | Parsing lyrics, per-song timing, and their animation |
 | `src/tags/` | Reading tags and covers, and writing them back safely |
-| `src/library.rs`, `src/settings.rs` | What gets saved to disk |
+| `src/library.rs`, `src/settings.rs` | The library and the settings |
+| `src/storage.rs` | Saving files safely and recovering damaged ones |
 ## Building
 
 ```powershell

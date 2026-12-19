@@ -61,35 +61,24 @@ impl MusicPlayer {
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.decoded_images.dispatch_pending(cx);
         self.sync_media_keys(cx);
-        let mut notify = false;
         self.save_countdown = self.save_countdown.saturating_sub(1);
         if self.save_countdown == 0 {
             self.save_countdown = 10;
-            notify |= self.save_periodic(cx);
+            self.save_periodic(cx);
         }
 
         let Some(engine) = &self.engine else {
-            if notify {
-                cx.notify();
-            }
             return;
         };
         if !self.active || self.swapping_file {
-            if notify {
-                cx.notify();
-            }
             return;
         }
         if engine.is_empty() {
             self.active = false;
             self.track_ended(cx);
             cx.notify();
-        } else if engine.is_paused() {
+        } else if !engine.is_paused() {
             // While paused, playback position doesn't advance; skip 10 Hz redraws.
-            if notify {
-                cx.notify();
-            }
-        } else {
             self.position = engine.position();
             if let Some(fade) = self.crossfade_due() {
                 self.advance(fade, cx);

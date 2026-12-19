@@ -15,6 +15,10 @@ pub(crate) fn file_title(path: &Path) -> String {
 }
 
 pub(crate) fn is_audio_file(path: &Path) -> bool {
+    // A path that isn't valid text can't be saved, nor can a list with it.
+    if path.to_str().is_none() {
+        return false;
+    }
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))

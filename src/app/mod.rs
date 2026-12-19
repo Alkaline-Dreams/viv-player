@@ -15,6 +15,7 @@ mod queue;
 pub mod scan;
 pub mod scrolling;
 pub mod selection;
+mod session;
 pub mod state;
 mod transport;
 mod view_cache;
@@ -35,6 +36,7 @@ use gpui::{
 
 use crate::{
     app::{
+        persistence::Saved,
         selection::Selection,
         state::{
             ActiveInput, ContextMenu, InfoModalState, NavView, PlaylistDrag, QueueSource,
@@ -50,6 +52,7 @@ use crate::{
     library::{self, LibraryStore, LibraryTrack},
     lyrics::{anim::LyricsAnim, backdrop::LyricsBgState},
     settings::{self, Settings, palette},
+    storage::{Health, LIBRARY, POSITION, QUEUE, SETTINGS},
     tags::metadata::TrackMeta,
     theme::BASE_REM,
     ui::{
@@ -173,12 +176,12 @@ pub(crate) struct MusicPlayer {
 
     // ---- settings ----
     pub(crate) settings: Settings,
-    pub(crate) saved_settings: Settings,
+    pub(crate) saved_settings: Saved<Settings>,
+    pub(crate) saved_queue: Saved<session::SavedQueue>,
+    pub(crate) saved_position: Saved<session::SavedPosition>,
     pub(crate) cli_session: bool,
     pub(crate) show_settings: bool,
     pub(crate) save_countdown: u8,
-    pub(crate) position_save_countdown: u8,
-    pub(crate) saving_settings: bool,
     /// Set during `render` when the animated 3-bar playing indicator is
     /// actually visible on screen, so off-screen playback doesn't burn 60-144 FPS.
     pub(crate) playing_bar_drawn: std::cell::Cell<bool>,
@@ -243,17 +246,29 @@ impl MusicPlayer {
         window.set_rem_size(px(BASE_REM));
         window.focus(&focus_handle, cx);
 
-        let mut settings = Settings::load();
-        let had_library_file = LibraryStore::exists_on_disk();
-        let mut library_store = LibraryStore::load();
+        let session = session::load();
+        let (queue, position) = (session.queue, session.position);
+        let loaded = Settings::load();
+        let settings_saved = loaded.health == Health::Good && !session.moved;
+        let mut settings = loaded.value;
+        let saved_settings = settings_saved.then(|| settings.clone());
+        let loaded = LIBRARY.load::<LibraryStore>();
+        let library_health = loaded.health;
+        let mut library_store = loaded.value;
+        let library_news = match library_health {
+            Health::Good | Health::Missing => None,
+            Health::Repaired => Some("Part of your library file was damaged. The rest was kept."),
+            Health::Restored => Some("Your library file was damaged. Its backup was used."),
+            Health::Lost => Some("Your library file was damaged and had no backup."),
+        };
 
         // First-run migration: carry over any tracks from the old playlist into
         // the library, and auto-connect the user's OS Music folder if present.
         let mut migrated = false;
         if !settings.library_initialized {
             settings.library_initialized = true;
-            if !had_library_file {
-                for p in &settings.playlist {
+            if library_health == Health::Missing {
+                for p in &queue.songs {
                     if !library_store.standalone_files.contains(p) {
                         library_store.standalone_files.push(p.clone());
                         migrated = true;
@@ -294,7 +309,7 @@ impl MusicPlayer {
             nav_back_stack: Vec::new(),
             nav_forward_stack: Vec::new(),
             library_store,
-            library_dirty: migrated,
+            library_dirty: migrated || library_news.is_some(),
             measuring_loudness: false,
             loudness_tried: HashSet::new(),
             saving_library: false,
@@ -356,13 +371,17 @@ impl MusicPlayer {
             repeat: settings.repeat,
             history: std::collections::VecDeque::new(),
             rng: Rng::from_time(),
-            saved_settings: settings.clone(),
+            saved_settings: Saved::new(&SETTINGS, "settings", saved_settings),
+            saved_queue: Saved::new(&QUEUE, "the queue", session.saved.then(|| queue.clone())),
+            saved_position: Saved::new(
+                &POSITION,
+                "your place in the song",
+                session.saved.then(|| position.clone()),
+            ),
             settings: settings.clone(),
             cli_session: false,
             show_settings: false,
             save_countdown: 10,
-            position_save_countdown: 5,
-            saving_settings: false,
             playing_bar_drawn: std::cell::Cell::new(false),
         };
         if let Some(engine) = &player.engine {
@@ -393,26 +412,26 @@ impl MusicPlayer {
             let in_library = player.library_by_path.keys().cloned();
             let in_library: HashSet<PathBuf> = in_library.collect();
             let mut audio = Vec::new();
-            for path in &settings.playlist {
+            for path in &queue.songs {
                 if in_library.contains(path) {
                     audio.push(path.clone());
                 } else {
                     collect_audio_paths(path, &mut audio, 0);
                 }
             }
-            player.queue_source = settings.queue_source.clone().unwrap_or_else(|| {
+            player.queue_source = queue.source.clone().unwrap_or_else(|| {
                 // Older versions kept the whole list in the queue.
                 QueueSource::Songs(audio.clone())
             });
             player.add_queue_paths(audio, false, cx);
-            player.current = settings
-                .last_track
+            player.current = position
+                .song
                 .as_ref()
                 .and_then(|path| player.tracks.iter().position(|t| &t.path == path));
             match player.current {
                 Some(0) => {
-                    let waiting = settings.playlist.iter().skip(1);
-                    let waiting = waiting.take(settings.added_by_hand);
+                    let waiting = queue.songs.iter().skip(1);
+                    let waiting = waiting.take(queue.added_by_hand);
                     let count = waiting
                         .filter(|p| in_library.contains(*p) || p.exists())
                         .count();
@@ -430,8 +449,8 @@ impl MusicPlayer {
                 if let Some(cached) = player.library_store.tag_cache.get(path) {
                     player.duration = cached.duration_ms.map(Duration::from_millis);
                 }
-                if settings.last_position_ms > 0 {
-                    let pos = Duration::from_millis(settings.last_position_ms);
+                if position.position_ms > 0 {
+                    let pos = Duration::from_millis(position.position_ms);
                     player.position = pos;
                     player.restored_resume_pos = Some(pos);
                 }
@@ -451,6 +470,9 @@ impl MusicPlayer {
             }
         }
 
+        if let Some(news) = library_news {
+            player.status.get_or_insert(news.into());
+        }
         if open_lyrics {
             player.nav = NavView::Lyrics;
         }

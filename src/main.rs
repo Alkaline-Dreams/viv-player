@@ -9,6 +9,7 @@ mod format;
 mod library;
 mod lyrics;
 mod settings;
+mod storage;
 mod tags;
 mod theme;
 mod ui;
@@ -61,7 +62,7 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
         ]);
 
-        let initial_window_bounds = match Settings::load().window_bounds {
+        let initial_window_bounds = match Settings::peek().window_bounds {
             Some(wb) => {
                 let b = Bounds::new(point(px(wb.x), px(wb.y)), size(px(wb.width), px(wb.height)));
                 if wb.maximized {

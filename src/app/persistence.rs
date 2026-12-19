@@ -1,40 +1,40 @@
-//! Saving settings and the library to disk.
+//! Saving settings, the queue and the library to disk.
 
 use gpui::Context;
+use serde::Serialize;
 
-use crate::{app::MusicPlayer, settings::Settings};
+use crate::{
+    app::{
+        MusicPlayer,
+        session::{SavedPosition, SavedQueue},
+    },
+    settings::Settings,
+    storage::{JsonFile, LIBRARY},
+};
 
-/// How many 1-second periodic ticks between position-only `settings.json` saves.
-const POSITION_SAVE_INTERVAL_SECS: u8 = 5;
+/// What a file holds, so it's only written when that changes.
+pub(crate) struct Saved<T: 'static> {
+    file: &'static JsonFile,
+    /// What to call it if it can't be saved.
+    name: &'static str,
+    /// `None` if it has yet to be saved.
+    value: Option<T>,
+    saving: bool,
+}
+
+impl<T> Saved<T> {
+    pub(crate) fn new(file: &'static JsonFile, name: &'static str, value: Option<T>) -> Self {
+        Self {
+            file,
+            name,
+            value,
+            saving: false,
+        }
+    }
+}
 
 impl MusicPlayer {
     fn settings_snapshot(&self) -> Settings {
-        let (playlist, queue_source, last_track, last_position_ms) = if self.cli_session {
-            (
-                self.settings.playlist.clone(),
-                self.settings.queue_source.clone(),
-                self.settings.last_track.clone(),
-                self.settings.last_position_ms,
-            )
-        } else if self.settings.restore_playlist {
-            let cur_track = self
-                .current
-                .and_then(|c| self.tracks.get(c))
-                .map(|t| t.path.clone());
-            let pos_ms = if cur_track.is_some() {
-                self.position.as_millis() as u64
-            } else {
-                0
-            };
-            (
-                self.tracks.iter().map(|t| t.path.clone()).collect(),
-                Some(self.queue_source.clone()),
-                cur_track,
-                pos_ms,
-            )
-        } else {
-            (Vec::new(), None, None, 0)
-        };
         Settings {
             volume: if self.engine.is_some() {
                 self.volume()
@@ -43,171 +43,101 @@ impl MusicPlayer {
             },
             shuffle: self.shuffle,
             repeat: self.repeat,
-            playlist,
-            queue_source,
-            added_by_hand: if self.cli_session {
-                self.settings.added_by_hand
-            } else {
-                let queued = self.tracks.iter().skip(1);
-                queued.take_while(|t| t.by_hand).count()
-            },
-            last_track,
-            last_position_ms,
             ..self.settings.clone()
         }
     }
 
-    /// Cheap check for whether any setting other than `last_position_ms` differs
-    /// from `saved_settings`, avoiding cloning `tracks` / `queue_source` every second.
-    fn non_position_settings_changed(&self) -> bool {
-        // Naming every field means that a new one can't be forgotten here.
-        let Settings {
-            volume,
-            shuffle,
-            repeat,
-            restore_playlist,
-            playlist,
-            queue_source,
-            added_by_hand,
-            last_track,
-            last_position_ms: _,
-            normalize,
-            crossfade_secs,
-            song_sort,
-            song_sort_asc,
-            show_remaining_time,
-            library_initialized,
-            karaoke,
-            karaoke_pace,
-            lyrics_offset_ms,
-            lyrics_size,
-            accent,
-            custom_accent,
-            sidebar_width,
-            window_bounds,
-        } = &self.saved_settings;
-        let now = &self.settings;
-        let cur_vol = if self.engine.is_some() {
-            self.volume()
-        } else {
-            now.volume
-        };
-        if cur_vol != *volume
-            || self.shuffle != *shuffle
-            || self.repeat != *repeat
-            || now.restore_playlist != *restore_playlist
-            || now.normalize != *normalize
-            || now.crossfade_secs != *crossfade_secs
-            || now.song_sort != *song_sort
-            || now.song_sort_asc != *song_sort_asc
-            || now.show_remaining_time != *show_remaining_time
-            || now.library_initialized != *library_initialized
-            || now.karaoke != *karaoke
-            || now.karaoke_pace != *karaoke_pace
-            || now.lyrics_offset_ms != *lyrics_offset_ms
-            || now.lyrics_size != *lyrics_size
-            || now.accent != *accent
-            || now.custom_accent != *custom_accent
-            || now.sidebar_width != *sidebar_width
-            || now.window_bounds != *window_bounds
-        {
-            return true;
-        }
+    /// Songs opened from the command line don't replace the saved queue.
+    fn queue_snapshot(&self) -> Option<SavedQueue> {
         if self.cli_session {
-            return false;
+            return None;
         }
-        let added = self.tracks.iter().skip(1).take_while(|t| t.by_hand).count();
-        if added != *added_by_hand {
+        Some(if self.settings.restore_playlist {
+            SavedQueue {
+                songs: self.tracks.iter().map(|t| t.path.clone()).collect(),
+                source: Some(self.queue_source.clone()),
+                added_by_hand: self.added_by_hand(),
+            }
+        } else {
+            SavedQueue::default()
+        })
+    }
+
+    fn position_snapshot(&self) -> Option<SavedPosition> {
+        if self.cli_session {
+            return None;
+        }
+        let current = self.current.and_then(|ix| self.tracks.get(ix));
+        let current = current.filter(|_| self.settings.restore_playlist);
+        Some(
+            current.map_or_else(SavedPosition::default, |track| SavedPosition {
+                song: Some(track.path.clone()),
+                position_ms: self.position.as_millis() as u64,
+            }),
+        )
+    }
+
+    fn added_by_hand(&self) -> usize {
+        let queued = self.tracks.iter().skip(1);
+        queued.take_while(|t| t.by_hand).count()
+    }
+
+    /// Whether the queue differs from the saved one. It can be long, so this
+    /// doesn't copy it.
+    fn queue_changed(&self) -> bool {
+        let Some(saved) = &self.saved_queue.value else {
             return true;
+        };
+        if !self.settings.restore_playlist {
+            return *saved != SavedQueue::default();
         }
-        if !now.restore_playlist {
-            return !playlist.is_empty() || queue_source.is_some() || last_track.is_some();
-        }
-        let cur_track = self.current.and_then(|c| self.tracks.get(c));
-        cur_track.map(|t| &t.path) != last_track.as_ref()
-            || queue_source.as_ref() != Some(&self.queue_source)
-            || !self.tracks.iter().map(|t| &t.path).eq(playlist)
+        saved.source.as_ref() != Some(&self.queue_source)
+            || saved.added_by_hand != self.added_by_hand()
+            || !self.tracks.iter().map(|t| &t.path).eq(&saved.songs)
     }
 
     /// Synchronous flush called on quit / window close / Drop.
-    pub(crate) fn flush_persistence(&mut self) -> bool {
-        let mut status_changed = false;
-        let now = self.settings_snapshot();
-        // One being saved in the background might not finish before quitting.
-        if now != self.saved_settings || self.saving_settings {
-            if let Err(err) = now.save() {
-                self.status = Some(format!("Couldn't save settings: {err}").into());
-                status_changed = true;
-            }
-            self.saved_settings = now;
+    pub(crate) fn flush_persistence(&mut self) {
+        let settings = self.settings_snapshot();
+        let queue = self.queue_snapshot();
+        let position = self.position_snapshot();
+        let mut errors = vec![save_now(&mut self.saved_settings, settings)];
+        errors.extend(queue.map(|queue| save_now(&mut self.saved_queue, queue)));
+        errors.extend(position.map(|position| save_now(&mut self.saved_position, position)));
+        if let Some(err) = errors.into_iter().flatten().next() {
+            self.status = Some(err.into());
         }
         if self.library_dirty || self.saving_library {
-            if let Err(err) = self.library_store.save() {
-                self.status = Some(format!("Couldn't save library: {err}").into());
-                status_changed = true;
-            } else {
-                self.library_dirty = false;
-                self.saving_library = false;
+            match LIBRARY.save(&self.library_store) {
+                Ok(()) => self.library_dirty = false,
+                Err(err) => self.status = Some(format!("Couldn't save library: {err}").into()),
             }
         }
-        status_changed
     }
 
-    /// Periodic background save: offloads both `settings.json` and `library.json`
-    /// serialization & disk I/O to worker threads so playback and UI actions never
-    /// stutter on pretty-printing or `FlushFileBuffers`.
-    pub(crate) fn save_periodic(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.saving_settings {
-            let non_pos_changed = self.non_position_settings_changed();
-            self.position_save_countdown = self.position_save_countdown.saturating_sub(1);
-            let pos_due = self.position_save_countdown == 0;
-            let pos_changed = pos_due && {
-                let cur_pos = if !self.cli_session
-                    && self.settings.restore_playlist
-                    && self.current.and_then(|c| self.tracks.get(c)).is_some()
-                {
-                    self.position.as_millis() as u64
-                } else {
-                    0
-                };
-                cur_pos != self.saved_settings.last_position_ms
-            };
-            if non_pos_changed || pos_changed {
-                self.position_save_countdown = POSITION_SAVE_INTERVAL_SECS;
-                let now = self.settings_snapshot();
-                if now != self.saved_settings {
-                    let to_save = now.clone();
-                    let turn = Settings::next_turn();
-                    self.saved_settings = now;
-                    self.saving_settings = true;
-                    let task = cx
-                        .background_executor()
-                        .spawn(async move { to_save.save_in_turn(turn) });
-                    cx.spawn(async move |this, cx| {
-                        let res = task.await;
-                        this.update(cx, |this, cx| {
-                            this.saving_settings = false;
-                            if let Err(err) = res {
-                                this.status = Some(format!("Couldn't save settings: {err}").into());
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
-                }
-            } else if pos_due {
-                self.position_save_countdown = POSITION_SAVE_INTERVAL_SECS;
-            }
+    /// Called every second: save what changed. Writing happens on worker
+    /// threads so playback and UI actions never stutter on it.
+    pub(crate) fn save_periodic(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings_snapshot();
+        save_in_background(self, |this| &mut this.saved_settings, settings, cx);
+        if !self.saved_queue.saving
+            && self.queue_changed()
+            && let Some(queue) = self.queue_snapshot()
+        {
+            save_in_background(self, |this| &mut this.saved_queue, queue, cx);
+        }
+        if let Some(position) = self.position_snapshot() {
+            save_in_background(self, |this| &mut this.saved_position, position, cx);
         }
 
         if self.library_dirty && self.scanning_library == 0 && !self.saving_library {
             let snapshot = self.library_store.clone();
+            let turn = JsonFile::next_turn();
             self.library_dirty = false;
             self.saving_library = true;
             let task = cx
                 .background_executor()
-                .spawn(async move { snapshot.save() });
+                .spawn(async move { LIBRARY.save_in_turn(&snapshot, turn) });
             cx.spawn(async move |this, cx| {
                 let res = task.await;
                 this.update(cx, |this, cx| {
@@ -222,6 +152,50 @@ impl MusicPlayer {
             })
             .detach();
         }
-        false
     }
+}
+
+/// Save `now` unless the file has it already. Returns what went wrong.
+fn save_now<T: PartialEq + Serialize>(slot: &mut Saved<T>, now: T) -> Option<String> {
+    // One being saved in the background might not finish before quitting.
+    if slot.value.as_ref() == Some(&now) && !slot.saving {
+        return None;
+    }
+    let result = slot.file.save(&now);
+    slot.value = result.is_ok().then_some(now);
+    let err = result.err()?;
+    Some(format!("Couldn't save {}: {err}", slot.name))
+}
+
+fn save_in_background<T: Clone + PartialEq + Serialize + Send + 'static>(
+    this: &mut MusicPlayer,
+    slot: fn(&mut MusicPlayer) -> &mut Saved<T>,
+    now: T,
+    cx: &mut Context<MusicPlayer>,
+) {
+    let saved = slot(this);
+    if saved.saving || saved.value.as_ref() == Some(&now) {
+        return;
+    }
+    let (file, name, turn) = (saved.file, saved.name, JsonFile::next_turn());
+    saved.value = Some(now.clone());
+    saved.saving = true;
+    let task = cx
+        .background_executor()
+        .spawn(async move { file.save_in_turn(&now, turn) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        this.update(cx, |this, cx| {
+            let saved = slot(this);
+            saved.saving = false;
+            if let Err(err) = result {
+                // Try again in a second.
+                saved.value = None;
+                this.status = Some(format!("Couldn't save {name}: {err}").into());
+                cx.notify();
+            }
+        })
+        .ok();
+    })
+    .detach();
 }

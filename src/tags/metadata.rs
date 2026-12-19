@@ -489,17 +489,9 @@ fn cached(
     thumb
 }
 
-fn app_data_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
-    Some(base.join("V.IV Player"))
-}
-
 /// Directory holding persisted thumbnails (`%APPDATA%\V.IV Player\thumbs-192\`).
 fn thumbs_dir() -> Option<PathBuf> {
-    Some(app_data_dir()?.join(THUMB_CACHE_DIR))
+    Some(crate::storage::app_data_dir()?.join(THUMB_CACHE_DIR))
 }
 
 fn disk_thumb_path(hash: u64, ext: &str) -> Option<PathBuf> {
@@ -555,7 +547,7 @@ fn save_disk_thumb(hash: u64, img: &Image) {
 
 /// Remove orphaned thumbnail files on disk that no library track references.
 pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
-    if let Some(base) = app_data_dir() {
+    if let Some(base) = crate::storage::app_data_dir() {
         for legacy in LEGACY_THUMB_DIRS {
             let _ = std::fs::remove_dir_all(base.join(legacy));
         }

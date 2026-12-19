@@ -1,26 +1,16 @@
-//! User settings, saved as JSON in the user's app-data folder
-//! (`%APPDATA%\V.IV Player\settings.json` on Windows).
+//! User settings, saved as `settings.json`.
 //!
 //! Every field has a default and unknown fields are ignored, so files from
-//! older or newer versions still load. A file that can't be read at all
-//! is simply replaced by defaults.
+//! older or newer versions still load.
 
-use std::{
-    cell::Cell,
-    io::Write as _,
-    path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering as AtomicOrdering},
-    },
-};
+use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app::state::QueueSource,
     audio::playback::Repeat,
     library::SongSort,
+    storage::{Loaded, SETTINGS},
     theme::{PANEL, text_on},
     ui::color_picker::blend_rgb,
 };
@@ -34,15 +24,6 @@ pub struct Settings {
     pub repeat: Repeat,
     /// Reopen the last playback queue on launch.
     pub restore_playlist: bool,
-    pub playlist: Vec<PathBuf>,
-    /// What the queue refills from. Missing in files from older versions.
-    pub(crate) queue_source: Option<QueueSource>,
-    /// How many songs right after the first were added by hand.
-    pub(crate) added_by_hand: usize,
-    /// The selected song, by path so it survives missing files.
-    pub last_track: Option<PathBuf>,
-    /// Playback position in milliseconds inside `last_track` when last closed.
-    pub last_position_ms: u64,
     /// Play every song at about the same loudness.
     #[serde(alias = "replay_gain")]
     pub normalize: bool,
@@ -101,11 +82,6 @@ impl Default for Settings {
             shuffle: false,
             repeat: Repeat::Off,
             restore_playlist: true,
-            playlist: Vec::new(),
-            queue_source: None,
-            added_by_hand: 0,
-            last_track: None,
-            last_position_ms: 0,
             normalize: false,
             crossfade_secs: 0,
             song_sort: SongSort::Title,
@@ -135,76 +111,17 @@ pub const OFFSET_LIMIT_MS: i32 = 5000;
 pub const OFFSET_STEP_MS: i32 = 100;
 
 impl Settings {
-    /// Where settings live: the OS's per-user app-data folder.
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
-        Some(base.join("V.IV Player").join("settings.json"))
-    }
-
-    pub fn load() -> Self {
-        Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .map(Settings::sanitized)
-            .unwrap_or_default()
-    }
-
-    /// A place in line for [`Self::save_in_turn`]. Take it along with the
-    /// settings to save, before handing them to another thread.
-    pub fn next_turn() -> u64 {
-        static TURN: AtomicU64 = AtomicU64::new(1);
-        TURN.fetch_add(1, AtomicOrdering::Relaxed)
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
-        self.save_in_turn(Self::next_turn())
-    }
-
-    /// Save, unless settings with a later turn have been saved already.
-    pub fn save_in_turn(&self, turn: u64) -> std::io::Result<()> {
-        static LAST_SAVED: Mutex<u64> = Mutex::new(0);
-        match Self::path() {
-            Some(path) => self.save_to(&path, turn, &LAST_SAVED),
-            None => Ok(()),
+    pub fn load() -> Loaded<Self> {
+        let loaded = SETTINGS.load::<Self>();
+        Loaded {
+            value: loaded.value.sanitized(),
+            ..loaded
         }
     }
 
-    fn save_to(&self, path: &Path, turn: u64, last_saved: &Mutex<u64>) -> std::io::Result<()> {
-        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-        let mut last_saved = last_saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if turn < *last_saved {
-            return Ok(());
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        // Write to a unique temp file then rename atomically.
-        let seq = TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-        let pid = std::process::id();
-        let tmp = path.with_file_name(format!("settings.json.{pid}.{seq}.tmp"));
-        let write_res = (|| -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(err) = write_res {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err);
-        }
-        if let Err(err) = std::fs::rename(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err);
-        }
-        *last_saved = turn;
-        Ok(())
+    /// For a look at them before the player itself loads.
+    pub fn peek() -> Self {
+        SETTINGS.peek::<Self>().sanitized()
     }
 
     /// Clamp values a hand-edited file might have pushed out of range.
@@ -366,30 +283,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_late_save_does_not_undo_a_newer_one() {
-        let dir = std::env::temp_dir().join(format!("viv-settings-{}", std::process::id()));
-        let path = dir.join("settings.json");
-        let last = Mutex::new(0);
-        let at = |last_position_ms| Settings {
-            last_position_ms,
-            ..Settings::default()
-        };
-        at(2).save_to(&path, 2, &last).unwrap();
-        at(1).save_to(&path, 1, &last).unwrap();
-        let saved = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        let saved: Settings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(saved.last_position_ms, 2);
-    }
-
-    #[test]
     fn round_trips_through_json() {
         let s = Settings {
             shuffle: true,
             repeat: Repeat::One,
             accent: Accent::Rust,
             lyrics_offset_ms: -300,
-            playlist: vec![PathBuf::from("C:/Music/a.flac")],
             ..Settings::default()
         };
         let json = serde_json::to_string(&s).unwrap();
