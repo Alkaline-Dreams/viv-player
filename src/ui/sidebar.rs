@@ -11,8 +11,8 @@ use crate::{
     library::PlaylistCoverMode,
     settings::{self, palette},
     theme::{
-        BUTTON, CORNER, MUTED, PANEL, ROW_HOVER, SELECTED, TEXT, TRACK_BG, scaled, ui_scale,
-        with_alpha,
+        BUTTON, CORNER, MUTED, PAGE_MIN_WIDTH, PANEL, ROW_HOVER, SELECTED, TEXT, TRACK_BG, scaled,
+        ui_scale, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -28,8 +28,19 @@ impl MusicPlayer {
         let base = self
             .settings
             .sidebar_width
-            .clamp(settings::SIDEBAR_MIN, settings::SIDEBAR_MAX);
+            .clamp(settings::SIDEBAR_MIN, self.sidebar_max());
         (base * ui_scale()).round()
+    }
+
+    /// Widest the sidebar gets (unscaled) without squeezing the page.
+    pub(crate) fn sidebar_max(&self) -> f32 {
+        (self.window_width / ui_scale() - PAGE_MIN_WIDTH)
+            .clamp(settings::SIDEBAR_MIN, settings::SIDEBAR_MAX)
+    }
+
+    /// Width of the page beside the sidebar.
+    pub(crate) fn page_width(&self) -> f32 {
+        self.window_width - self.sidebar_width()
     }
 
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {

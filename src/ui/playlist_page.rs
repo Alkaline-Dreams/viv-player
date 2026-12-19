@@ -32,6 +32,7 @@ use crate::{
         icons::{Icon, icon},
         playlist_cover::{gradient_bg, render_playlist_cover_box},
         settings_view::pill,
+        songs::number_width,
         widgets::{
             DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field, playing_marker,
             thumbnail,
@@ -89,9 +90,9 @@ impl MusicPlayer {
                 .into_any_element();
         }
 
-        let can_reorder = self.search_query.trim().is_empty();
-        let digits = row_count.max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 10.).max(28.);
+        // Dragging arranges the playlist's own order, so only while that shows.
+        let can_reorder = self.search_query.trim().is_empty() && playlist.sort.is_none();
+        let num_width = number_width(count);
         let look = ListLook {
             can_reorder,
             row_count,
@@ -123,6 +124,11 @@ impl MusicPlayer {
         )
         .track_scroll(&self.library_scroll)
         .flex_1()
+        // Shift and the wheel slide the table instead.
+        .map(|mut list| {
+            list.style().restrict_scroll_to_axis = Some(true);
+            list
+        })
         .on_drag_move(
             cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
                 if !can_reorder || !ev.drag(cx).reorderable {
@@ -166,7 +172,12 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(hero)
-            .child(self.with_scrollbar(list.into_any_element(), ScrollTarget::Library, cx))
+            .child(self.render_sort_header(count, Some(pl_ix), cx))
+            .child(self.with_scrollbar(
+                self.sliding_table(list.into_any_element(), cx),
+                ScrollTarget::Library,
+                cx,
+            ))
             .into_any_element()
     }
 

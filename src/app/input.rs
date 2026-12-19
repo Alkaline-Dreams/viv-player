@@ -18,6 +18,7 @@ impl MusicPlayer {
         if let Some(ActiveInput::PlaylistName(ix)) = self.active_input {
             self.finish_playlist_rename(ix);
         }
+        self.full_view.open = false;
         if self.nav == NavView::Lyrics {
             self.navigate(self.last_non_lyrics_view.clone(), cx);
         }

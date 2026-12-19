@@ -10,7 +10,7 @@ use crate::{
         queue::{moved_order, reorder},
         state::{ActiveInput, NavView, QueueSource},
     },
-    library::{PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UserPlaylist},
+    library::{self, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, SongSort, UserPlaylist},
     ui::color_picker::ColorPickerTarget,
 };
 
@@ -28,6 +28,8 @@ impl MusicPlayer {
             gradient: PlaylistGradient::Accent,
             cover_mode: PlaylistCoverMode::Icon,
             tracks: initial_tracks.unwrap_or_default(),
+            sort: None,
+            sort_descending: false,
         });
         self.library_dirty = true;
         self.invalidate_playlist_cache();
@@ -67,6 +69,8 @@ impl MusicPlayer {
             gradient: orig.gradient,
             cover_mode: orig.cover_mode,
             tracks: orig.tracks,
+            sort: orig.sort,
+            sort_descending: orig.sort_descending,
         });
         self.library_dirty = true;
         self.invalidate_playlist_cache();
@@ -213,6 +217,49 @@ impl MusicPlayer {
             }
             cx.notify();
         }
+    }
+
+    /// The rows of a playlist in the order it's shown and played.
+    pub(crate) fn playlist_order(&self, pl: &UserPlaylist) -> Vec<usize> {
+        let Some(sort) = pl.sort else {
+            return (0..pl.tracks.len()).collect();
+        };
+        let rows: Vec<Option<usize>> = pl
+            .tracks
+            .iter()
+            .map(|path| self.library_by_path.get(path).copied())
+            .collect();
+        library::sorted_rows(&self.library_tracks, &rows, sort, !pl.sort_descending)
+    }
+
+    /// The songs of a playlist in the order it's shown and played.
+    pub(crate) fn playlist_songs(&self, pl_ix: usize) -> Vec<PathBuf> {
+        let Some(pl) = self.library_store.playlists.get(pl_ix) else {
+            return Vec::new();
+        };
+        self.playlist_order(pl)
+            .into_iter()
+            .map(|ix| pl.tracks[ix].clone())
+            .collect()
+    }
+
+    /// Sort a playlist by a column, or the other way round if it already is.
+    /// `None` goes back to the order the user put the songs in.
+    pub(crate) fn sort_playlist(
+        &mut self,
+        pl_ix: usize,
+        sort: Option<SongSort>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pl) = self.library_store.playlists.get_mut(pl_ix) else {
+            return;
+        };
+        pl.sort_descending = sort.is_some() && pl.sort == sort && !pl.sort_descending;
+        pl.sort = sort;
+        self.library_dirty = true;
+        self.view_cache.playlist_dirty = true;
+        self.reset_library_scroll();
+        cx.notify();
     }
 
     /// Move songs, together, to the gap before row `gap`.

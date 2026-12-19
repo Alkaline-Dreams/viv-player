@@ -5,7 +5,8 @@
 //! thread. [`LyricsBgState`] moves them: 30 times a second it has a small
 //! image of the swirl drawn, which is stretched smoothly over the view. The
 //! graphics card draws it, on a thread of its own so nothing waits for it;
-//! without one that works, the processor draws a smaller image.
+//! without one that works, the processor draws a smaller image. Full screen,
+//! the graphics card draws every pixel of the screen instead.
 
 use std::{
     cell::Cell,
@@ -30,8 +31,7 @@ use super::gpu::GpuSwirl;
 /// Size of the swirl image when the processor draws it.
 pub(super) const FIELD_W: u32 = 128;
 pub(super) const FIELD_H: u32 = 80;
-/// And when the graphics card does.
-#[cfg(windows)]
+/// And when the graphics card does, unless it's drawn at full size.
 const GPU_FIELD: (u32, u32) = (512, 320);
 /// How strongly the liquid catches the light. Only the graphics card draws it.
 #[cfg(windows)]
@@ -420,6 +420,8 @@ struct Request {
     spots: [Lab; SPOTS],
     phase: f64,
     aspect: f32,
+    /// In pixels. The processor draws its own size instead.
+    size: (u32, u32),
 }
 
 /// Draws images on its own thread, one at a time. The thread ends when there
@@ -436,19 +438,20 @@ impl Painter {
         let (done, images) = mpsc::channel();
         thread::spawn(move || {
             #[cfg(windows)]
-            let mut gpu = GpuSwirl::new(GPU_FIELD.0, GPU_FIELD.1).ok();
+            let mut gpu = GpuSwirl::new().ok();
             while let Ok(Request {
                 spots,
                 phase,
                 aspect,
+                size,
             }) = to_draw.recv_timeout(IDLE)
             {
                 let motion = Motion::at(phase, aspect);
                 #[cfg(windows)]
                 let image = {
                     let drawn = gpu
-                        .as_ref()
-                        .and_then(|gpu| gpu.draw(&spots, &motion, SHEEN).ok());
+                        .as_mut()
+                        .and_then(|gpu| gpu.draw(size, &spots, &motion, SHEEN).ok());
                     if drawn.is_none() {
                         // The driver may have restarted. The next thread
                         // tries the graphics card again.
@@ -457,7 +460,10 @@ impl Painter {
                     drawn
                 };
                 #[cfg(not(windows))]
-                let image = None;
+                let image = {
+                    let _ = size;
+                    None
+                };
                 let image = image.unwrap_or_else(|| draw_swirl(&spots, &motion));
                 if done.send(image).is_err() {
                     break;
@@ -485,6 +491,8 @@ pub struct LyricsBgState {
     last_tick: Option<Instant>,
     since_drawn: f64,
     painter: Option<Painter>,
+    /// Images are being drawn at the view's full size. They take megabytes.
+    full_size: bool,
     /// How big the view was when last drawn.
     view: Rc<Cell<Size<Pixels>>>,
     image: Option<Arc<RenderImage>>,
@@ -504,6 +512,7 @@ impl LyricsBgState {
             last_tick: None,
             since_drawn: 0.,
             painter: None,
+            full_size: false,
             view: Rc::default(),
             image: None,
             retired: None,
@@ -535,15 +544,25 @@ impl LyricsBgState {
         }
     }
 
-    /// Reset the frame clock when leaving the Lyrics view so returning doesn't
-    /// suffer a large time jump.
-    pub fn pause_clock(&mut self) {
+    /// Call while the background isn't shown. Returning then doesn't cause a
+    /// large time jump. Returns images that can be freed.
+    pub fn pause(&mut self) -> Vec<Arc<RenderImage>> {
         self.last_tick = None;
+        if !std::mem::take(&mut self.full_size) {
+            return Vec::new();
+        }
+        // It may be holding another one.
+        self.painter = None;
+        self.image
+            .take()
+            .into_iter()
+            .chain(self.retired.take())
+            .collect()
     }
-
     /// Move on to the current frame. Returns an image that is no longer shown
-    /// and can be freed.
-    pub fn step(&mut self, playing: bool) -> Option<Arc<RenderImage>> {
+    /// and can be freed. With ull_size, the number of pixels on screen per
+    /// pixel of the view, it's drawn at the view's full size.
+    pub fn step(&mut self, playing: bool, full_size: Option<f32>) -> Option<Arc<RenderImage>> {
         let view = self.view.get();
         let aspect = if view.height > px(0.) {
             view.width / view.height
@@ -579,12 +598,15 @@ impl LyricsBgState {
             let first = self.image.is_none();
             first.then(|| draw_swirl(&self.spots(), &Motion::at(self.phase, aspect)))
         });
-        self.request_image(aspect);
+        self.full_size = full_size.is_some();
+        let known = full_size.filter(|_| view.height > px(0.));
+        let size = known.map_or(GPU_FIELD, |scale| pixel_size(view, scale));
+        self.request_image(aspect, size);
         self.show(drawn?)
     }
 
     /// Have the next image drawn, if it's time and the last one is done.
-    fn request_image(&mut self, aspect: f32) {
+    fn request_image(&mut self, aspect: f32, size: (u32, u32)) {
         if self.since_drawn < FIELD_INTERVAL || self.painter.as_ref().is_some_and(|p| p.busy) {
             return;
         }
@@ -592,6 +614,7 @@ impl LyricsBgState {
             spots: self.spots(),
             phase: self.phase,
             aspect,
+            size,
         };
         let painter = self.painter.get_or_insert_with(Painter::start);
         if painter.requests.send(request).is_ok() {
@@ -632,6 +655,13 @@ impl LyricsBgState {
             move |bounds, _, window, _| {
                 view.set(bounds.size);
                 let Some(image) = image else { return };
+                let drawn = image.size(0);
+                let full = pixel_size(bounds.size, window.scale_factor());
+                let corners = Corners::all(px(0.));
+                if (drawn.width.0 as u32, drawn.height.0 as u32) == full {
+                    let _ = window.paint_image(bounds, bounds, corners, image, 0, false);
+                    return;
+                }
                 // A little oversized, so the soft outer edge is cut off.
                 let edge_x = bounds.size.width / FIELD_W as f32;
                 let edge_y = bounds.size.height / FIELD_H as f32;
@@ -643,7 +673,6 @@ impl LyricsBgState {
                     ),
                 };
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let corners = Corners::all(px(0.));
                     let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
                 });
             },
@@ -653,6 +682,13 @@ impl LyricsBgState {
         .size_full()
         .into_any_element()
     }
+}
+
+/// How many pixels a view covers on screen.
+fn pixel_size(view: Size<Pixels>, scale: f32) -> (u32, u32) {
+    // The most Direct3D 11 can draw in one image is 16384.
+    let pixels = |p: Pixels| (f32::from(p) * scale).round().clamp(1., 16384.) as u32;
+    (pixels(view.width), pixels(view.height))
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -790,15 +826,28 @@ mod tests {
     }
 
     #[test]
+    fn full_size_images_are_freed_on_leaving() {
+        let mut state = LyricsBgState::new(0x7c3aed);
+        state.step(true, None);
+        assert!(state.pause().is_empty());
+        assert!(state.image.is_some());
+        state.step(true, Some(1.));
+        state.show(RgbaImage::new(4, 4));
+        assert_eq!(state.pause().len(), 2);
+        assert!(state.image.is_none() && state.painter.is_none());
+        assert!(state.pause().is_empty());
+    }
+
+    #[test]
     fn the_background_thread_keeps_new_images_coming() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true);
+        state.step(true, None);
         let first = state.image.as_ref().unwrap().id;
         let started = Instant::now();
         while state.image.as_ref().unwrap().id == first {
             assert!(started.elapsed() < Duration::from_secs(20), "nothing drawn");
             thread::sleep(Duration::from_millis(5));
-            state.step(true);
+            state.step(true, None);
         }
         // One that ended is replaced.
         state.painter = Some(Painter {
@@ -806,7 +855,7 @@ mod tests {
             images: mpsc::channel().1,
             busy: true,
         });
-        state.step(true);
+        state.step(true, None);
         assert!(state.painter.as_ref().is_none_or(|p| p.busy));
     }
 }

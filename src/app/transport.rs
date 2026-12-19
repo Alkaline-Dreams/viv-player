@@ -258,15 +258,8 @@ impl MusicPlayer {
             self.ensure_view_cache();
             match self.nav.clone() {
                 NavView::Playlist(pl_ix) => {
-                    if let Some(paths) = self
-                        .library_store
-                        .playlists
-                        .get(pl_ix)
-                        .map(|p| p.tracks.clone())
-                        .filter(|p| !p.is_empty())
-                    {
-                        self.play_playlist(pl_ix, &paths, 0, self.shuffle, cx);
-                    }
+                    let paths = self.playlist_songs(pl_ix);
+                    self.play_playlist(pl_ix, &paths, 0, self.shuffle, cx);
                 }
                 NavView::AlbumDetail(key) => {
                     if let Some(indices) = self

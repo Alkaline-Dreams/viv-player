@@ -112,6 +112,7 @@ pub(crate) fn slider(
     track_height: f32,
     enabled: bool,
     active: bool,
+    track: Hsla,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 ) -> Stateful<Div> {
     const HIT_HEIGHT: f32 = 22.;
@@ -130,13 +131,13 @@ pub(crate) fn slider(
                 .w_full()
                 .h(px(track_height))
                 .rounded(px(CORNER))
-                .bg(rgb(TRACK_BG))
+                .bg(track)
                 .child(
                     div()
                         .h_full()
                         .w(relative(fraction))
                         .rounded(px(CORNER))
-                        .bg(rgb(if enabled { palette().accent } else { TRACK_BG })),
+                        .when(enabled, |d| d.bg(rgb(palette().accent))),
                 ),
         )
         .when(enabled, |d| {

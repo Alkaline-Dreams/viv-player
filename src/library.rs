@@ -223,7 +223,11 @@ pub struct UserPlaylist {
     pub icon: PlaylistIcon,
     pub gradient: PlaylistGradient,
     pub cover_mode: PlaylistCoverMode,
+    /// In the order the user put them.
     pub tracks: Vec<PathBuf>,
+    /// The column to show and play them by, instead of in their own order.
+    pub sort: Option<SongSort>,
+    pub sort_descending: bool,
 }
 
 /// Everything persisted in `library.json`.
@@ -336,11 +340,10 @@ pub struct LibraryTrack {
     /// The cover is this song's alone and doesn't stand for the album.
     pub own_art: bool,
     pub tags_loaded: bool,
-    pub added_order: usize,
 }
 
 impl LibraryTrack {
-    pub fn new(path: PathBuf, added_order: usize) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         let title = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -360,7 +363,6 @@ impl LibraryTrack {
             no_art: false,
             own_art: false,
             tags_loaded: false,
-            added_order,
         }
     }
 
@@ -400,12 +402,13 @@ impl LibraryTrack {
 /// Column sort modes for the Library Songs table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SongSort {
+    // `Added` was a column once, and may still be in someone's settings.
     #[default]
+    #[serde(alias = "Added")]
     Title,
     Artist,
     Album,
     Duration,
-    Added,
 }
 
 /// Zero-allocation case-insensitive natural sort ("2 - Track" before "10 - Track").
@@ -465,28 +468,44 @@ pub fn sort_track_indices(
     sort: SongSort,
     ascending: bool,
 ) {
-    indices.sort_by(|&ia, &ib| {
-        let (a, b) = (&tracks[ia], &tracks[ib]);
-        let ord = match sort {
-            SongSort::Title => natural_cmp(&a.title, &b.title)
-                .then_with(|| natural_cmp(a.display_artist(), b.display_artist()))
-                .then_with(|| natural_cmp(a.display_album(), b.display_album())),
-            SongSort::Artist => natural_cmp(a.display_artist(), b.display_artist())
-                .then_with(|| a.year.unwrap_or(u32::MAX).cmp(&b.year.unwrap_or(u32::MAX)))
-                .then_with(|| natural_cmp(a.display_album(), b.display_album()))
-                .then_with(|| album_track_cmp(a, b)),
-            SongSort::Album => natural_cmp(a.display_album(), b.display_album())
-                .then_with(|| natural_cmp(a.group_artist(), b.group_artist()))
-                .then_with(|| album_track_cmp(a, b)),
-            SongSort::Duration => {
-                let da = a.duration.unwrap_or(Duration::MAX);
-                let db = b.duration.unwrap_or(Duration::MAX);
-                da.cmp(&db).then_with(|| natural_cmp(&a.title, &b.title))
-            }
-            SongSort::Added => a.added_order.cmp(&b.added_order),
-        };
-        if ascending { ord } else { ord.reverse() }
+    indices.sort_by(|&a, &b| compare_tracks(&tracks[a], &tracks[b], sort, ascending));
+}
+
+/// The order to show a playlist's rows in. `rows` are its songs as indices
+/// into `tracks`; songs missing from the library go last.
+pub fn sorted_rows(
+    tracks: &[LibraryTrack],
+    rows: &[Option<usize>],
+    sort: SongSort,
+    ascending: bool,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| match (rows[a], rows[b]) {
+        (Some(a), Some(b)) => compare_tracks(&tracks[a], &tracks[b], sort, ascending),
+        (a, b) => b.is_some().cmp(&a.is_some()),
     });
+    order
+}
+
+fn compare_tracks(a: &LibraryTrack, b: &LibraryTrack, sort: SongSort, ascending: bool) -> Ordering {
+    let ord = match sort {
+        SongSort::Title => natural_cmp(&a.title, &b.title)
+            .then_with(|| natural_cmp(a.display_artist(), b.display_artist()))
+            .then_with(|| natural_cmp(a.display_album(), b.display_album())),
+        SongSort::Artist => natural_cmp(a.display_artist(), b.display_artist())
+            .then_with(|| a.year.unwrap_or(u32::MAX).cmp(&b.year.unwrap_or(u32::MAX)))
+            .then_with(|| natural_cmp(a.display_album(), b.display_album()))
+            .then_with(|| album_track_cmp(a, b)),
+        SongSort::Album => natural_cmp(a.display_album(), b.display_album())
+            .then_with(|| natural_cmp(a.group_artist(), b.group_artist()))
+            .then_with(|| album_track_cmp(a, b)),
+        SongSort::Duration => {
+            let da = a.duration.unwrap_or(Duration::MAX);
+            let db = b.duration.unwrap_or(Duration::MAX);
+            da.cmp(&db).then_with(|| natural_cmp(&a.title, &b.title))
+        }
+    };
+    if ascending { ord } else { ord.reverse() }
 }
 
 /// Case-insensitive multi-word search across title, artist, album artist,
@@ -729,7 +748,7 @@ mod tests {
         track_no: Option<u32>,
         year: Option<u32>,
     ) -> LibraryTrack {
-        let mut t = LibraryTrack::new(PathBuf::from(path), 0);
+        let mut t = LibraryTrack::new(PathBuf::from(path));
         t.apply_tags(BasicTags {
             title: Some(title.into()),
             artist: Some(artist.into()),
@@ -858,10 +877,34 @@ mod tests {
             gradient: PlaylistGradient::Sunset,
             cover_mode: PlaylistCoverMode::Grid,
             tracks: paths,
+            sort: Some(SongSort::Artist),
+            sort_descending: true,
         };
         let json = serde_json::to_string(&pl).unwrap();
         let restored: UserPlaylist = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, pl);
+    }
+
+    #[test]
+    fn sorting_by_the_old_added_column_becomes_title() {
+        let sort: SongSort = serde_json::from_str(r#""Added""#).unwrap();
+        assert_eq!(sort, SongSort::Title);
+    }
+
+    #[test]
+    fn playlist_rows_sort_with_repeats_and_missing_songs() {
+        let mut tracks = Vec::new();
+        for (ix, title) in ["Beta", "Alpha", "Gamma"].into_iter().enumerate() {
+            let mut t = LibraryTrack::new(PathBuf::from(format!("{ix}.flac")));
+            t.title = title.into();
+            tracks.push(t);
+        }
+        // Gamma, a missing song, Alpha, Beta, Alpha again.
+        let rows = [Some(2), None, Some(1), Some(0), Some(1)];
+        let up = sorted_rows(&tracks, &rows, SongSort::Title, true);
+        assert_eq!(up, [2, 4, 3, 0, 1]);
+        let down = sorted_rows(&tracks, &rows, SongSort::Title, false);
+        assert_eq!(down, [0, 3, 2, 4, 1]);
     }
 
     #[test]

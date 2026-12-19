@@ -141,12 +141,13 @@ impl MusicPlayer {
                         let mut visible_paths = Vec::with_capacity(all_paths.len());
                         let mut total_duration = Duration::ZERO;
 
-                        for (orig_ix, path) in all_paths.iter().enumerate() {
+                        for orig_ix in self.playlist_order(playlist) {
+                            let path = &all_paths[orig_ix];
                             let lib_ix = self.library_by_path.get(path).copied();
                             let matches = match lib_ix {
                                 Some(ix) => library::matches_query(&self.library_tracks[ix], query),
                                 None => {
-                                    let tmp = LibraryTrack::new(path.clone(), orig_ix);
+                                    let tmp = LibraryTrack::new(path.clone());
                                     library::matches_query(&tmp, query)
                                 }
                             };

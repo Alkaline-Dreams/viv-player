@@ -1,8 +1,8 @@
 //! The Songs and Favorites views, and the track list albums and artists share.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Point, ScrollEvent,
-    SharedString, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Point, ScrollEvent, SharedString,
+    div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
@@ -20,9 +20,15 @@ use crate::{
     },
     ui::{
         icons::{Icon, icon},
-        widgets::{DraggedTrack, empty_placeholder, playing_marker, thumbnail},
+        widgets::{DraggedTrack, TextTooltip, empty_placeholder, playing_marker, thumbnail},
     },
 };
+
+/// Width of the column with the row numbers, in a list of `count` songs.
+pub(crate) fn number_width(count: usize) -> f32 {
+    let digits = count.max(1).ilog10() + 1;
+    (digits as f32 * 10.).max(28.)
+}
 
 impl MusicPlayer {
     pub(crate) fn render_songs_view(
@@ -45,7 +51,7 @@ impl MusicPlayer {
             };
         }
 
-        let sort_bar = self.render_sort_header(indices.len(), cx);
+        let sort_bar = self.render_sort_header(indices.len(), None, cx);
         let list = self.render_library_track_list(indices, false, favorites_only, None, cx);
 
         div()
@@ -58,18 +64,27 @@ impl MusicPlayer {
             .into_any_element()
     }
 
-    fn render_sort_header(&self, count: usize, cx: &mut Context<Self>) -> Div {
-        let current_sort = self.settings.song_sort;
-        let asc = self.settings.song_sort_asc;
-        let digits = count.max(1).ilog10() + 1;
-        let num_width = (digits as f32 * 10.).max(24.);
+    /// The column names over a song table; click one to sort by it. `playlist`
+    /// is the open playlist, which keeps its own order and sorting.
+    pub(crate) fn render_sort_header(
+        &self,
+        count: usize,
+        playlist: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (current_sort, asc) = match playlist.and_then(|ix| self.library_store.playlists.get(ix))
+        {
+            Some(pl) => (pl.sort, !pl.sort_descending),
+            None => (Some(self.settings.song_sort), self.settings.song_sort_asc),
+        };
 
         let col_btn =
             |id: &'static str, label: &'static str, sort: SongSort, cx: &mut Context<Self>| {
-                let active = current_sort == sort;
+                let active = current_sort == Some(sort);
                 let arrow = if asc { Icon::ArrowUp } else { Icon::ArrowDown };
                 div()
                     .id(id)
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap_0p5()
@@ -79,28 +94,47 @@ impl MusicPlayer {
                     .hover(|s| s.text_color(rgb(TEXT)))
                     .child(label)
                     .when(active, |d| d.child(icon(arrow, 13., TEXT)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_song_sort(sort, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.table_slide.dragged {
+                            return;
+                        }
+                        match playlist {
+                            Some(pl_ix) => this.sort_playlist(pl_ix, Some(sort), cx),
+                            None => this.set_song_sort(sort, cx),
+                        }
+                    }))
             };
 
-        div()
+        let number = div()
+            .id("sort-number")
+            .w(px(number_width(count)))
+            .flex_none()
+            .text_center()
+            .text_xs()
+            .text_color(rgb(if current_sort.is_none() { TEXT } else { DIM }))
+            .child("#")
+            .when_some(playlist, |d, pl_ix| {
+                d.cursor_pointer()
+                    .hover(|s| s.text_color(rgb(TEXT)))
+                    .tooltip(|_, cx| cx.new(|_| TextTooltip("Playlist order".into())).into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.table_slide.dragged {
+                            this.sort_playlist(pl_ix, None, cx);
+                        }
+                    }))
+            });
+
+        let columns = div()
+            .flex_none()
+            .w(px(self.table_width()))
+            .ml(px(-self.table_slide.offset))
+            .h_full()
             .flex()
             .items_center()
             .gap_3()
             .pl_3()
             .pr_7()
-            .h(px(scaled(36.)))
-            .border_b_1()
-            .border_color(with_alpha(TRACK_BG, 0.7))
-            .bg(rgb(BG))
-            .child(
-                div()
-                    .w(px(num_width))
-                    .flex_none()
-                    .text_center()
-                    .text_xs()
-                    .text_color(rgb(DIM))
-                    .child("#"),
-            )
+            .child(number)
             .child(div().w(px(thumb_size())).flex_none())
             .child(
                 div()
@@ -110,15 +144,15 @@ impl MusicPlayer {
                     .items_center()
                     .gap_5()
                     .child(col_btn("sort-title", "Title", SongSort::Title, cx))
-                    .child(col_btn("sort-artist", "Artist", SongSort::Artist, cx))
-                    .child(col_btn("sort-added", "Added", SongSort::Added, cx)),
+                    .child(col_btn("sort-artist", "Artist", SongSort::Artist, cx)),
             )
-            .child(div().w(px(scaled(ALBUM_WIDTH))).min_w_0().child(col_btn(
-                "sort-album",
-                "Album",
-                SongSort::Album,
-                cx,
-            )))
+            .child(
+                div()
+                    .w(px(scaled(ALBUM_WIDTH)))
+                    .min_w_0()
+                    .flex()
+                    .child(col_btn("sort-album", "Album", SongSort::Album, cx)),
+            )
             .child(div().w(px(scaled(64.))).flex_none())
             .child(
                 div()
@@ -128,10 +162,71 @@ impl MusicPlayer {
                     .flex()
                     .justify_end()
                     .child(col_btn("sort-duration", "Time", SongSort::Duration, cx)),
+            );
+
+        // A line under the part in view, when there's more to the side.
+        let (page, table) = (self.page_width(), self.table_width());
+        let in_view = (self.table_overhang() > 0.).then(|| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left(px(self.table_slide.offset * page / table))
+                .w(px(page * page / table))
+                .h(px(3.))
+                .bg(with_alpha(TEXT, 0.25))
+        });
+
+        div()
+            .id("sort-bar")
+            .relative()
+            .flex_none()
+            .flex()
+            .h(px(scaled(36.)))
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(with_alpha(TRACK_BG, 0.7))
+            .bg(rgb(BG))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| this.grab_table(ev.position, cx)),
             )
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                let delta = ev.delta.pixel_delta(px(20.));
+                let by = f32::from(if delta.x == px(0.) { delta.y } else { delta.x });
+                this.slide_table_to(this.table_slide.offset - by, cx);
+            }))
+            .child(columns)
+            .children(in_view)
+            .into_any_element()
     }
 
-    /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
+    /// A song list that slides sideways along with the sort bar above it.
+    pub(crate) fn sliding_table(&self, list: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("sliding-table")
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .flex()
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                let by = f32::from(ev.delta.pixel_delta(px(20.)).x);
+                if by != 0. {
+                    this.slide_table_to(this.table_slide.offset - by, cx);
+                }
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(self.table_width()))
+                    .ml(px(-self.table_slide.offset))
+                    .flex()
+                    .flex_col()
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    /// Virtualized track list used by    /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
     pub(crate) fn render_library_track_list(
         &self,
         indices: Vec<usize>,
@@ -148,12 +243,9 @@ impl MusicPlayer {
             }
             discs.len() > 1
         };
-        let digits = count.max(1).ilog10() + 1;
-        let num_width = if multi_disc {
-            44.
-        } else {
-            (digits as f32 * 10.).max(28.)
-        };
+        let num_width = if multi_disc { 44. } else { number_width(count) };
+        let slides = matches!(self.nav, NavView::Songs | NavView::Favorites);
+        let show_album = !use_album_track_numbers && (slides || self.table_overhang() == 0.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let indices_for_play = indices.clone();
@@ -392,7 +484,7 @@ impl MusicPlayer {
                                             .child(artist_label),
                                     ),
                             )
-                            .when(!use_album_track_numbers, |d| {
+                            .when(show_album, |d| {
                                 d.child(
                                     div()
                                         .id(("row-album", row_ix))
@@ -542,11 +634,21 @@ impl MusicPlayer {
         )
         .track_scroll(&self.library_scroll)
         .flex_1()
+        // Shift and the wheel slide the table instead.
+        .map(|mut list| {
+            list.style().restrict_scroll_to_axis = Some(true);
+            list
+        })
         .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
             this.close_context_menu(cx);
             this.library_smooth.on_scroll(ev.delta.precise());
             cx.notify();
         }));
-        self.with_scrollbar(list.into_any_element(), ScrollTarget::Library, cx)
+        let list = if slides {
+            self.sliding_table(list.into_any_element(), cx)
+        } else {
+            list.into_any_element()
+        };
+        self.with_scrollbar(list, ScrollTarget::Library, cx)
     }
 }

@@ -71,8 +71,8 @@ impl MusicPlayer {
                     // Partition into cache hits vs files that need text-tag parsing.
                     let mut initial = Vec::with_capacity(paths.len());
                     let mut uncached = Vec::new();
-                    for (order, path) in paths.into_iter().enumerate() {
-                        let mut track = LibraryTrack::new(path.clone(), order);
+                    for path in paths {
+                        let mut track = LibraryTrack::new(path.clone());
                         if let Some(cached) = cache_snapshot.get(&path)
                             && let Some(stamp) = library::file_stamp(&path)
                             && cached.matches_stamp(stamp)

@@ -162,12 +162,7 @@ impl MusicPlayer {
     fn source_songs(&self) -> Vec<PathBuf> {
         match &self.queue_source {
             QueueSource::Songs(paths) => paths.clone(),
-            QueueSource::Playlist(ix) => self
-                .library_store
-                .playlists
-                .get(*ix)
-                .map(|pl| pl.tracks.clone())
-                .unwrap_or_default(),
+            QueueSource::Playlist(ix) => self.playlist_songs(*ix),
             QueueSource::Favorites => {
                 let mut songs: Vec<usize> = (0..self.library_tracks.len())
                     .filter(|&ix| {
@@ -383,11 +378,7 @@ impl MusicPlayer {
         if paths.is_empty() {
             return;
         }
-        let whole = self
-            .library_store
-            .playlists
-            .get(pl_ix)
-            .is_some_and(|pl| pl.tracks == paths);
+        let whole = self.playlist_songs(pl_ix) == paths;
         // A search plays just what it found.
         let source = if whole {
             QueueSource::Playlist(pl_ix)

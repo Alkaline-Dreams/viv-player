@@ -30,10 +30,10 @@ impl MusicPlayer {
         let position = menu.position;
 
         if let ContextTarget::SidebarPlaylist(pl_ix) = target {
-            let pl = self.library_store.playlists.get(pl_ix)?;
-            let paths_play = pl.tracks.clone();
-            let paths_shuffle = pl.tracks.clone();
-            let paths_queue = pl.tracks.clone();
+            self.library_store.playlists.get(pl_ix)?;
+            let paths_play = self.playlist_songs(pl_ix);
+            let paths_shuffle = paths_play.clone();
+            let paths_queue = paths_play.clone();
             let body =
                 menu_box()
                     .when(!paths_play.is_empty(), |d| {

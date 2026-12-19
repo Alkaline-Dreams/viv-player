@@ -38,9 +38,10 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | Ctrl+F or / | Search library |
 | Q | Playback queue |
 | L | Lyrics view |
+| F11 | Full-screen view with the cover, song and lyrics |
 | S / R | Shuffle / repeat this song |
 | Ctrl+, | Settings |
-| Escape | Clear search / close menu / deselect songs |
+| Escape | Leave full screen / clear search / close menu / deselect songs |
 | Ctrl+Q | Quit |
 
 Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the same name next to the song.

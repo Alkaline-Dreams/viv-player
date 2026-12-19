@@ -20,8 +20,9 @@ const SCROLL_OMEGA: f32 = 9.5;
 pub const ANCHOR: f32 = 0.4;
 
 /// Opacity of a line spanning `top..bottom` in a view `view_h` tall (both
-/// measured from the view's top edge). It eases to 0 over `fade` pixels, so a
-/// line is invisible by the time the view's edge would cut through it.
+/// measured from the view's top edge). It drops to 0 over `fade` pixels, slowly
+/// at first, so a line is invisible by the time the view's edge would cut
+/// through it and the one before it is only a little see-through.
 pub fn edge_opacity(top: f32, bottom: f32, view_h: f32, fade: f32) -> f32 {
     // A line too tall to clear both edges would never be readable: give it
     // only the room it has, down to no fade at all.
@@ -30,7 +31,7 @@ pub fn edge_opacity(top: f32, bottom: f32, view_h: f32, fade: f32) -> f32 {
         return 1.;
     }
     let t = (top.min(view_h - bottom) / fade).clamp(0., 1.);
-    t * t * (3. - 2. * t)
+    t * (2. - t)
 }
 
 pub struct LyricsAnim {

@@ -87,6 +87,8 @@ pub(crate) enum SliderKind {
     ColorHue,
     /// Dragging the sidebar's right edge.
     Sidebar,
+    /// Sliding a song table sideways by its header.
+    Table,
     /// Dragging a list's scrollbar thumb.
     Scrollbar(ScrollTarget),
     /// Drag-selecting text in the playlist name field.

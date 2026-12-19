@@ -1,8 +1,8 @@
 //! The bar along the bottom: cover, transport buttons, seek and volume.
 
 use gpui::{
-    Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString, div,
-    prelude::*, px, relative, rgb,
+    Context, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString,
+    Stateful, div, prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -69,6 +69,157 @@ impl MusicPlayer {
         }
     }
 
+    /// The seek bar, and the times to show beside it. `track` is the color of
+    /// the part not played yet.
+    pub(crate) fn render_seek_bar(
+        &self,
+        height: f32,
+        track: Hsla,
+        cx: &mut Context<Self>,
+    ) -> (Stateful<Div>, String, String) {
+        let fraction = match (self.seek_preview, self.duration) {
+            (Some(preview), _) => preview,
+            (None, Some(d)) if !d.is_zero() => {
+                (self.position.as_secs_f32() / d.as_secs_f32()).min(1.0)
+            }
+            _ => 0.0,
+        };
+        let shown_position = match (self.seek_preview, self.duration) {
+            (Some(preview), Some(d)) => d.mul_f32(preview),
+            _ => self.position,
+        };
+        let left_time = match (self.seek_hover, self.duration) {
+            (Some(hover_f), Some(d)) if self.hovering_seek() => format_time(d.mul_f32(hover_f)),
+            _ => format_time(shown_position),
+        };
+        let right_time = match self.duration {
+            Some(d) if self.settings.show_remaining_time => {
+                format!("-{}", format_time(d.saturating_sub(shown_position)))
+            }
+            Some(d) => format_time(d),
+            None => "--:--".into(),
+        };
+        let bar = slider(
+            "seek",
+            fraction,
+            height,
+            self.can_seek(),
+            self.dragging == Some(SliderKind::Seek) || self.seek_hover.is_some(),
+            track,
+            self.seek_bounds.clone(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                this.begin_drag(SliderKind::Seek, ev.position, cx);
+            }),
+        );
+        (bar, left_time, right_time)
+    }
+
+    /// The time at the pointer is shown, instead of the song's.
+    pub(crate) fn hovering_seek(&self) -> bool {
+        self.seek_hover.is_some() && self.dragging.is_none() && self.can_seek()
+    }
+
+    pub(crate) fn toggle_remaining_time(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_remaining_time = !self.settings.show_remaining_time;
+        cx.notify();
+    }
+
+    /// The transport buttons with the seek bar under them.
+    fn render_transport(&self, cx: &mut Context<Self>) -> Div {
+        let (seek_bar, left_time, right_time) = self.render_seek_bar(5., rgb(TRACK_BG).into(), cx);
+        let hovering_seek = self.hovering_seek();
+        let (play_icon, play_tip) = if self.is_playing() {
+            (Icon::Pause, "Pause (Space)")
+        } else {
+            (Icon::Play, "Play (Space)")
+        };
+        div()
+            .flex_1()
+            .max_w(px(600.))
+            .min_w(px(scaled(280.)))
+            .px_3()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_0p5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        mode_button("shuffle", Icon::Shuffle, self.shuffle)
+                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Shuffle (S)".into())).into())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_shuffle(cx))),
+                    )
+                    .child(
+                        icon_button("prev", Icon::Prev, 40., 19., TEXT)
+                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Previous (←)".into())).into())
+                            .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
+                    )
+                    .child(
+                        icon_button("play", play_icon, 46., 30., TEXT)
+                            .tooltip(move |_, cx| cx.new(|_| TextTooltip(play_tip.into())).into())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
+                    )
+                    .child(
+                        icon_button("next", Icon::Next, 40., 19., TEXT)
+                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Next (→)".into())).into())
+                            .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
+                    )
+                    .child(
+                        mode_button(
+                            "repeat",
+                            if self.repeat == Repeat::One {
+                                Icon::RepeatOne
+                            } else {
+                                Icon::Repeat
+                            },
+                            self.repeat == Repeat::One,
+                        )
+                        .tooltip(|_, cx| {
+                            cx.new(|_| TextTooltip("Repeat this song (R)".into()))
+                                .into()
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .w(px(scaled(46.)))
+                            .whitespace_nowrap()
+                            .flex_none()
+                            .text_right()
+                            .text_xs()
+                            .text_color(rgb(if hovering_seek { TEXT } else { MUTED }))
+                            .child(left_time),
+                    )
+                    .child(seek_bar.flex_1())
+                    .child(
+                        div()
+                            .id("toggle-remaining-time")
+                            .w(px(scaled(46.)))
+                            .whitespace_nowrap()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(TEXT)))
+                            .child(right_time)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_remaining_time(cx))),
+                    ),
+            )
+    }
+
     /// Left: the song. Middle: transport and seeking. Right: info, lyrics,
     /// queue and volume.
     pub(crate) fn render_player_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -90,46 +241,6 @@ impl MusicPlayer {
         let jump_album = lib_entry
             .filter(|lt| lt.album.is_some())
             .map(library::album_key_for);
-
-        let fraction = match (self.seek_preview, self.duration) {
-            (Some(preview), _) => preview,
-            (None, Some(d)) if !d.is_zero() => {
-                (self.position.as_secs_f32() / d.as_secs_f32()).min(1.0)
-            }
-            _ => 0.0,
-        };
-        let shown_position = match (self.seek_preview, self.duration) {
-            (Some(preview), Some(d)) => d.mul_f32(preview),
-            _ => self.position,
-        };
-        let left_time = match (self.seek_hover, self.duration, self.dragging) {
-            (Some(hover_f), Some(d), None) if self.can_seek() => format_time(d.mul_f32(hover_f)),
-            _ => format_time(shown_position),
-        };
-        let hovering_seek = self.seek_hover.is_some() && self.dragging.is_none() && self.can_seek();
-        let right_time = match self.duration {
-            Some(d) if self.settings.show_remaining_time => {
-                format!("-{}", format_time(d.saturating_sub(shown_position)))
-            }
-            Some(d) => format_time(d),
-            None => "--:--".into(),
-        };
-
-        let seek_bar = slider(
-            "seek",
-            fraction,
-            5.,
-            self.can_seek(),
-            self.dragging == Some(SliderKind::Seek) || self.seek_hover.is_some(),
-            self.seek_bounds.clone(),
-        )
-        .flex_1()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                this.begin_drag(SliderKind::Seek, ev.position, cx);
-            }),
-        );
 
         // ---- left ----
         let line = |id: &'static str, text: SharedString, target: Option<NavView>| {
@@ -215,100 +326,9 @@ impl MusicPlayer {
                     .children(album_line),
             );
 
-        // ---- middle ----
-        let (play_icon, play_tip) = if self.is_playing() {
-            (Icon::Pause, "Pause (Space)")
-        } else {
-            (Icon::Play, "Play (Space)")
-        };
-        let center_cluster = div()
-            .flex_1()
-            .max_w(px(600.))
-            .min_w(px(280.))
-            .px_3()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_0p5()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        mode_button("shuffle", Icon::Shuffle, self.shuffle)
-                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Shuffle (S)".into())).into())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_shuffle(cx))),
-                    )
-                    .child(
-                        icon_button("prev", Icon::Prev, 40., 19., TEXT)
-                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Previous (←)".into())).into())
-                            .on_click(cx.listener(|this, _, _, cx| this.prev(cx))),
-                    )
-                    .child(
-                        icon_button("play", play_icon, 46., 30., TEXT)
-                            .tooltip(move |_, cx| cx.new(|_| TextTooltip(play_tip.into())).into())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
-                    )
-                    .child(
-                        icon_button("next", Icon::Next, 40., 19., TEXT)
-                            .tooltip(|_, cx| cx.new(|_| TextTooltip("Next (→)".into())).into())
-                            .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
-                    )
-                    .child(
-                        mode_button(
-                            "repeat",
-                            if self.repeat == Repeat::One {
-                                Icon::RepeatOne
-                            } else {
-                                Icon::Repeat
-                            },
-                            self.repeat == Repeat::One,
-                        )
-                        .tooltip(|_, cx| {
-                            cx.new(|_| TextTooltip("Repeat this song (R)".into()))
-                                .into()
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(
-                        div()
-                            .w(px(scaled(46.)))
-                            .whitespace_nowrap()
-                            .flex_none()
-                            .text_right()
-                            .text_xs()
-                            .text_color(rgb(if hovering_seek { TEXT } else { MUTED }))
-                            .child(left_time),
-                    )
-                    .child(seek_bar)
-                    .child(
-                        div()
-                            .id("toggle-remaining-time")
-                            .w(px(scaled(46.)))
-                            .whitespace_nowrap()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(rgb(TEXT)))
-                            .child(right_time)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.settings.show_remaining_time =
-                                    !this.settings.show_remaining_time;
-                                cx.notify();
-                            })),
-                    ),
-            );
-
         // ---- right ----
+        // In a small window the song's name needs the room more.
+        let small = self.window_width < scaled(1080.);
         let volume = self.volume();
         let volume_icon = if volume <= 0.0 {
             Icon::VolumeMute
@@ -323,9 +343,11 @@ impl MusicPlayer {
             5.,
             self.engine.is_some(),
             self.dragging == Some(SliderKind::Volume),
+            rgb(TRACK_BG).into(),
             self.volume_bounds.clone(),
         )
-        .w(px(scaled(110.)))
+        .w(px(scaled(if small { 72. } else { 110. })))
+        .min_w(px(40.))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -350,7 +372,6 @@ impl MusicPlayer {
         let right_cluster = div()
             .id("volume-wheel-zone")
             .flex_1()
-            .min_w_0()
             .flex()
             .items_center()
             .justify_end()
@@ -397,23 +418,35 @@ impl MusicPlayer {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_queue(cx))),
             )
             .child(
+                util_btn(
+                    "full-view",
+                    Icon::FullScreen,
+                    "Full screen (F11)",
+                    false,
+                    track.is_some(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
+            )
+            .child(
                 icon_button("mute", volume_icon, 36., 18., MUTED)
                     .ml_2()
                     .tooltip(|_, cx| cx.new(|_| TextTooltip("Mute (M)".into())).into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
             .child(volume_bar)
-            .child(
-                div()
-                    // Wide enough for "100%" at any window size.
-                    .w(px(scaled(46.)))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_right()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(format!("{}%", (volume * 100.).round() as u32)),
-            );
+            .when(!small, |d| {
+                d.child(
+                    div()
+                        // Wide enough for "100%" at any window size.
+                        .w(px(scaled(46.)))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(format!("{}%", (volume * 100.).round() as u32)),
+                )
+            });
 
         div()
             .flex()
@@ -426,7 +459,7 @@ impl MusicPlayer {
             .border_t_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .child(left_cluster)
-            .child(center_cluster)
+            .child(self.render_transport(cx))
             .child(right_cluster)
     }
 }

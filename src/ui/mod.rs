@@ -5,6 +5,7 @@ mod artists;
 pub mod color_picker;
 mod context_menu;
 pub mod decoded_images;
+pub mod full_view;
 pub mod icons;
 mod lyrics_sync;
 mod lyrics_view;

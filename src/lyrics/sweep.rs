@@ -14,9 +14,11 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, point, px,
-    size,
+    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, WrappedLine,
+    point, px, size,
 };
+
+use super::anim::edge_opacity;
 
 /// Width of the soft leading edge, in pixels, and how many bands draw it.
 const FEATHER: f32 = 28.0;
@@ -93,8 +95,95 @@ pub fn bands(total: f32, progress: f32) -> Vec<(f32, f32, f32)> {
     out
 }
 
+/// How rows of lyrics fade near the top and bottom of the view. Each row goes by
+/// its own place, so a long lyric doesn't vanish when its last row reaches the
+/// edge.
+#[derive(Clone, Copy)]
+pub struct EdgeFade {
+    pub view: Bounds<Pixels>,
+    /// Height of the fade.
+    pub height: f32,
+}
+
+impl EdgeFade {
+    /// Opacity of row `row` of a text whose first row starts at `top`.
+    fn row_opacity(&self, top: Pixels, line_height: Pixels, row: usize) -> f32 {
+        let row_h = f32::from(line_height);
+        let row_top = f32::from(top - self.view.top()) + row_h * row as f32;
+        let view_h = f32::from(self.view.size.height);
+        edge_opacity(row_top, row_top + row_h, view_h, self.height)
+    }
+}
+
+/// Shape `text` in the inherited style, wrapped to `width`.
+fn shape(
+    text: &SharedString,
+    color: Hsla,
+    width: Pixels,
+    window: &mut Window,
+) -> Option<WrappedLine> {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let run = TextRun {
+        color,
+        ..style.to_run(text.len())
+    };
+    window
+        .text_system()
+        .shape_text(text.clone(), font_size, &[run], Some(width), None)
+        .ok()
+        .and_then(|lines| lines.into_iter().next())
+}
+
+/// Paint `text` in the inherited style and color, each row as faded as it
+/// should be where it is.
+pub fn paint_faded(
+    text: &SharedString,
+    fade: EdgeFade,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let style = window.text_style();
+    let line_height = style.line_height_in_pixels(window.rem_size());
+    let rows = (bounds.size.height / line_height).round() as usize;
+    for row in 0..rows {
+        let opacity = fade.row_opacity(bounds.top(), line_height, row);
+        if opacity <= 0. {
+            continue;
+        }
+        let Some(line) = shape(
+            text,
+            style.color.opacity(opacity),
+            bounds.size.width,
+            window,
+        ) else {
+            return;
+        };
+        // Wider than the text, for letters that lean out of their space.
+        let clip = Bounds::new(
+            point(
+                bounds.left() - line_height,
+                bounds.top() + line_height * row as f32,
+            ),
+            size(bounds.size.width + line_height * 2., line_height),
+        );
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            line.paint(
+                bounds.origin,
+                line_height,
+                TextAlign::Left,
+                Some(bounds),
+                window,
+                cx,
+            )
+            .ok();
+        });
+    }
+}
+
 /// Paint the lit part of `text` inside `bounds`, on top of the dim copy
-/// that the normal text element already drew there.
+/// that `paint_faded` already drew there.
 ///
 /// `unlit`/`lit` are the colours of the dim copy and of fully lit text.
 /// Uses the text style inherited from the enclosing element, so the
@@ -102,8 +191,8 @@ pub fn bands(total: f32, progress: f32) -> Vec<(f32, f32, f32)> {
 pub fn paint_lit(
     text: &SharedString,
     progress: f32,
-    unlit: Hsla,
-    lit: Hsla,
+    (unlit, lit): (Hsla, Hsla),
+    fade: EdgeFade,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -111,60 +200,39 @@ pub fn paint_lit(
     if text.is_empty() || progress <= 0. {
         return;
     }
-    let style = window.text_style();
-    let rem = window.rem_size();
-    let font_size = style.font_size.to_pixels(rem);
-    let line_height = style.line_height_in_pixels(rem);
-    let shape = |color: Hsla, window: &mut Window| {
-        let run = TextRun {
-            color,
-            ..style.to_run(text.len())
-        };
-        window
-            .text_system()
-            .shape_text(
-                text.clone(),
-                font_size,
-                &[run],
-                Some(bounds.size.width),
-                None,
-            )
-            .ok()
-            .and_then(|lines| lines.into_iter().next())
-    };
+    let line_height = window.text_style().line_height_in_pixels(window.rem_size());
 
     // Measure the wrapped rows once.
-    let Some(layout) = shape(lit, window) else {
+    let Some(layout) = shape(text, lit, bounds.size.width, window) else {
         return;
     };
     let row_widths = row_widths(&layout);
     let total: f32 = row_widths.iter().sum();
 
     for (from, to, strength) in bands(total, progress) {
-        let band_spans = spans(&row_widths, from, to);
-        if band_spans.is_empty() {
-            continue;
-        }
-        // The bright copy is drawn over the dim one, so pick its alpha such
-        // that the two together come out at the wanted brightness.
-        let target = unlit.a + (lit.a - unlit.a) * strength;
-        let alpha = ((target - unlit.a) / (1. - unlit.a).max(1e-3)).clamp(0., 1.);
-        if alpha <= 0. {
-            continue;
-        }
-        // Reuse the already-shaped `lit` layout when the alpha matches (the
-        // common case for the solid band once the line is fully highlighted).
-        let shaped;
-        let line = if (alpha - lit.a).abs() < 1e-3 {
-            &layout
-        } else {
-            let Some(l) = shape(Hsla { a: alpha, ..lit }, window) else {
+        for span in spans(&row_widths, from, to) {
+            // The bright copy is drawn over the dim one, so pick its alpha such
+            // that the two together come out at the wanted brightness.
+            let opacity = fade.row_opacity(bounds.top(), line_height, span.row);
+            let dim = unlit.a * opacity;
+            let target = (unlit.a + (lit.a - unlit.a) * strength) * opacity;
+            let alpha = ((target - dim) / (1. - dim).max(1e-3)).clamp(0., 1.);
+            if alpha <= 0. {
                 continue;
+            }
+            // Reuse the line measured above when the alpha matches (the common
+            // case for the solid band once the line is fully highlighted).
+            let shaped;
+            let line = if (alpha - lit.a).abs() < 1e-3 {
+                &layout
+            } else {
+                let Some(l) = shape(text, Hsla { a: alpha, ..lit }, bounds.size.width, window)
+                else {
+                    continue;
+                };
+                shaped = l;
+                &shaped
             };
-            shaped = l;
-            &shaped
-        };
-        for span in band_spans {
             let clip = Bounds::new(
                 point(
                     bounds.origin.x + px(span.x0),
@@ -187,8 +255,8 @@ pub fn paint_lit(
     }
 }
 
-/// Width of each wrapped row of a shaped line, in pixels.
-fn row_widths(line: &gpui::WrappedLine) -> Vec<f32> {
+/// Width of each wrapped row of/// Width of each wrapped row of a shaped line, in pixels.
+fn row_widths(line: &WrappedLine) -> Vec<f32> {
     let layout = &line.unwrapped_layout;
     // Each wrap boundary is the glyph that starts the next row.
     let ends = line
@@ -244,6 +312,20 @@ mod tests {
         assert!((p - 0.5).abs() < 1e-3, "{p}");
         // But never absurdly fast.
         assert!(progress(secs(0.1), secs(0.), Some(secs(0.05)), 10, PACE) < 1.);
+    }
+
+    #[test]
+    fn rows_of_a_long_lyric_fade_one_at_a_time() {
+        let fade = EdgeFade {
+            view: Bounds::new(point(px(0.), px(100.)), size(px(800.), px(600.))),
+            height: 56.,
+        };
+        // Two rows of 40, the second cut by the bottom of the view.
+        let row = |row| fade.row_opacity(px(590.), px(40.), row);
+        assert_eq!(row(0), 1.);
+        assert_eq!(row(1), edge_opacity(530., 570., 600., 56.));
+        assert_eq!(fade.row_opacity(px(630.), px(40.), 1), 0.);
+        assert!(fade.row_opacity(px(630.), px(40.), 0) > 0.);
     }
 
     #[test]

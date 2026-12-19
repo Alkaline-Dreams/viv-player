@@ -29,8 +29,8 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Context, FocusHandle, Pixels, ScrollHandle, SharedString, UniformListScrollHandle,
-    Window, px,
+    Bounds, Context, FocusHandle, Pixels, Point, ScrollHandle, SharedString,
+    UniformListScrollHandle, Window, px,
 };
 
 use crate::{
@@ -144,6 +144,9 @@ pub(crate) struct MusicPlayer {
     pub(crate) playlist_custom_covers: HashMap<PathBuf, Arc<gpui::Image>>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
+    /// Width of the window's content, as of the last frame.
+    pub(crate) window_width: f32,
+    pub(crate) table_slide: TableSlide,
     /// The playlist name being typed while `active_input` is `PlaylistName`.
     /// The playlist keeps its old name until the edit is committed.
     pub(crate) rename_edit: Option<text_edit::TextEdit>,
@@ -153,6 +156,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) decoded_images: DecodedImages,
     /// The moving background of the Lyrics view.
     pub(crate) lyrics_bg: LyricsBgState,
+    pub(crate) full_view: FullView,
 
     // ---- play order ----
     pub(crate) queue_source: QueueSource,
@@ -169,6 +173,27 @@ pub(crate) struct MusicPlayer {
     pub(crate) cli_session: bool,
     pub(crate) show_settings: bool,
     pub(crate) save_countdown: u8,
+}
+
+/// How far a song table too wide for the window is slid sideways.
+#[derive(Default)]
+pub(crate) struct TableSlide {
+    pub(crate) offset: f32,
+    /// Where its header was pressed, and the offset then.
+    pub(crate) grab: (f32, f32),
+    /// The press turned into a drag, so it isn't a click on a column name.
+    pub(crate) dragged: bool,
+}
+
+/// The full-screen view: cover, song and lyrics, over everything else.
+#[derive(Default)]
+pub(crate) struct FullView {
+    pub(crate) open: bool,
+    /// What the window was last told to be.
+    pub(crate) window_is_full: bool,
+    /// Where the pointer is, and when it last moved. The way out shows for a
+    /// while after that.
+    pub(crate) pointer: Option<(Point<Pixels>, Instant)>,
 }
 
 impl Drop for MusicPlayer {
@@ -299,10 +324,13 @@ impl MusicPlayer {
             picking_playlist_icon: None,
             playlist_custom_covers: HashMap::new(),
             scrollbar_grab: 0.,
+            window_width: 0.,
+            table_slide: TableSlide::default(),
             rename_edit: None,
             rename_layout: Default::default(),
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
+            full_view: FullView::default(),
             queue_source: QueueSource::default(),
             shuffle: settings.shuffle,
             repeat: settings.repeat,

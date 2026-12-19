@@ -21,11 +21,12 @@ use gpui_platform::application;
 use crate::{
     actions::{
         CloseMenu, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings, PlayPause, PrevTrack,
-        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleLyrics, ToggleMute,
-        ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
+        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleFullView, ToggleLyrics,
+        ToggleMute, ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown,
+        VolumeUp,
     },
     app::MusicPlayer,
-    settings::Settings,
+    settings::{Settings, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH},
     ui::icons::Assets,
 };
 
@@ -46,6 +47,7 @@ fn main() {
             KeyBinding::new("i", ToggleTrackInfo, Some("MusicPlayer")),
             KeyBinding::new("l", ToggleLyrics, Some("MusicPlayer")),
             KeyBinding::new("q", ToggleQueue, Some("MusicPlayer")),
+            KeyBinding::new("f11", ToggleFullView, Some("MusicPlayer")),
             KeyBinding::new("ctrl-f", FocusSearch, Some("MusicPlayer")),
             KeyBinding::new("/", FocusSearch, Some("MusicPlayer")),
             KeyBinding::new("ctrl-a", SelectAll, Some("MusicPlayer")),
@@ -75,6 +77,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(initial_window_bounds),
+                window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(APP_NAME.into()),
                     ..Default::default()

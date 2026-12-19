@@ -47,6 +47,8 @@ impl MusicPlayer {
     fn navigate_internal(&mut self, target: NavView, push_history: bool, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.drag = None;
+        // Going somewhere means seeing it.
+        self.full_view.open = false;
         if self
             .picking_playlist_icon
             .is_some_and(|ix| target != NavView::Playlist(ix))
@@ -90,6 +92,7 @@ impl MusicPlayer {
                 self.nav_forward_stack.clear();
             }
             self.nav = target.clone();
+            self.table_slide.offset = 0.;
             if target == NavView::Queue {
                 self.scroll_queue_to_current();
             } else {

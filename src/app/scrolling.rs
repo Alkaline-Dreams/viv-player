@@ -10,7 +10,7 @@ use crate::{
         state::{NavView, ScrollTarget, SliderKind},
     },
     settings,
-    theme::{row_height, ui_scale},
+    theme::{TABLE_MIN_WIDTH, row_height, scaled, ui_scale},
     ui::{
         smooth_scroll::SmoothScroll,
         widgets::{fraction_in, fraction_y_in},
@@ -88,6 +88,7 @@ fn gap_at(content_y: f32, row_height: f32, len: usize) -> usize {
 impl MusicPlayer {
     pub(crate) fn step_smooth_scroll(&mut self, window: &mut Window) {
         let mut moving = match self.nav {
+            _ if self.full_view.open => self.lyrics_smooth.step(),
             NavView::Queue => self.playlist_smooth.step(),
             NavView::Lyrics => self.lyrics_smooth.step(),
             NavView::Albums | NavView::Artists => self.grid_smooth.step(),
@@ -251,11 +252,21 @@ impl MusicPlayer {
                     cx.notify();
                 }
             }
+            Some(SliderKind::Table) => {
+                let (pressed_at, offset) = self.table_slide.grab;
+                let moved = f32::from(position.x) - pressed_at;
+                if moved.abs() > 4. {
+                    self.table_slide.dragged = true;
+                }
+                if self.table_slide.dragged {
+                    self.slide_table_to(offset - moved, cx);
+                }
+            }
             Some(SliderKind::Sidebar) => {
                 // The sidebar starts at the window's left edge, so the pointer's
                 // x is the new width; store it unscaled.
                 let base = (f32::from(position.x) / ui_scale())
-                    .clamp(settings::SIDEBAR_MIN, settings::SIDEBAR_MAX)
+                    .clamp(settings::SIDEBAR_MIN, self.sidebar_max())
                     .round();
                 if base != self.settings.sidebar_width {
                     self.settings.sidebar_width = base;
@@ -263,6 +274,34 @@ impl MusicPlayer {
                 }
             }
             None => {}
+        }
+    }
+
+    /// How wide the open song table is: the page, unless that's too narrow.
+    pub(crate) fn table_width(&self) -> f32 {
+        self.page_width().max(scaled(TABLE_MIN_WIDTH))
+    }
+
+    /// How far the table can slide sideways; 0 when all of it fits.
+    pub(crate) fn table_overhang(&self) -> f32 {
+        self.table_width() - self.page_width()
+    }
+
+    pub(crate) fn slide_table_to(&mut self, offset: f32, cx: &mut Context<Self>) {
+        let offset = offset.clamp(0., self.table_overhang());
+        if offset != self.table_slide.offset {
+            self.table_slide.offset = offset;
+            self.close_context_menu(cx);
+            cx.notify();
+        }
+    }
+
+    /// Press on a table's header, which slides the table if it's dragged.
+    pub(crate) fn grab_table(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.table_slide.dragged = false;
+        self.table_slide.grab = (f32::from(position.x), self.table_slide.offset);
+        if self.table_overhang() > 0. {
+            self.begin_drag(SliderKind::Table, position, cx);
         }
     }
 

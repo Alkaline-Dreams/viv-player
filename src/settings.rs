@@ -85,6 +85,10 @@ pub struct SavedWindowBounds {
     pub maximized: bool,
 }
 
+/// The smallest the window gets.
+pub const WINDOW_MIN_WIDTH: f32 = 840.;
+pub const WINDOW_MIN_HEIGHT: f32 = 560.;
+
 /// Sidebar width limits and default, in unscaled logical pixels.
 pub const SIDEBAR_MIN: f32 = 220.;
 pub const SIDEBAR_MAX: f32 = 480.;
@@ -208,7 +212,7 @@ impl Settings {
         } else {
             SIDEBAR_DEFAULT
         };
-        if let Some(wb) = self.window_bounds {
+        if let Some(wb) = &mut self.window_bounds {
             let valid = wb.x.is_finite()
                 && wb.y.is_finite()
                 && wb.width.is_finite()
@@ -217,6 +221,8 @@ impl Settings {
                 && wb.height >= 460.
                 && wb.x > -16_000.
                 && wb.y > -16_000.;
+            wb.width = wb.width.max(WINDOW_MIN_WIDTH);
+            wb.height = wb.height.max(WINDOW_MIN_HEIGHT);
             if !valid {
                 self.window_bounds = None;
             }
@@ -413,5 +419,19 @@ mod tests {
         .sanitized();
         assert_eq!(good.sidebar_width, SIDEBAR_MAX);
         assert_eq!(good.window_bounds, Some(good_wb));
+
+        // Saved before there was a smallest size: grown to it, same place.
+        let small = Settings {
+            window_bounds: Some(SavedWindowBounds {
+                width: 640.,
+                height: 1300.,
+                ..good_wb
+            }),
+            ..Settings::default()
+        }
+        .sanitized();
+        let wb = small.window_bounds.unwrap();
+        assert_eq!((wb.width, wb.height), (WINDOW_MIN_WIDTH, 1300.));
+        assert_eq!((wb.x, wb.y), (good_wb.x, good_wb.y));
     }
 }

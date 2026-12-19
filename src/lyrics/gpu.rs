@@ -41,10 +41,15 @@ struct Params {
 }
 
 pub struct GpuSwirl {
+    device: ID3D11Device,
     context: ID3D11DeviceContext,
     params: ID3D11Buffer,
-    /// What the shader draws into, and a copy the processor can read.
-    target: ID3D11Texture2D,
+    target: Option<Target>,
+}
+
+/// What the shader draws into, and a copy the processor can read.
+struct Target {
+    drawn: ID3D11Texture2D,
     readable: ID3D11Texture2D,
     width: u32,
     height: u32,
@@ -52,11 +57,11 @@ pub struct GpuSwirl {
 
 impl GpuSwirl {
     /// Slow (it compiles the shader), so call this off the main thread.
-    pub fn new(width: u32, height: u32) -> Result<Self> {
-        Self::with_driver(D3D_DRIVER_TYPE_HARDWARE, width, height)
+    pub fn new() -> Result<Self> {
+        Self::with_driver(D3D_DRIVER_TYPE_HARDWARE)
     }
 
-    fn with_driver(driver: D3D_DRIVER_TYPE, width: u32, height: u32) -> Result<Self> {
+    fn with_driver(driver: D3D_DRIVER_TYPE) -> Result<Self> {
         let (mut device, mut context) = (None, None);
         // SAFETY: plain Direct3D calls. The pointers are to locals that
         // outlive each call, and everything stays on this one thread.
@@ -91,6 +96,25 @@ impl GpuSwirl {
             device.CreateBuffer(&desc, None, Some(&mut params))?;
             let params: ID3D11Buffer = params.context("no buffer")?;
 
+            // Nothing else uses this device, so it can all stay set.
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(vertex.as_ref(), None);
+            context.PSSetShader(pixel.as_ref(), None);
+            context.PSSetConstantBuffers(0, Some(&[Some(params.clone())]));
+
+            Ok(Self {
+                device,
+                context,
+                params,
+                target: None,
+            })
+        }
+    }
+
+    /// Make the images to draw into, and draw there from now on.
+    fn make_target(&self, (width, height): (u32, u32)) -> Result<Target> {
+        // SAFETY: as in `with_driver`.
+        unsafe {
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: width,
                 Height: height,
@@ -107,8 +131,9 @@ impl GpuSwirl {
                 ..Default::default()
             };
             let mut target = None;
-            device.CreateTexture2D(&desc, None, Some(&mut target))?;
-            let target: ID3D11Texture2D = target.context("no image")?;
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut target))?;
+            let drawn: ID3D11Texture2D = target.context("no image")?;
             let desc = D3D11_TEXTURE2D_DESC {
                 Usage: D3D11_USAGE_STAGING,
                 BindFlags: 0,
@@ -116,38 +141,43 @@ impl GpuSwirl {
                 ..desc
             };
             let mut readable = None;
-            device.CreateTexture2D(&desc, None, Some(&mut readable))?;
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut readable))?;
             let readable = readable.context("no image")?;
 
-            // Nothing else uses this device, so it can all stay set.
             let mut view = None;
-            device.CreateRenderTargetView(&target, None, Some(&mut view))?;
-            context.OMSetRenderTargets(Some(&[view]), None);
-            context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+            self.device
+                .CreateRenderTargetView(&drawn, None, Some(&mut view))?;
+            self.context.OMSetRenderTargets(Some(&[view]), None);
+            self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: width as f32,
                 Height: height as f32,
                 MaxDepth: 1.,
                 ..Default::default()
             }]));
-            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.VSSetShader(vertex.as_ref(), None);
-            context.PSSetShader(pixel.as_ref(), None);
-            context.PSSetConstantBuffers(0, Some(&[Some(params.clone())]));
-
-            Ok(Self {
-                context,
-                params,
-                target,
+            Ok(Target {
+                drawn,
                 readable,
                 width,
                 height,
             })
         }
     }
-
     /// Draw one image and wait for it. The pixels are blue first, for GPUI.
     /// `sheen` is how strongly the surface catches the light, from 0.
-    pub fn draw(&self, spots: &[Lab; SPOTS], motion: &Motion, sheen: f32) -> Result<RgbaImage> {
+    pub fn draw(
+        &mut self,
+        size: (u32, u32),
+        spots: &[Lab; SPOTS],
+        motion: &Motion,
+        sheen: f32,
+    ) -> Result<RgbaImage> {
+        let target = match self.target.take() {
+            Some(target) if (target.width, target.height) == size => target,
+            // The old images are freed before the new ones are made.
+            _ => self.make_target(size)?,
+        };
+        let target = self.target.insert(target);
         let params = Params {
             spots: spots.map(|c| [c.l, c.a, c.b, 0.]),
             places: motion.places.map(|(x, y)| [x, y, 0., 0.]),
@@ -157,11 +187,11 @@ impl GpuSwirl {
             softness: SOFTNESS,
             sheen,
             unused: 0.,
-            pixels: [self.width as f32, self.height as f32],
+            pixels: [target.width as f32, target.height as f32],
             padding: [0.; 2],
         };
-        let row = self.width as usize * 4;
-        let mut pixels = vec![0; row * self.height as usize];
+        let row = target.width as usize * 4;
+        let mut pixels = vec![0; row * target.height as usize];
         // SAFETY: `params` is as big as the buffer it fills. While mapped, the
         // image has `height` rows, `RowPitch` apart, of at least `row` bytes.
         unsafe {
@@ -169,17 +199,17 @@ impl GpuSwirl {
             self.context
                 .UpdateSubresource(&self.params, 0, None, source, 0, 0);
             self.context.Draw(3, 0);
-            self.context.CopyResource(&self.readable, &self.target);
+            self.context.CopyResource(&target.readable, &target.drawn);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context
-                .Map(&self.readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                .Map(&target.readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             for (y, out) in pixels.chunks_exact_mut(row).enumerate() {
                 let from = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
                 out.copy_from_slice(std::slice::from_raw_parts(from, row));
             }
-            self.context.Unmap(&self.readable, 0);
+            self.context.Unmap(&target.readable, 0);
         }
-        RgbaImage::from_raw(self.width, self.height, pixels).context("wrong image size")
+        RgbaImage::from_raw(target.width, target.height, pixels).context("wrong image size")
     }
 }
 
@@ -223,10 +253,10 @@ mod tests {
     fn draws_the_same_as_without_a_graphics_card() {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
         // Windows' own software driver, so this runs on any computer.
-        let gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP, FIELD_W, FIELD_H).unwrap();
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
         for (t, aspect) in [(3., 1.6), (500., 0.8), (90_000., 2.4)] {
             let motion = Motion::at(t, aspect);
-            let a = gpu.draw(&spots, &motion, 0.).unwrap();
+            let a = gpu.draw((FIELD_W, FIELD_H), &spots, &motion, 0.).unwrap();
             let b = draw_swirl(&spots, &motion);
             for (a, b) in a.as_raw().iter().zip(b.as_raw()) {
                 assert!(a.abs_diff(*b) <= 2, "{a} and {b} at {t}");
@@ -242,9 +272,23 @@ mod tests {
             image::Rgb([255; 3]),
         ));
         let spots = LyricsBackdrop::from_image(&white, 1).spots;
-        let gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP, FIELD_W, FIELD_H).unwrap();
-        let image = gpu.draw(&spots, &Motion::at(3., 1.6), SHEEN).unwrap();
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let image = gpu
+            .draw((FIELD_W, FIELD_H), &spots, &Motion::at(3., 1.6), SHEEN)
+            .unwrap();
         let brightest = image.pixels().map(|p| p[1]).max().unwrap();
         assert!((90..160).contains(&brightest), "{brightest}");
+    }
+
+    #[test]
+    fn draws_at_any_size() {
+        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        for size in [(64, 40), (333, 217), (64, 40)] {
+            let image = gpu.draw(size, &spots, &Motion::at(3., 1.6), SHEEN).unwrap();
+            assert_eq!(image.dimensions(), size);
+            let corner = image.get_pixel(size.0 - 1, size.1 - 1);
+            assert!(corner.0[..3].iter().any(|c| *c > 10), "{corner:?}");
+        }
     }
 }

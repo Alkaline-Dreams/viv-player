@@ -13,6 +13,11 @@ pub(crate) const THUMB_SIZE: f32 = 52.;
 pub(crate) const ALBUM_WIDTH: f32 = 210.;
 /// Narrowest the title column gets (unscaled).
 pub(crate) const TITLE_MIN_WIDTH: f32 = 190.;
+/// Narrowest a song table gets with all its columns. With less room than this
+/// it slides sideways.
+pub(crate) const TABLE_MIN_WIDTH: f32 = 720.;
+/// Room the sidebar always leaves for the page beside it.
+pub(crate) const PAGE_MIN_WIDTH: f32 = 560.;
 
 /// Base rem (all text and rem-based spacing) at the reference window width.
 pub(crate) const BASE_REM: f32 = 20.;

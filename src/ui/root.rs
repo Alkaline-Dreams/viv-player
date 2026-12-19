@@ -10,8 +10,9 @@ use gpui::{
 use crate::{
     actions::{
         CloseMenu, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings, PlayPause, PrevTrack,
-        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleLyrics, ToggleMute,
-        ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown, VolumeUp,
+        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleFullView, ToggleLyrics,
+        ToggleMute, ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown,
+        VolumeUp,
     },
     app::{
         MusicPlayer,
@@ -38,6 +39,12 @@ impl Render for MusicPlayer {
             UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
             window.set_rem_size(px(BASE_REM * scale));
         }
+        self.window_width = f32::from(window.viewport_size().width);
+        self.table_slide.offset = self.table_slide.offset.min(self.table_overhang());
+        if self.full_view.open != self.full_view.window_is_full {
+            self.full_view.window_is_full = self.full_view.open;
+            window.toggle_fullscreen();
+        }
         let wb = match window.window_bounds() {
             WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => {
                 settings::SavedWindowBounds {
@@ -56,7 +63,8 @@ impl Render for MusicPlayer {
                 maximized: false,
             },
         };
-        if wb.width >= 640. && wb.height >= 460. {
+        // Full screen, keep the size and place to go back to.
+        if wb.width >= 640. && wb.height >= 460. && !window.is_fullscreen() {
             self.settings.window_bounds = Some(wb);
         }
         self.ensure_view_cache();
@@ -130,6 +138,11 @@ impl Render for MusicPlayer {
                     this.toggle_queue(cx);
                 }
             }))
+            .on_action(cx.listener(move |this, _: &ToggleFullView, _, cx| {
+                if shortcuts_free {
+                    this.toggle_full_view(cx);
+                }
+            }))
             .on_action(cx.listener(move |this, _: &ToggleMute, _, cx| {
                 if shortcuts_free {
                     this.toggle_mute(cx);
@@ -172,6 +185,10 @@ impl Render for MusicPlayer {
                     && this.info_modal.is_none()
                     && this.picking_playlist_icon.is_none()
                     && !this.show_settings;
+                if nothing_open && this.full_view.open {
+                    this.toggle_full_view(cx);
+                    return;
+                }
                 if nothing_open {
                     this.selection.clear();
                 }
@@ -273,6 +290,7 @@ impl Render for MusicPlayer {
             }))
             // Slider drag + seek hover tracking
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                this.note_pointer(ev.position);
                 if this.dragging.is_some() {
                     if ev.pressed_button == Some(MouseButton::Left) {
                         this.update_drag(ev.position, cx);
@@ -319,35 +337,40 @@ impl Render for MusicPlayer {
             .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_sidebar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_topbar(window, cx))
-                            .child(self.render_main_view(window, cx)),
-                    ),
-            )
-            .when_some(self.status.clone(), |d, status| {
+            .map(|d| {
+                if self.full_view.open {
+                    return d.child(self.render_full_view(window, cx));
+                }
                 d.child(
                     div()
-                        .px_4()
-                        .py_1()
-                        .bg(rgb(PANEL))
-                        .text_xs()
-                        .text_color(rgb(ERROR))
-                        .child(status),
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(self.render_sidebar(cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(self.render_topbar(cx))
+                                .child(self.render_main_view(window, cx)),
+                        ),
                 )
+                .when_some(self.status.clone(), |d, status| {
+                    d.child(
+                        div()
+                            .px_4()
+                            .py_1()
+                            .bg(rgb(PANEL))
+                            .text_xs()
+                            .text_color(rgb(ERROR))
+                            .child(status),
+                    )
+                })
+                .child(self.render_player_bar(cx))
             })
-            .child(self.render_player_bar(cx))
             .when(self.external_drag_over && self.tag_editor.is_none(), |d| {
                 d.child(
                     div()

@@ -75,6 +75,8 @@ icons! {
     Headphones => "headphones",
     Star => "star",
     Compass => "compass",
+    FullScreen => "fullscreen",
+    ExitFullScreen => "fullscreen-exit",
 }
 
 /// An icon element of the given size and 0xRRGGBB colour.

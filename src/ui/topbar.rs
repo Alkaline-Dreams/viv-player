@@ -1,7 +1,7 @@
 //! The bar above each view: history buttons, title, actions and search.
 
 use gpui::{
-    AnyElement, Context, Hsla, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Hsla, MouseButton, MouseDownEvent, div, prelude::*, px, rems, rgb,
 };
 
 use crate::{
@@ -13,16 +13,12 @@ use crate::{
     theme::{BG, BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
     ui::{
         icons::{Icon, icon},
-        widgets::{TextTooltip, action_btn, name_field},
+        widgets::{TextTooltip, action_btn, icon_button, name_field},
     },
 };
 
 impl MusicPlayer {
-    pub(crate) fn render_topbar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
         let search_focused = self.active_input == Some(ActiveInput::Search);
         let can_back = self.can_go_back();
@@ -47,6 +43,9 @@ impl MusicPlayer {
         };
 
         let history_nav = div()
+            // Level with the middle of the title's capitals.
+            .relative()
+            .top(px(1.))
             .flex()
             .items_center()
             .gap_1()
@@ -115,13 +114,24 @@ impl MusicPlayer {
                                 .child(title.to_string()),
                         )
                         .when_some(meta, |d, m| {
-                            d.child(div().flex_none().text_sm().text_color(rgb(MUTED)).child(m))
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    // Smaller text, centered, sits too high:
+                                    // stand it on the title's baseline.
+                                    .relative()
+                                    .top(rems(0.1))
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child(m),
+                            )
                         }),
                 )
             });
 
         // In a small window the buttons and the search box have to share.
-        let roomy = f32::from(window.viewport_size().width) - self.sidebar_width() > scaled(800.);
+        let roomy = self.page_width() > scaled(800.);
+        let tight = self.page_width() < scaled(620.);
         let has_buttons = matches!(
             self.nav,
             NavView::Songs | NavView::Favorites | NavView::Queue
@@ -252,10 +262,15 @@ impl MusicPlayer {
                         ),
                     )
                     .child(
-                        action_btn("songs-shuffle", Some(Icon::Shuffle), "Shuffle", false)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
-                            ),
+                        if tight {
+                            icon_button("songs-shuffle", Icon::Shuffle, 36., 18., TEXT)
+                                .tooltip(|_, cx| cx.new(|_| TextTooltip("Shuffle".into())).into())
+                        } else {
+                            action_btn("songs-shuffle", Some(Icon::Shuffle), "Shuffle", false)
+                        }
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
+                        ),
                     )
                 },
             ),

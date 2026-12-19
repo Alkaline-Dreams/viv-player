@@ -39,7 +39,7 @@ const LEGACY_THUMB_DIRS: &[&str] = &["thumbs"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
 /// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
 const COVER_PX: u32 = 256;
-/// The cover shown in place of lyrics is up to this many pixels square.
+/// The cover beside or in place of lyrics is up to this many pixels square.
 pub const LARGE_COVER_PX: u32 = 1000;
 
 /// Text tags, length and a small cover thumbnail, read for every library
@@ -267,7 +267,7 @@ fn codec_label(ft: FileType, path: &Path) -> String {
 #[derive(Default)]
 pub struct TrackMeta {
     pub art: Option<Arc<Image>>,
-    /// A sharper cover to fill the lyrics view with, for songs without lyrics.
+    /// A sharper cover, for where it is shown large.
     pub large_art: Option<Arc<Image>>,
     pub lyrics: Option<LoadedLyrics>,
     pub backdrop: Option<LyricsBackdrop>,
@@ -279,14 +279,12 @@ impl TrackMeta {
             return;
         };
         self.backdrop = lyrics_backdrop_for(hash, &art);
-        if self.lyrics.is_none() {
-            // Animated covers are kept whole already.
-            self.large_art = if art.format == ImageFormat::Gif {
-                Some(art.clone())
-            } else {
-                make_square_image(bytes, LARGE_COVER_PX, 92)
-            };
-        }
+        // Animated covers are kept whole already.
+        self.large_art = if art.format == ImageFormat::Gif {
+            Some(art.clone())
+        } else {
+            make_square_image(bytes, LARGE_COVER_PX, 92)
+        };
         self.art = Some(art);
     }
 }

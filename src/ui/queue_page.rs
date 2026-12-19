@@ -46,6 +46,7 @@ impl MusicPlayer {
         let row_count = visible_indices.len();
         let selected_count = self.selected_rows().len();
 
+        let show_album = self.table_overhang() == 0.;
         let list = uniform_list(
             "playlist",
             row_count,
@@ -276,35 +277,39 @@ impl MusicPlayer {
                                     },
                                 ))
                             })
-                            .child(
-                                div()
-                                    .id(("q-album", ix))
-                                    .w(px(scaled(ALBUM_WIDTH)))
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(rgb(if has_real_album { MUTED } else { DIM }))
-                                    .when_some(album_key, |el, ak| {
-                                        el.hover(|s| s.text_color(rgb(TEXT)))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                            )
-                                            .on_click(cx.listener(
-                                                move |this, ev: &ClickEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    if this.click_selects(&key_3, ev, cx) {
-                                                        return;
-                                                    }
-                                                    this.navigate(
-                                                        NavView::AlbumDetail(ak.clone()),
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                    })
-                                    .child(album_label),
-                            )
+                            .when(show_album, |d| {
+                                d.child(
+                                    div()
+                                        .id(("q-album", ix))
+                                        .w(px(scaled(ALBUM_WIDTH)))
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .text_color(rgb(if has_real_album { MUTED } else { DIM }))
+                                        .when_some(album_key, |el, ak| {
+                                            el.hover(|s| s.text_color(rgb(TEXT)))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(|_, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                    }),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, ev: &ClickEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if this.click_selects(&key_3, ev, cx) {
+                                                            return;
+                                                        }
+                                                        this.navigate(
+                                                            NavView::AlbumDetail(ak.clone()),
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
+                                        })
+                                        .child(album_label),
+                                )
+                            })
                             .child(
                                 div()
                                     .w(px(scaled(64.)))

@@ -1,8 +1,8 @@
 //! Keeping the lyrics in time with the song.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Window};
+use gpui::{Context, Pixels, Point, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
@@ -19,13 +19,51 @@ pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
     }
 }
 
+/// It stays for a while after the pointer moves, then fade out.
+fn button_opacity(still_for: Duration) -> f32 {
+    const STAY: f32 = 2.5;
+    const FADE: f32 = 0.4;
+    (1. - (still_for.as_secs_f32() - STAY) / FADE).clamp(0., 1.)
+}
+
 impl MusicPlayer {
     pub(crate) fn lyrics(&self) -> Option<&Lyrics> {
         self.meta.as_ref()?.lyrics.as_ref().map(|l| &l.lyrics)
     }
 
+    /// Lyrics are on screen, as a page or full screen.
+    pub(crate) fn lyrics_showing(&self) -> bool {
+        self.nav == NavView::Lyrics || self.full_view.open
+    }
+
+    pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {
+        self.full_view.open = !self.full_view.open;
+        self.full_view.pointer = None;
+        self.context_menu = None;
+        self.lyrics_sync_open = false;
+        self.update_lyric_line();
+        self.lyrics_anim.snap_next_frame();
+        cx.notify();
+    }
+
+    /// Show the button to leave full screen again if the pointer really moved.
+    pub(crate) fn note_pointer(&mut self, at: Point<Pixels>) {
+        if self.full_view.pointer.is_none_or(|(was, _)| was != at) {
+            self.full_view.pointer = Some((at, Instant::now()));
+        }
+    }
+
+    /// How visible the button to leave full screen is, from 0 to 1.
+    pub(crate) fn leave_button_opacity(&self) -> f32 {
+        match self.full_view.pointer {
+            _ if self.dragging.is_some() => 1.,
+            Some((_, moved)) => button_opacity(moved.elapsed()),
+            None => 0.,
+        }
+    }
+
     pub(crate) fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
-        if self.nav == NavView::Lyrics {
+        if self.nav == NavView::Lyrics && !self.full_view.open {
             let back = self.last_non_lyrics_view.clone();
             self.navigate(back, cx);
         } else {
@@ -34,7 +72,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        if self.nav == NavView::Queue {
+        if self.nav == NavView::Queue && !self.full_view.open {
             self.navigate(NavView::Songs, cx);
         } else {
             self.navigate(NavView::Queue, cx);
@@ -86,12 +124,15 @@ impl MusicPlayer {
     }
 
     pub(crate) fn step_lyrics(&mut self, window: &mut Window) {
-        if self.nav != NavView::Lyrics {
-            self.lyrics_bg.pause_clock();
+        if !self.lyrics_showing() {
+            for image in self.lyrics_bg.pause() {
+                let _ = window.drop_image(image);
+            }
             return;
         }
         self.lyrics_bg.sync_accent_fallback(palette().accent);
-        if let Some(retired) = self.lyrics_bg.step(self.is_playing()) {
+        let full_size = self.full_view.open.then(|| window.scale_factor());
+        if let Some(retired) = self.lyrics_bg.step(self.is_playing(), full_size) {
             let _ = window.drop_image(retired);
         }
         if self.is_playing() {
@@ -99,6 +140,18 @@ impl MusicPlayer {
         }
         if self.lyrics_anim.step() {
             self.lyrics_smooth.sync();
+        }
+        #[cfg(windows)]
+        if self.full_view.open
+            && self.leave_button_opacity() == 0.
+            && !self.dialog_open()
+            && !self.show_settings
+            && window.is_window_active()
+            && window.is_window_hovered()
+        {
+            // Windows shows it again by itself when it moves.
+            // SAFETY: no cursor is a valid cursor, and this is the window's thread.
+            unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursor(None) };
         }
         // The background never stops moving while this view is open.
         window.request_animation_frame();
@@ -120,5 +173,17 @@ impl MusicPlayer {
         }
         self.update_lyric_line();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_leave_button_stays_then_fades_out() {
+        let at = |ms| button_opacity(Duration::from_millis(ms));
+        assert_eq!((at(0), at(2400), at(3000)), (1., 1., 0.));
+        assert!((0.1..0.9).contains(&at(2700)));
     }
 }
