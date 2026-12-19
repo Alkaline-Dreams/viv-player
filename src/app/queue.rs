@@ -55,7 +55,7 @@ const HISTORY_TRACK_LIMIT: usize = 10_000;
 
 impl MusicPlayer {
     /// Change the queue, keeping a drag on the song it started on.
-    fn change_queue<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+    pub(crate) fn change_queue<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
         let dragged = self
             .drag
             .as_ref()

@@ -382,20 +382,23 @@ impl MusicPlayer {
             }
         }
 
-        // Kick off background library scan and custom playlist cover loading right away.
+        // Show what the last scan found, then look for changes in the background.
+        player.show_saved_library(cx);
         player.rescan_library(cx);
         player.preload_playlist_custom_covers(cx);
 
         if paths.is_empty() && settings.restore_playlist {
-            let saved: Vec<PathBuf> = settings
-                .playlist
-                .iter()
-                .filter(|p| p.exists())
-                .cloned()
-                .collect();
+            // Asking a slow drive about each song would hold up the window.
+            // The scan takes out library songs that turn out to be gone.
+            let in_library = player.library_by_path.keys().cloned();
+            let in_library: HashSet<PathBuf> = in_library.collect();
             let mut audio = Vec::new();
-            for path in saved {
-                collect_audio_paths(&path, &mut audio, 0);
+            for path in &settings.playlist {
+                if in_library.contains(path) {
+                    audio.push(path.clone());
+                } else {
+                    collect_audio_paths(path, &mut audio, 0);
+                }
             }
             player.queue_source = settings.queue_source.clone().unwrap_or_else(|| {
                 // Older versions kept the whole list in the queue.
@@ -410,7 +413,9 @@ impl MusicPlayer {
                 Some(0) => {
                     let waiting = settings.playlist.iter().skip(1);
                     let waiting = waiting.take(settings.added_by_hand);
-                    let count = waiting.filter(|p| p.exists()).count();
+                    let count = waiting
+                        .filter(|p| in_library.contains(*p) || p.exists())
+                        .count();
                     for track in player.tracks.iter_mut().skip(1).take(count) {
                         track.by_hand = true;
                         track.transient = true;
