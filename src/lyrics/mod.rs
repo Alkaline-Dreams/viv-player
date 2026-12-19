@@ -547,7 +547,10 @@ mod tests {
             },
         ];
         let text = format_lrc(&input);
-        assert_eq!(text, "[00:12.05]First line\n[01:05.43]Second line\n[01:30.00]\n");
+        assert_eq!(
+            text,
+            "[00:12.05]First line\n[01:05.43]Second line\n[01:30.00]\n"
+        );
         let Some(Lyrics::Synced(parsed)) = parse(&text) else {
             panic!("expected synced lyrics");
         };

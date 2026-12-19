@@ -226,7 +226,10 @@ mod tests {
         };
         let quiet = wf.sample_range(0.1, 0.4);
         let loud = wf.sample_range(0.6, 0.9);
-        assert!(loud > 0.95, "loud section should normalize near 1.0, got {loud}");
+        assert!(
+            loud > 0.95,
+            "loud section should normalize near 1.0, got {loud}"
+        );
         assert!(
             quiet > 0.20 && quiet < 0.35,
             "quiet section should be ~0.25, got {quiet}"

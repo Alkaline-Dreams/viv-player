@@ -148,17 +148,24 @@ impl MusicPlayer {
                                 let bh = (amp * max_h).max(2.0);
                                 let cx = (t0 + t1) * 0.5;
                                 let color = if cx <= played_x {
-                                    if active_seek { played_bright } else { played_color }
+                                    if active_seek {
+                                        played_bright
+                                    } else {
+                                        played_color
+                                    }
                                 } else {
                                     track
                                 };
-                                window.paint_quad(fill(
-                                    Bounds::new(
-                                        point(px(x0 + i as f32 * step), px(mid_y - bh * 0.5)),
-                                        size(px(bar_w), px(bh)),
-                                    ),
-                                    color,
-                                ).corner_radii(Corners::all(px(1.))));
+                                window.paint_quad(
+                                    fill(
+                                        Bounds::new(
+                                            point(px(x0 + i as f32 * step), px(mid_y - bh * 0.5)),
+                                            size(px(bar_w), px(bh)),
+                                        ),
+                                        color,
+                                    )
+                                    .corner_radii(Corners::all(px(1.))),
+                                );
                             }
                             if let Some(hf) = hover_frac {
                                 let hx = x0 + hf.clamp(0., 1.) * w;

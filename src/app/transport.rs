@@ -397,7 +397,11 @@ impl MusicPlayer {
     }
 
     pub(crate) fn load_metadata(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
-        if self.waveform.as_ref().is_some_and(|(id, _)| *id != track_id) {
+        if self
+            .waveform
+            .as_ref()
+            .is_some_and(|(id, _)| *id != track_id)
+        {
             self.waveform = None;
         }
         let task = cx.background_executor().spawn({

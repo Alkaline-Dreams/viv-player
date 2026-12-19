@@ -287,8 +287,7 @@ impl MusicPlayer {
         if self.active_input == Some(ActiveInput::LyricLine) {
             self.active_input = None;
         }
-        let only_empty_placeholder =
-            ed.lines.len() == 1 && ed.lines[0].text.trim().is_empty();
+        let only_empty_placeholder = ed.lines.len() == 1 && ed.lines[0].text.trim().is_empty();
         if only_empty_placeholder {
             ed.lines = parsed_lines;
             ed.selected = 0;
@@ -704,41 +703,41 @@ impl MusicPlayer {
                     this.fine_scrub_ms(delta_ms, cx);
                 }))
         };
-        let zoom_pills = div().flex().items_center().gap_1().children(
-            ZOOM_LEVELS.into_iter().enumerate().map(|(i, z)| {
-                let active = (ed.zoom - z).abs() < 0.05;
-                let label: SharedString = format!("{z:.0}×").into();
-                div()
-                    .id(("le-zoom", i))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .text_xs()
-                    .map(|d| {
-                        if active {
-                            d.bg(rgb(p.accent)).text_color(rgb(p.on_accent))
-                        } else {
-                            d.bg(rgb(BUTTON))
-                                .text_color(rgb(TEXT))
-                                .hover(|s| s.bg(rgb(BUTTON_HOVER)))
-                        }
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let frac = this
-                            .duration
-                            .filter(|d| !d.is_zero())
-                            .map_or(0., |d| {
+        let zoom_pills =
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(ZOOM_LEVELS.into_iter().enumerate().map(|(i, z)| {
+                    let active = (ed.zoom - z).abs() < 0.05;
+                    let label: SharedString = format!("{z:.0}×").into();
+                    div()
+                        .id(("le-zoom", i))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(CORNER))
+                        .cursor_pointer()
+                        .text_xs()
+                        .map(|d| {
+                            if active {
+                                d.bg(rgb(p.accent)).text_color(rgb(p.on_accent))
+                            } else {
+                                d.bg(rgb(BUTTON))
+                                    .text_color(rgb(TEXT))
+                                    .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                            }
+                        })
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let frac = this.duration.filter(|d| !d.is_zero()).map_or(0., |d| {
                                 (this.live_position().as_secs_f32() / d.as_secs_f32()).clamp(0., 1.)
                             });
-                        if let Some(ed) = &mut this.lyrics_editor {
-                            ed.set_zoom(z, frac);
-                            cx.notify();
-                        }
-                    }))
-            }),
-        );
+                            if let Some(ed) = &mut this.lyrics_editor {
+                                ed.set_zoom(z, frac);
+                                cx.notify();
+                            }
+                        }))
+                }));
 
         let play_icon = if self.is_playing() {
             Icon::Pause
@@ -822,33 +821,31 @@ impl MusicPlayer {
                         action_btn("le-stamp", None, "Stamp here", true)
                             .on_click(cx.listener(|this, _, _, cx| this.stamp_selected_lyric(cx))),
                     )
-                    .child(
-                        text_btn("le-add-line", "+ Add line").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                let pos = this.live_position();
-                                if let Some(ed) = &mut this.lyrics_editor {
-                                    ed.commit_inline_edit();
-                                    let insert_at = (ed.selected + 1).min(ed.lines.len());
-                                    ed.lines.insert(
-                                        insert_at,
-                                        EditableLyric {
-                                            time: Some(pos),
-                                            text: String::new(),
-                                        },
-                                    );
-                                    ed.begin_inline_edit(insert_at);
-                                    ed.dirty = true;
-                                    this.active_input = Some(ActiveInput::LyricLine);
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    )
+                    .child(text_btn("le-add-line", "+ Add line").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            let pos = this.live_position();
+                            if let Some(ed) = &mut this.lyrics_editor {
+                                ed.commit_inline_edit();
+                                let insert_at = (ed.selected + 1).min(ed.lines.len());
+                                ed.lines.insert(
+                                    insert_at,
+                                    EditableLyric {
+                                        time: Some(pos),
+                                        text: String::new(),
+                                    },
+                                );
+                                ed.begin_inline_edit(insert_at);
+                                ed.dirty = true;
+                                this.active_input = Some(ActiveInput::LyricLine);
+                                cx.notify();
+                            }
+                        },
+                    )))
                     .child(text_btn("le-paste", "Paste lyrics").on_click(
                         cx.listener(|this, _, _, cx| this.paste_lyrics_from_clipboard(cx)),
                     ))
-                    .child(text_btn("le-sort", "Sort").on_click(cx.listener(
-                        |this, _, _, cx| {
+                    .child(
+                        text_btn("le-sort", "Sort").on_click(cx.listener(|this, _, _, cx| {
                             if let Some(ed) = &mut this.lyrics_editor {
                                 ed.commit_inline_edit();
                                 if this.active_input == Some(ActiveInput::LyricLine) {
@@ -858,8 +855,8 @@ impl MusicPlayer {
                                 ed.dirty = true;
                                 cx.notify();
                             }
-                        },
-                    ))),
+                        })),
+                    ),
             )
             .child(
                 div()
@@ -1224,16 +1221,12 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                text_btn("le-cancel", "Cancel").on_click(
-                                    cx.listener(|this, _, _, cx| this.close_lyrics_editor(cx)),
-                                ),
-                            )
-                            .child(
-                                action_btn("le-save", None, "Save .lrc", true).on_click(
-                                    cx.listener(|this, _, _, cx| this.save_lyrics_editor(cx)),
-                                ),
-                            ),
+                            .child(text_btn("le-cancel", "Cancel").on_click(
+                                cx.listener(|this, _, _, cx| this.close_lyrics_editor(cx)),
+                            ))
+                            .child(action_btn("le-save", None, "Save .lrc", true).on_click(
+                                cx.listener(|this, _, _, cx| this.save_lyrics_editor(cx)),
+                            )),
                     ),
             );
 

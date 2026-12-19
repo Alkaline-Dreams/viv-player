@@ -102,11 +102,13 @@ impl Render for MusicPlayer {
             // While a text field has the keyboard, switch context so the
             // single-key shortcuts (space, S, F, arrows...) don't fire and
             // the keys reach the field instead.
-            .key_context(if self.active_input.is_some() || self.lyrics_editor.is_some() {
-                "MusicPlayerTyping"
-            } else {
-                "MusicPlayer"
-            })
+            .key_context(
+                if self.active_input.is_some() || self.lyrics_editor.is_some() {
+                    "MusicPlayerTyping"
+                } else {
+                    "MusicPlayer"
+                },
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(move |this, _: &PlayPause, _, cx| {
                 if shortcuts_free {
