@@ -19,7 +19,7 @@ use crate::{
         BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled,
         with_alpha,
     },
-    ui::color_picker::{self, ColorPickerTarget},
+    ui::color_picker::ColorPickerTarget,
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
@@ -184,12 +184,10 @@ impl MusicPlayer {
         let normalize = toggle("normalize", s.normalize).on_click(
             cx.listener(|this, _, _, cx| this.change(|s| s.normalize = !s.normalize, cx)),
         );
-        let normalize_hint: SharedString = if s.normalize && self.measuring_loudness {
+        let measuring = (s.normalize && self.measuring_loudness).then(|| {
             let (done, total) = (self.measured_songs(), self.library_tracks.len());
-            format!("Measuring songs, {done} of {total} done.").into()
-        } else {
-            "Play every song at about the same loudness.".into()
-        };
+            format!("Measuring songs, {done} of {total} done.")
+        });
         let crossfade = stepper(
             ("crossfade-shorter", |s: &mut Settings| {
                 s.crossfade_secs = s.crossfade_secs.saturating_sub(1);
@@ -379,10 +377,6 @@ impl MusicPlayer {
             .color_picker
             .as_ref()
             .is_some_and(|cp| cp.target == ColorPickerTarget::Accent);
-        let accent_hint = match s.accent {
-            Accent::Custom(c) => color_picker::format_hex(c),
-            other => other.label().to_string(),
-        };
 
         let swatches = div()
             .flex()
@@ -495,40 +489,24 @@ impl MusicPlayer {
             )
             .child(title_bar)
             .child(section("Library"))
-            .child(row(
+            .child(row_with_note(
                 "Music folders",
-                format_count(self.library_tracks.len(), "song"),
+                Some(format_count(self.library_tracks.len(), "song")),
                 library_actions,
             ))
             .child(folder_list)
             .child(section("Playback"))
-            .child(row(
-                "Reopen last queue",
-                "Pick up where you left off.",
-                restore,
-            ))
-            .child(row("Even out volume", normalize_hint, normalize))
-            .child(row(
-                "Crossfade",
-                "Fade each song into the next. Off uses gapless playback.",
-                crossfade,
-            ))
-            .child(row("Output device", "", device_dropdown))
+            .child(row("Reopen last queue", restore))
+            .child(row_with_note("Even out volume", measuring, normalize))
+            .child(row("Crossfade", crossfade))
+            .child(row("Output device", device_dropdown))
             .child(section("Lyrics"))
-            .child(row(
-                "Karaoke wipe",
-                "Light up the current line as it's sung.",
-                karaoke,
-            ))
-            .child(row("Wipe speed", "", pace))
-            .child(row(
-                "Timing offset",
-                "For lyrics that run early or late.",
-                offset,
-            ))
-            .child(row("Text size", "", sizes))
+            .child(row("Karaoke wipe", karaoke))
+            .child(row("Wipe speed", pace))
+            .child(row("Timing offset", offset))
+            .child(row("Text size", sizes))
             .child(section("Appearance"))
-            .child(row("Accent color", accent_hint, swatches))
+            .child(row("Accent color", swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))
             .children(cant_save);
 
@@ -573,13 +551,13 @@ pub(crate) fn section(title: &'static str) -> Div {
         .child(title)
 }
 
-/// A setting: label and hint on the left, its control on the right.
-pub(crate) fn row(
-    label: &'static str,
-    hint: impl Into<SharedString>,
-    control: impl IntoElement,
-) -> Div {
-    let hint: SharedString = hint.into();
+/// A setting: label on the left, its control on the right.
+pub(crate) fn row(label: &'static str, control: impl IntoElement) -> Div {
+    row_with_note(label, None, control)
+}
+
+/// A [`row`] with how things stand under its label.
+fn row_with_note(label: &'static str, note: Option<String>, control: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
@@ -593,9 +571,7 @@ pub(crate) fn row(
                 .flex_1()
                 .min_w_0()
                 .child(div().text_sm().child(label))
-                .when(!hint.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(rgb(MUTED)).child(hint))
-                }),
+                .children(note.map(|note| div().text_xs().text_color(rgb(MUTED)).child(note))),
         )
         .child(div().flex_none().child(control))
 }

@@ -107,17 +107,17 @@ impl MusicPlayer {
                     .text_center()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(match sync.offset_ms {
-                        0 => "0 s".to_string(),
-                        ms => format!("{:+.1} s", ms as f32 / 1000.),
-                    }),
+                    .child(offset_label(sync.offset_ms)),
             )
             .child(nudge("sync-earlier-1", "+0.1", 100, cx))
             .child(nudge("sync-earlier-5", "+0.5", 500, cx));
-        let timing_hint = match s.lyrics_offset_ms {
-            0 => "− if the lyrics are early, + if they're late.".to_string(),
-            ms => format!("On top of {} in Settings.", offset_label(ms)),
-        };
+        let in_settings = (s.lyrics_offset_ms != 0).then(|| {
+            let text = format!(
+                "On top of {} in Settings.",
+                offset_label(s.lyrics_offset_ms)
+            );
+            div().text_xs().text_color(rgb(MUTED)).child(text)
+        });
 
         let choice =
             |id: &'static str, label: &'static str, value: Option<bool>, cx: &mut Context<Self>| {
@@ -158,22 +158,11 @@ impl MusicPlayer {
             )
             .child(speed_step("sync-faster", "+", 1. / PACE_FACTOR, cx));
 
-        let footer = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pt_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child("Only for this song"),
-            )
-            .when(sync != LyricsSync::default(), |d| {
-                d.child(pill("sync-reset", "Reset", false).on_click(cx.listener(
-                    |this, _, _, cx| this.change_lyrics_sync(|l, _| *l = LyricsSync::default(), cx),
-                )))
-            });
+        let reset = (sync != LyricsSync::default()).then(|| {
+            pill("sync-reset", "Reset", false).on_click(cx.listener(|this, _, _, cx| {
+                this.change_lyrics_sync(|l, _| *l = LyricsSync::default(), cx);
+            }))
+        });
 
         let group = |label: &'static str| -> Div {
             div()
@@ -189,7 +178,7 @@ impl MusicPlayer {
                 .absolute()
                 .top(px(scaled(44.)))
                 .right(px(scaled(16.)))
-                .w(px(scaled(400.)))
+                .w(px(scaled(440.)))
                 .p_4()
                 .flex()
                 .flex_col()
@@ -209,6 +198,7 @@ impl MusicPlayer {
                         .gap_3()
                         .child(
                             div()
+                                .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
@@ -226,6 +216,7 @@ impl MusicPlayer {
                                         .child(title),
                                 ),
                         )
+                        .children(reset)
                         .child(
                             pill("sync-done", "Done", false)
                                 .flex_none()
@@ -238,11 +229,10 @@ impl MusicPlayer {
                 .child(
                     group("Timing, in seconds")
                         .child(timing)
-                        .child(div().text_xs().text_color(rgb(MUTED)).child(timing_hint)),
+                        .children(in_settings),
                 )
                 .child(group("Karaoke wipe").child(wipe))
                 .child(group("Wipe speed").child(speed))
-                .child(footer)
                 .into_any_element(),
         )
     }

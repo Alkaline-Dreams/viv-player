@@ -34,6 +34,8 @@ const MOST_ZOOM: f32 = 8.;
 const SMALLEST_PX: f32 = 16.;
 /// How much a pixel of wheel movement zooms.
 const WHEEL_ZOOM: f32 = 0.0025;
+/// How tall each of the rows under the image is.
+const CONTROL_ROW: f32 = 36.;
 
 pub(crate) struct CropEditor {
     pl_ix: usize,
@@ -313,7 +315,7 @@ impl MusicPlayer {
         let view = window.viewport_size();
         let stage_w = scaled(520.).min(f32::from(view.width) * 0.9);
         let stage_h = scaled(400.)
-            .min(f32::from(view.height) - scaled(290.))
+            .min(f32::from(view.height) - scaled(296.))
             .max(120.);
         let frame = (stage_h - scaled(56.)).round();
         let (side_w, side_h) = ((stage_w - frame) / 2., (stage_h - frame) / 2.);
@@ -413,11 +415,9 @@ impl MusicPlayer {
         let zoom = div()
             .flex()
             .items_center()
-            .gap_4()
-            .px_5()
-            .pt_3()
+            .h(px(scaled(CONTROL_ROW)))
             .text_sm()
-            .child(div().flex_none().child("Zoom"))
+            .child(div().flex_none().w(px(scaled(140.))).child("Zoom"))
             .child(
                 slider(
                     "crop-zoom",
@@ -450,16 +450,12 @@ impl MusicPlayer {
                 }
             }),
         );
-        let smoothing = div().px_5().pt_1p5().child(row(
-            "Image smoothing",
-            "Turn off to keep pixel art sharp.",
-            smoothing,
-        ));
+        let controls = div()
+            .px_5()
+            .pt_4()
+            .child(zoom)
+            .child(row("Image smoothing", smoothing).h(px(scaled(CONTROL_ROW))));
 
-        let (note, note_color): (SharedString, u32) = match &ed.problem {
-            Some(problem) => (problem.clone(), ERROR),
-            None => ("Drag to move, scroll to zoom.".into(), MUTED),
-        };
         let footer = div()
             .flex()
             .items_center()
@@ -471,8 +467,8 @@ impl MusicPlayer {
                     .flex_1()
                     .min_w_0()
                     .text_xs()
-                    .text_color(rgb(note_color))
-                    .child(note),
+                    .text_color(rgb(ERROR))
+                    .children(ed.problem.clone()),
             )
             .child(
                 action_btn("crop-cancel", None, "Cancel", false)
@@ -514,18 +510,15 @@ impl MusicPlayer {
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .items_baseline()
-                            .gap_3()
+                            .flex_col()
                             .child(
                                 div()
-                                    .flex_none()
                                     .text_lg()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("Edit image"),
                             )
                             .child(
                                 div()
-                                    .min_w_0()
                                     .truncate()
                                     .text_sm()
                                     .text_color(rgb(MUTED))
@@ -544,8 +537,7 @@ impl MusicPlayer {
                     ),
             )
             .child(stage)
-            .child(zoom)
-            .child(smoothing)
+            .child(controls)
             .child(footer);
 
         Some(

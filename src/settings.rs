@@ -239,17 +239,6 @@ impl Accent {
         Accent::Pink,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Accent::Blue => "Blue",
-            Accent::Rust => "Rust",
-            Accent::Green => "Green",
-            Accent::Purple => "Purple",
-            Accent::Pink => "Pink",
-            Accent::Custom(_) => "Custom",
-        }
-    }
-
     pub fn palette(self) -> Palette {
         let accent = match self {
             Accent::Blue => 0x5b8cff,
