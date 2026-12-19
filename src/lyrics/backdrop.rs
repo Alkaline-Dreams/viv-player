@@ -50,7 +50,7 @@ const FIELD_INTERVAL: f64 = 1. / 30.;
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
 /// How softly one color gives way to the next.
-pub(super) const SOFTNESS: f32 = 0.022;
+pub(super) const SOFTNESS: f32 = 0.028;
 /// Layers of ripples that push the colors about.
 pub(super) const RIPPLES: usize = 4;
 /// The most colors to pick from a cover.
@@ -60,9 +60,9 @@ const SAMPLE_PX: u32 = 32;
 /// Crossfade duration when changing tracks or when cover art arrives.
 const CROSSFADE_SECS: f32 = 0.9;
 /// Animation speed multiplier while paused.
-const PAUSED_SPEED: f32 = 0.12;
-/// And while playing. Slow enough not to distract from the lyrics.
-const PLAYING_SPEED: f32 = 0.45;
+const PAUSED_SPEED: f32 = 0.14;
+/// And while playing. Lively liquid flow without distracting from the lyrics.
+const PLAYING_SPEED: f32 = 0.62;
 /// How quickly animation speed eases between playing and paused.
 const SPEED_EASE_RATE: f32 = 3.5;
 
@@ -137,13 +137,13 @@ impl Lab {
         }
     }
 
-    /// Dark enough to read white lyrics on, and a little more colorful.
+    /// Dark enough to read white lyrics on, with velvet darks and jewel-toned color.
     fn graded(self) -> Self {
-        let l = 0.20 + 0.33 * self.l.clamp(0., 1.);
+        let l = 0.15 + 0.37 * self.l.clamp(0., 1.);
         // Nearly gray colors would look tinted if they only got darker.
         let vivid = (self.chroma() / 0.08).min(1.);
         let gray = (l / self.l.max(l)) * 0.8;
-        let mut scale = gray + (1.15 - gray) * vivid;
+        let mut scale = gray + (1.24 - gray) * vivid;
         loop {
             let color = Self {
                 l,
@@ -350,14 +350,13 @@ impl Motion {
                 far * angle.sin() + drift(0.21, 0.37),
             )
         });
-        // Ripples from broad to fine, each at its own slant, that push the colors
-        // about and fold them into each other: (direction, tightness, push, and
-        // how far along it is across and down).
+        // Ripples from broad curling currents to fine liquid eddies:
+        // (direction, tightness, push, and how far along it is across and down).
         let ripples = [
-            (0.4_f32, 3.7_f32, 0.210_f32, 0.19, 0.23),
-            (1.7, 6.6, 0.140, 0.27, 0.21),
-            (2.9, 11., 0.080, 0.33, 0.38),
-            (4.4, 18., 0.036, 0.43, 0.36),
+            (0.4_f32, 2.4_f32, 0.255_f32, 0.17, 0.21),
+            (1.7, 4.1, 0.165, 0.24, 0.19),
+            (2.9, 6.8, 0.095, 0.29, 0.34),
+            (4.4, 10.5, 0.044, 0.37, 0.31),
         ]
         .map(|(slant, tight, push, across, down)| {
             // Surging and easing off, rather than sliding by evenly.

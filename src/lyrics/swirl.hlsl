@@ -32,10 +32,21 @@ float2 stir(float2 p) {
     return p;
 }
 
-// How high the surface stands, to catch the light.
+// Flowing liquid surface elevation driven by a doubly-warped eddy field.
+// Note: `phases[i]` wraps modulo 2*pi, so every trig term must use an integer
+// multiple of `phases[i]` to stay seamless across wraps.
 float height(float2 p) {
     float2 q = stir(p);
-    return sin(q.x * 4.3 + 0.7) * sin(q.y * 4.9 + 1.9);
+    // Secondary curl-like warp so surface ripples bend around the liquid currents.
+    float2 eddy = float2(
+        sin(q.y * 2.5 + phases[0].x),
+        cos(q.x * 2.3 - phases[1].y)
+    ) * 0.26;
+    float2 r = q + eddy;
+    float f1 = sin(r.x * 2.3 + r.y * 1.5 + phases[0].y);
+    float f2 = sin(-r.x * 1.6 + r.y * 2.8 - phases[1].x) * 0.65;
+    float f3 = cos((r.x - r.y * 0.7) * 3.9 + phases[2].x) * 0.35;
+    return (f1 + f2 + f3) * 0.58;
 }
 
 float3 to_srgb(float3 lab) {
@@ -67,18 +78,29 @@ float4 pixel(float4 at : SV_Position) : SV_Target {
     float3 lab = sum / total;
 
     if (sheen > 0) {
-        const float e = 0.006;
+        const float e = 0.011;
         float h = height(p);
         float2 slope = float2(height(p + float2(e, 0)) - h, height(p + float2(0, e)) - h) / e;
-        float3 normal = normalize(float3(-slope * 0.11, 1));
-        // Lit from the upper left: soft shading, and a highlight on top.
-        float lit = dot(normal, normalize(float3(-0.5, -0.65, 0.75))) - 0.67;
-        float shine = pow(saturate(dot(normal, normalize(float3(-0.30, -0.40, 0.88)))), 36);
-        float light = lab.x * 0.30 * lit + 0.055 * shine;
+        float3 normal = normalize(float3(-slope * 0.22, 1));
+        // Key light + glossy wet-liquid specular + opposing rim reflection.
+        float lit = dot(normal, normalize(float3(-0.45, -0.58, 0.68))) - 0.64;
+        float3 key_half = normalize(float3(-0.30, -0.40, 0.86));
+        float satin = pow(saturate(dot(normal, key_half)), 10);
+        float glint = pow(saturate(dot(normal, key_half)), 38);
+        float rim = pow(saturate(dot(normal, normalize(float3(0.46, 0.50, 0.73)))), 18);
+        // Liquid fold depth: crests catch soft caustic light, troughs deepen.
+        float fold = h * 0.036;
+        float light = lab.x * 0.38 * lit + 0.055 * satin + 0.135 * glint + 0.048 * rim + fold;
         // Bright colors have little room left before white lyrics get lost.
-        light *= light > 0 ? saturate((0.64 - lab.x) / 0.2) : 1;
+        light *= light > 0 ? saturate((0.62 - lab.x) / 0.22) : 1;
         lab.x += sheen * light;
-        lab.yz *= 1 - sheen * 0.12 * shine;
+        // Enrich jewel color in liquid troughs, subtly desaturate bright wet glints.
+        lab.yz *= 1 + sheen * (0.12 * saturate(-lit) - 0.14 * glint);
+
+        // Gentle radial vignette to frame the lyrics with atmospheric depth.
+        float2 uv = (at.xy / pixels - 0.5) * 2.0;
+        float vig = smoothstep(0.45, 1.45, length(uv));
+        lab.x *= 1.0 - sheen * 0.22 * vig;
     }
 
     // Speckle by less than one step, so slow blends don't show bands.

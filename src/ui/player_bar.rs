@@ -55,7 +55,7 @@ impl MusicPlayer {
 
         match art {
             Some(cover) => frame.child(
-                decoded_images::art(cover)
+                decoded_images::art_at(cover, art_px)
                     .size_full()
                     .rounded(px(CORNER))
                     .object_fit(ObjectFit::Cover),

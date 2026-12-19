@@ -17,7 +17,7 @@ use crate::{
     settings::palette,
     theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
     ui::{
-        decoded_images::art,
+        decoded_images::art_at,
         icons::{Icon, icon},
         widgets::{TextTooltip, action_btn, empty_placeholder, text_btn},
     },
@@ -44,7 +44,7 @@ pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Ic
         .overflow_hidden();
     match thumb {
         Some(t) => tile.child(
-            art(t)
+            art_at(t, size)
                 .size_full()
                 .rounded(px(CORNER))
                 .object_fit(ObjectFit::Cover),

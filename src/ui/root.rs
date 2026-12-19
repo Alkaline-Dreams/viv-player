@@ -28,7 +28,7 @@ use crate::{
 
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.decoded_images.collect(cx);
+        self.decoded_images.collect(window, cx);
         // A text field opened without a window at hand (e.g. a new
         // playlist's name) still needs the keyboard.
         if self.active_input.is_some() && !self.focus_handle.is_focused(window) {

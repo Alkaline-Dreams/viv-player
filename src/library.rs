@@ -184,24 +184,26 @@ impl PlaylistGradient {
         PlaylistGradient::Forest,
     ];
 
-    /// The colours of the tile's top left and bottom right corners. Only
-    /// `Custom` blends between two.
+    /// `(start_rgb, end_rgb)` for a diagonal gradient tile.
     pub fn stops(self, accent: u32) -> (u32, u32) {
-        let flat = match self {
-            PlaylistGradient::Accent => accent,
-            PlaylistGradient::Ocean => 0x2d6a8a,
-            PlaylistGradient::Sunset => 0xc8553d,
-            PlaylistGradient::Aurora => 0x3d8a7d,
-            PlaylistGradient::Ember => 0xa63446,
-            PlaylistGradient::Berry => 0x7d3c6e,
-            PlaylistGradient::Midnight => 0x4a4f5c,
-            PlaylistGradient::Gold => 0xc99528,
-            PlaylistGradient::Forest => 0x4b7343,
-            PlaylistGradient::Custom { start, end } => {
-                return (start & 0x00ff_ffff, end & 0x00ff_ffff);
+        match self {
+            PlaylistGradient::Accent => {
+                let accent = accent & 0x00ff_ffff;
+                let r = (((accent >> 16) & 0xff) * 45 / 100) << 16;
+                let g = (((accent >> 8) & 0xff) * 45 / 100) << 8;
+                let b = (accent & 0xff) * 55 / 100;
+                (accent, r | g | b)
             }
-        };
-        (flat, flat)
+            PlaylistGradient::Ocean => (0x3b82f6, 0x06b6d4),
+            PlaylistGradient::Sunset => (0xf97316, 0xec4899),
+            PlaylistGradient::Aurora => (0x8b5cf6, 0x14b8a6),
+            PlaylistGradient::Ember => (0xef4444, 0xf59e0b),
+            PlaylistGradient::Berry => (0xd946ef, 0x6366f1),
+            PlaylistGradient::Midnight => (0x475569, 0x1e1b4b),
+            PlaylistGradient::Gold => (0xfacc15, 0xea580c),
+            PlaylistGradient::Forest => (0x10b981, 0x0f766e),
+            PlaylistGradient::Custom { start, end } => (start & 0x00ff_ffff, end & 0x00ff_ffff),
+        }
     }
 }
 /// How a playlist's cover tile is rendered in the sidebar and header.

@@ -27,7 +27,7 @@ use crate::{
         scaled, with_alpha,
     },
     ui::{
-        decoded_images::art,
+        decoded_images::art_at,
         icons::{Icon, icon},
         text_edit::{FieldLayout, TextEdit, scroll_to_caret},
     },
@@ -92,7 +92,7 @@ pub(crate) fn thumbnail(thumb: Option<Arc<gpui::Image>>, size: f32) -> Div {
         .overflow_hidden();
     match thumb {
         Some(thumb) => tile.child(
-            art(thumb)
+            art_at(thumb, size)
                 .size_full()
                 .rounded(px(CORNER))
                 .object_fit(ObjectFit::Cover),

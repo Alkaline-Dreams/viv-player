@@ -19,7 +19,7 @@ use crate::{
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, ui_scale, with_alpha},
     ui::{
-        decoded_images::{large_art, prepare_large_art},
+        decoded_images::{large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
     },
 };
@@ -29,7 +29,7 @@ pub(crate) fn cover_square(cover: Option<Arc<Image>>, side: f32) -> Div {
     let square = div().size(px(side)).flex_none().rounded(px(CORNER));
     match cover {
         Some(cover) => square.child(
-            large_art(cover)
+            large_art_at(cover, side)
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .rounded(px(CORNER)),

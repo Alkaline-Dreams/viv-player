@@ -291,4 +291,30 @@ mod tests {
             assert!(corner.0[..3].iter().any(|c| *c > 10), "{corner:?}");
         }
     }
+
+    #[test]
+    fn sheen_is_continuous_when_phases_wrap_mod_tau() {
+        let spots = LyricsBackdrop::from_accent(0x4fc3f7).spots;
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let mut before = Motion::at(10., 1.6);
+        let mut after = Motion::at(10., 1.6);
+        for r in &mut before.ripples {
+            r.across = std::f32::consts::TAU - 1e-4;
+            r.down = std::f32::consts::TAU - 1e-4;
+        }
+        for r in &mut after.ripples {
+            r.across = 1e-4;
+            r.down = 1e-4;
+        }
+        let a = gpu.draw((64, 40), &spots, &before, SHEEN).unwrap();
+        let b = gpu.draw((64, 40), &spots, &after, SHEEN).unwrap();
+        let max_diff = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap();
+        assert!(max_diff <= 2, "phase wrap caused jump of {max_diff}");
+    }
 }

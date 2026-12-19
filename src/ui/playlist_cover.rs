@@ -8,10 +8,10 @@ use crate::{
     library::{PlaylistCoverMode, PlaylistGradient, UserPlaylist},
     settings::palette,
     theme::{CORNER, text_on},
-    ui::{decoded_images::art, icons::icon},
+    ui::{color_picker::blend_rgb, decoded_images::art_at, icons::icon},
 };
 
-/// A playlist's tile colour, which is a blend only for Custom.
+/// Diagonal gradient fill for a playlist cover tile.
 pub(crate) fn gradient_bg(gradient: PlaylistGradient) -> gpui::Background {
     let p = palette();
     let (start, end) = gradient.stops(p.accent);
@@ -38,7 +38,7 @@ pub(crate) fn render_playlist_cover_box(
         PlaylistCoverMode::Image(_) => {
             if let Some(img_arc) = custom_img {
                 return base.child(
-                    art(img_arc)
+                    art_at(img_arc, size)
                         .size_full()
                         .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
@@ -48,7 +48,7 @@ pub(crate) fn render_playlist_cover_box(
         PlaylistCoverMode::Grid => {
             if grid_thumbs.len() == 1 {
                 return base.child(
-                    art(grid_thumbs[0].clone())
+                    art_at(grid_thumbs[0].clone(), size)
                         .size_full()
                         .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
@@ -76,7 +76,7 @@ pub(crate) fn render_playlist_cover_box(
                 };
                 let half = size / 2.;
                 let quad = |t: Arc<gpui::Image>, corner: u8| {
-                    let img_el = art(t).size_full().object_fit(ObjectFit::Cover);
+                    let img_el = art_at(t, half).size_full().object_fit(ObjectFit::Cover);
                     let img_el = match corner {
                         0 => img_el.rounded_tl(px(CORNER)),
                         1 => img_el.rounded_tr(px(CORNER)),
@@ -111,10 +111,11 @@ pub(crate) fn render_playlist_cover_box(
         PlaylistCoverMode::Icon => {}
     }
 
-    let (corner, _) = pl.gradient.stops(palette().accent);
+    let (start, end) = pl.gradient.stops(palette().accent);
+    let mid = blend_rgb(start, end, 0.5);
     base.bg(gradient_bg(pl.gradient))
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(pl.icon.icon(), size * 0.46, text_on(corner)))
+        .child(icon(pl.icon.icon(), size * 0.46, text_on(mid)))
 }
