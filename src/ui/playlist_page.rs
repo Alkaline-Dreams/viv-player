@@ -42,6 +42,9 @@ use crate::{
 
 /// Playlist page cover art (square, logical px).
 const PLAYLIST_HERO_ART: f32 = 216.;
+/// The most icons side by side in the cover picker: half of them, so they
+/// make two even rows.
+const ICONS_PER_ROW: f32 = PlaylistIcon::ALL.len().div_ceil(2) as f32;
 
 /// What every row of the list needs to know about the list.
 struct ListLook {
@@ -489,46 +492,56 @@ impl MusicPlayer {
                     ),
             )
             .when(is_icon_mode, |d| {
+                let (cell, gap) = (scaled(34.), scaled(6.));
+                // Half a cell to spare, so rounding never wraps a row early.
+                let row_width = (cell + gap) * ICONS_PER_ROW + cell / 2.;
                 d.child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
                         .gap_1p5()
                         .child(
                             div()
                                 .w(px(scaled(64.)))
+                                .h(px(cell))
+                                .flex()
+                                .items_center()
                                 .whitespace_nowrap()
                                 .flex_none()
                                 .text_xs()
                                 .text_color(rgb(MUTED))
                                 .child("Icon"),
                         )
-                        .children(
-                            PlaylistIcon::ALL
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, choice)| {
-                                    let active = choice == pl_icon;
-                                    div()
-                                        .id(("pick-pl-icon", i))
-                                        .size(px(scaled(34.)))
-                                        .rounded(px(CORNER))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .when(active, |d| d.bg(rgb(THUMB)))
-                                        .when(!active, |d| d.hover(|s| s.bg(rgb(BUTTON))))
-                                        .child(icon(
-                                            choice.icon(),
-                                            17.,
-                                            if active { BG } else { MUTED },
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_playlist_icon(pl_ix, choice, cx);
-                                        }))
-                                }),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .max_w(px(row_width))
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(gap))
+                                .children(PlaylistIcon::ALL.into_iter().enumerate().map(
+                                    |(i, choice)| {
+                                        let active = choice == pl_icon;
+                                        div()
+                                            .id(("pick-pl-icon", i))
+                                            .size(px(cell))
+                                            .rounded(px(CORNER))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .when(active, |d| d.bg(rgb(THUMB)))
+                                            .when(!active, |d| d.hover(|s| s.bg(rgb(BUTTON))))
+                                            .child(icon(
+                                                choice.icon(),
+                                                17.,
+                                                if active { BG } else { MUTED },
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.set_playlist_icon(pl_ix, choice, cx);
+                                            }))
+                                    },
+                                )),
                         ),
                 )
                 .child(

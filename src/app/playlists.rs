@@ -24,7 +24,7 @@ impl MusicPlayer {
         let name = format!("Playlist {}", ix + 1);
         self.library_store.playlists.push(UserPlaylist {
             name,
-            icon: PlaylistIcon::ListMusic,
+            icon: PlaylistIcon::default(),
             gradient: PlaylistGradient::Accent,
             cover_mode: PlaylistCoverMode::Icon,
             tracks: initial_tracks.unwrap_or_default(),

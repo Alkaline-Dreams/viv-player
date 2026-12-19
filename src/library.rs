@@ -100,9 +100,9 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
 /// The picture on a playlist that has no cover of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistIcon {
+    /// Also stands in for icons that are no longer there.
     #[default]
-    ListMusic,
-    #[serde(alias = "Sparkles")]
+    #[serde(alias = "ListMusic", alias = "Sparkles")]
     Cassette,
     Flame,
     Moon,
@@ -114,11 +114,27 @@ pub enum PlaylistIcon {
     Disc,
     Compass,
     Wolf,
+    Piano,
+    Planet,
+    Rocket,
+    Mountain,
+    Waves,
+    Rain,
+    Snowflake,
+    Leaf,
+    Flower,
+    Coffee,
+    Car,
+    Gamepad,
+    Dumbbell,
+    Crown,
+    Gem,
+    Ghost,
+    Skull,
 }
 
 impl PlaylistIcon {
-    pub const ALL: [PlaylistIcon; 12] = [
-        PlaylistIcon::ListMusic,
+    pub const ALL: [PlaylistIcon; 28] = [
         PlaylistIcon::Cassette,
         PlaylistIcon::Flame,
         PlaylistIcon::Moon,
@@ -130,11 +146,27 @@ impl PlaylistIcon {
         PlaylistIcon::Disc,
         PlaylistIcon::Compass,
         PlaylistIcon::Wolf,
+        PlaylistIcon::Piano,
+        PlaylistIcon::Planet,
+        PlaylistIcon::Rocket,
+        PlaylistIcon::Mountain,
+        PlaylistIcon::Waves,
+        PlaylistIcon::Rain,
+        PlaylistIcon::Snowflake,
+        PlaylistIcon::Leaf,
+        PlaylistIcon::Flower,
+        PlaylistIcon::Coffee,
+        PlaylistIcon::Car,
+        PlaylistIcon::Gamepad,
+        PlaylistIcon::Dumbbell,
+        PlaylistIcon::Crown,
+        PlaylistIcon::Gem,
+        PlaylistIcon::Ghost,
+        PlaylistIcon::Skull,
     ];
 
     pub fn icon(self) -> Icon {
         match self {
-            PlaylistIcon::ListMusic => Icon::ListMusic,
             PlaylistIcon::Cassette => Icon::Cassette,
             PlaylistIcon::Flame => Icon::Flame,
             PlaylistIcon::Moon => Icon::Moon,
@@ -146,6 +178,23 @@ impl PlaylistIcon {
             PlaylistIcon::Disc => Icon::Disc,
             PlaylistIcon::Compass => Icon::Compass,
             PlaylistIcon::Wolf => Icon::Wolf,
+            PlaylistIcon::Piano => Icon::Piano,
+            PlaylistIcon::Planet => Icon::Planet,
+            PlaylistIcon::Rocket => Icon::Rocket,
+            PlaylistIcon::Mountain => Icon::Mountain,
+            PlaylistIcon::Waves => Icon::Waves,
+            PlaylistIcon::Rain => Icon::Rain,
+            PlaylistIcon::Snowflake => Icon::Snowflake,
+            PlaylistIcon::Leaf => Icon::Leaf,
+            PlaylistIcon::Flower => Icon::Flower,
+            PlaylistIcon::Coffee => Icon::Coffee,
+            PlaylistIcon::Car => Icon::Car,
+            PlaylistIcon::Gamepad => Icon::Gamepad,
+            PlaylistIcon::Dumbbell => Icon::Dumbbell,
+            PlaylistIcon::Crown => Icon::Crown,
+            PlaylistIcon::Gem => Icon::Gem,
+            PlaylistIcon::Ghost => Icon::Ghost,
+            PlaylistIcon::Skull => Icon::Skull,
         }
     }
 }
@@ -887,5 +936,14 @@ mod tests {
                 "zebra.mp3"
             ]
         );
+    }
+
+    #[test]
+    fn playlists_with_a_removed_icon_get_the_default() {
+        for old in [r#""ListMusic""#, r#""Sparkles""#] {
+            let icon: PlaylistIcon = serde_json::from_str(old).unwrap();
+            assert_eq!(icon, PlaylistIcon::default());
+        }
+        assert_eq!(PlaylistIcon::ALL[0], PlaylistIcon::default());
     }
 }
