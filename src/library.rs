@@ -22,7 +22,11 @@ use gpui::{Image, SharedString};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::loudness::Loudness, lyrics::sync::LyricsSync, tags::metadata::BasicTags, ui::icons::Icon,
+    audio::loudness::Loudness,
+    lyrics::sync::LyricsSync,
+    tags::metadata::BasicTags,
+    ui::color_picker::{hsv_to_rgb, rgb_to_hsv},
+    ui::icons::Icon,
 };
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
@@ -184,28 +188,49 @@ impl PlaylistGradient {
         PlaylistGradient::Forest,
     ];
 
-    /// `(start_rgb, end_rgb)` for a diagonal gradient tile.
+    /// The colors of the tile's top left and bottom right corners.
     pub fn stops(self, accent: u32) -> (u32, u32) {
         match self {
-            PlaylistGradient::Accent => {
-                let accent = accent & 0x00ff_ffff;
-                let r = (((accent >> 16) & 0xff) * 45 / 100) << 16;
-                let g = (((accent >> 8) & 0xff) * 45 / 100) << 8;
-                let b = (accent & 0xff) * 55 / 100;
-                (accent, r | g | b)
-            }
-            PlaylistGradient::Ocean => (0x3b82f6, 0x06b6d4),
-            PlaylistGradient::Sunset => (0xf97316, 0xec4899),
-            PlaylistGradient::Aurora => (0x8b5cf6, 0x14b8a6),
-            PlaylistGradient::Ember => (0xef4444, 0xf59e0b),
-            PlaylistGradient::Berry => (0xd946ef, 0x6366f1),
-            PlaylistGradient::Midnight => (0x475569, 0x1e1b4b),
-            PlaylistGradient::Gold => (0xfacc15, 0xea580c),
-            PlaylistGradient::Forest => (0x10b981, 0x0f766e),
+            PlaylistGradient::Accent => (accent & 0x00ff_ffff, shade(accent, 40., 0.42)),
+            PlaylistGradient::Ocean => (0x2fb4c8, 0x1a2f78),
+            PlaylistGradient::Sunset => (0xffa04f, 0x6a2a86),
+            PlaylistGradient::Aurora => (0x45d6a0, 0x46309a),
+            PlaylistGradient::Ember => (0xff8340, 0x6e1030),
+            PlaylistGradient::Berry => (0xe85d92, 0x3f2580),
+            PlaylistGradient::Midnight => (0x62759f, 0x10122a),
+            PlaylistGradient::Gold => (0xffd766, 0xa4481c),
+            PlaylistGradient::Forest => (0x8cc665, 0x0d4046),
             PlaylistGradient::Custom { start, end } => (start & 0x00ff_ffff, end & 0x00ff_ffff),
         }
     }
+
+    /// The color that lights the top right corner. `Custom` has only the two
+    /// that were picked.
+    pub fn glow(self, accent: u32) -> Option<u32> {
+        Some(match self {
+            PlaylistGradient::Accent => shade(accent, 22., 0.86),
+            PlaylistGradient::Ocean => 0x2f7fd6,
+            PlaylistGradient::Sunset => 0xf0506a,
+            PlaylistGradient::Aurora => 0x2f86c9,
+            PlaylistGradient::Ember => 0xdb2f3c,
+            PlaylistGradient::Berry => 0xa03fc4,
+            PlaylistGradient::Midnight => 0x46408a,
+            PlaylistGradient::Gold => 0xf2973a,
+            PlaylistGradient::Forest => 0x2f9d78,
+            PlaylistGradient::Custom { .. } => return None,
+        })
+    }
 }
+
+/// `color` at `value` times its brightness, with its hue turned by `degrees`
+/// toward blue-violet, the way shadows do.
+fn shade(color: u32, degrees: f32, value: f32) -> u32 {
+    const SHADOW_HUE: f32 = 260.;
+    let (h, s, v) = rgb_to_hsv(color & 0x00ff_ffff);
+    let turn = (SHADOW_HUE - h + 180.).rem_euclid(360.) - 180.;
+    hsv_to_rgb(h + turn.clamp(-degrees, degrees), s, v * value)
+}
+
 /// How a playlist's cover tile is rendered in the sidebar and header.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistCoverMode {

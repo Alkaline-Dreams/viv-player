@@ -93,8 +93,8 @@ pub(crate) fn with_alpha(color: u32, alpha: f32) -> Hsla {
     .into()
 }
 
-/// Black or white, whichever is easier to read on `color`.
-pub(crate) fn text_on(color: u32) -> u32 {
+/// How bright `color` looks, from 0 to 1.
+fn luminance(color: u32) -> f32 {
     let linear = |shift: u32| {
         let c = ((color >> shift) & 0xff) as f32 / 255.;
         if c <= 0.04045 {
@@ -103,9 +103,23 @@ pub(crate) fn text_on(color: u32) -> u32 {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
-    let luminance = 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0);
+    0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+}
+
+/// Black or white, whichever is easier to read on `color`.
+pub(crate) fn text_on(color: u32) -> u32 {
     // Where black and white have the same contrast.
-    if luminance > 0.179 {
+    if luminance(color) > 0.179 {
+        0x111111
+    } else {
+        0xffffff
+    }
+}
+
+/// For a large icon on `color`: white unless that's hard to see.
+pub(crate) fn icon_on(color: u32) -> u32 {
+    // Where the contrast with white is 3 to 1, enough for large shapes.
+    if luminance(color) > 0.3 {
         0x111111
     } else {
         0xffffff

@@ -32,21 +32,18 @@ float2 stir(float2 p) {
     return p;
 }
 
-// Flowing liquid surface elevation driven by a doubly-warped eddy field.
-// Note: `phases[i]` wraps modulo 2*pi, so every trig term must use an integer
-// multiple of `phases[i]` to stay seamless across wraps.
+// How high the surface stands. It folds along with the colors, so that light
+// runs down the same currents.
+// `phases` wrap at 2 pi, so only whole multiples of them can be used, or the
+// picture would jump.
 float height(float2 p) {
     float2 q = stir(p);
-    // Secondary curl-like warp so surface ripples bend around the liquid currents.
-    float2 eddy = float2(
-        sin(q.y * 2.5 + phases[0].x),
-        cos(q.x * 2.3 - phases[1].y)
-    ) * 0.26;
-    float2 r = q + eddy;
-    float f1 = sin(r.x * 2.3 + r.y * 1.5 + phases[0].y);
-    float f2 = sin(-r.x * 1.6 + r.y * 2.8 - phases[1].x) * 0.65;
-    float f3 = cos((r.x - r.y * 0.7) * 3.9 + phases[2].x) * 0.35;
-    return (f1 + f2 + f3) * 0.58;
+    q += 0.22 * sin(q.yx * 2.6 + float2(phases[0].x, -phases[1].y));
+    float swell = sin(q.x * 2.7 + q.y * 1.7 + phases[0].y)
+        + 0.6 * sin(q.y * 3.6 - q.x * 2.1 - phases[1].x);
+    // Rounded crests with a crease between them, like thick paint.
+    float fold = abs(sin(q.x * 3.1 - q.y * 2.3 + phases[2].x));
+    return 0.42 * swell + 0.40 * sqrt(fold * fold + 0.09);
 }
 
 float3 to_srgb(float3 lab) {
@@ -81,16 +78,16 @@ float4 pixel(float4 at : SV_Position) : SV_Target {
         const float e = 0.011;
         float h = height(p);
         float2 slope = float2(height(p + float2(e, 0)) - h, height(p + float2(0, e)) - h) / e;
-        float3 normal = normalize(float3(-slope * 0.22, 1));
+        float3 normal = normalize(float3(-slope * 0.20, 1));
         // Key light + glossy wet-liquid specular + opposing rim reflection.
         float lit = dot(normal, normalize(float3(-0.45, -0.58, 0.68))) - 0.64;
         float3 key_half = normalize(float3(-0.30, -0.40, 0.86));
         float satin = pow(saturate(dot(normal, key_half)), 10);
-        float glint = pow(saturate(dot(normal, key_half)), 38);
+        float glint = pow(saturate(dot(normal, key_half)), 45);
         float rim = pow(saturate(dot(normal, normalize(float3(0.46, 0.50, 0.73)))), 18);
         // Liquid fold depth: crests catch soft caustic light, troughs deepen.
         float fold = h * 0.036;
-        float light = lab.x * 0.38 * lit + 0.055 * satin + 0.135 * glint + 0.048 * rim + fold;
+        float light = lab.x * 0.38 * lit + 0.04 * satin + 0.08 * glint + 0.048 * rim + fold;
         // Bright colors have little room left before white lyrics get lost.
         light *= light > 0 ? saturate((0.62 - lab.x) / 0.22) : 1;
         lab.x += sheen * light;

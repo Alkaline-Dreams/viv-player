@@ -33,9 +33,10 @@ pub(super) const FIELD_W: u32 = 128;
 pub(super) const FIELD_H: u32 = 80;
 /// And when the graphics card does, unless it's in full screen.
 const GPU_FIELD: (u32, u32) = (512, 320);
-/// Full-screen shader render scale relative to physical screen pixels (40%
-/// linear = 16% of pixels: keeps the sheen crisp on 4K at ~6× less readback).
-const GPU_FULL_SCALE: f32 = 0.40;
+/// Size of the full-screen image, of the screen's own. Stretched from this,
+/// nearly every pixel is within 2 steps of 255 of one drawn at full size. Much
+/// smaller and the thin highlights start to look different.
+const GPU_FULL_SCALE: f32 = 0.25;
 /// Bounds for the full-screen shader's long edge.
 const GPU_FULL_MIN_SIDE: u32 = 512;
 const GPU_FULL_MAX_SIDE: u32 = 1600;
@@ -50,7 +51,7 @@ const FIELD_INTERVAL: f64 = 1. / 30.;
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
 /// How softly one color gives way to the next.
-pub(super) const SOFTNESS: f32 = 0.028;
+pub(super) const SOFTNESS: f32 = 0.019;
 /// Layers of ripples that push the colors about.
 pub(super) const RIPPLES: usize = 4;
 /// The most colors to pick from a cover.
@@ -62,7 +63,7 @@ const CROSSFADE_SECS: f32 = 0.9;
 /// Animation speed multiplier while paused.
 const PAUSED_SPEED: f32 = 0.14;
 /// And while playing. Lively liquid flow without distracting from the lyrics.
-const PLAYING_SPEED: f32 = 0.62;
+const PLAYING_SPEED: f32 = 0.46;
 /// How quickly animation speed eases between playing and paused.
 const SPEED_EASE_RATE: f32 = 3.5;
 
@@ -353,10 +354,10 @@ impl Motion {
         // Ripples from broad curling currents to fine liquid eddies:
         // (direction, tightness, push, and how far along it is across and down).
         let ripples = [
-            (0.4_f32, 2.4_f32, 0.255_f32, 0.17, 0.21),
-            (1.7, 4.1, 0.165, 0.24, 0.19),
-            (2.9, 6.8, 0.095, 0.29, 0.34),
-            (4.4, 10.5, 0.044, 0.37, 0.31),
+            (0.4_f32, 2.4_f32, 0.25_f32, 0.17, 0.21),
+            (1.7, 4.6, 0.16, 0.24, 0.19),
+            (2.9, 8.2, 0.09, 0.29, 0.34),
+            (4.4, 14., 0.042, 0.37, 0.31),
         ]
         .map(|(slant, tight, push, across, down)| {
             // Surging and easing off, rather than sliding by evenly.
@@ -706,24 +707,56 @@ impl LyricsBgState {
                     }
                     const ORBS: [GlowOrb; 4] = [
                         GlowOrb {
-                            cx: 0.25, cy: 0.30, ax: 0.28, ay: 0.24,
-                            fx: 0.27, fy: 0.19, px_phase: 0.4, py_phase: 1.3,
-                            size_frac: 0.42, blur_frac: 0.34, alpha_base: 0.22,
+                            cx: 0.25,
+                            cy: 0.30,
+                            ax: 0.28,
+                            ay: 0.24,
+                            fx: 0.27,
+                            fy: 0.19,
+                            px_phase: 0.4,
+                            py_phase: 1.3,
+                            size_frac: 0.42,
+                            blur_frac: 0.34,
+                            alpha_base: 0.22,
                         },
                         GlowOrb {
-                            cx: 0.74, cy: 0.32, ax: 0.26, ay: 0.26,
-                            fx: 0.21, fy: 0.29, px_phase: 2.1, py_phase: 0.5,
-                            size_frac: 0.46, blur_frac: 0.38, alpha_base: 0.20,
+                            cx: 0.74,
+                            cy: 0.32,
+                            ax: 0.26,
+                            ay: 0.26,
+                            fx: 0.21,
+                            fy: 0.29,
+                            px_phase: 2.1,
+                            py_phase: 0.5,
+                            size_frac: 0.46,
+                            blur_frac: 0.38,
+                            alpha_base: 0.20,
                         },
                         GlowOrb {
-                            cx: 0.30, cy: 0.72, ax: 0.30, ay: 0.22,
-                            fx: 0.31, fy: 0.17, px_phase: 4.0, py_phase: 2.9,
-                            size_frac: 0.44, blur_frac: 0.36, alpha_base: 0.21,
+                            cx: 0.30,
+                            cy: 0.72,
+                            ax: 0.30,
+                            ay: 0.22,
+                            fx: 0.31,
+                            fy: 0.17,
+                            px_phase: 4.0,
+                            py_phase: 2.9,
+                            size_frac: 0.44,
+                            blur_frac: 0.36,
+                            alpha_base: 0.21,
                         },
                         GlowOrb {
-                            cx: 0.72, cy: 0.70, ax: 0.27, ay: 0.25,
-                            fx: 0.18, fy: 0.26, px_phase: 1.5, py_phase: 4.4,
-                            size_frac: 0.40, blur_frac: 0.34, alpha_base: 0.19,
+                            cx: 0.72,
+                            cy: 0.70,
+                            ax: 0.27,
+                            ay: 0.25,
+                            fx: 0.18,
+                            fy: 0.26,
+                            px_phase: 1.5,
+                            py_phase: 4.4,
+                            size_frac: 0.40,
+                            blur_frac: 0.34,
+                            alpha_base: 0.19,
                         },
                     ];
                     let max_dim = w.max(h);
@@ -766,7 +799,7 @@ impl LyricsBgState {
     }
 }
 
-/// Shader render size for full-screen view: 40% of physical screen resolution
+/// Shader render size for full-screen view: [`GPU_FULL_SCALE`] of the screen's
 /// (clamped on the long edge to `[GPU_FULL_MIN_SIDE, GPU_FULL_MAX_SIDE]`) with
 /// aspect ratio preserved.
 fn pixel_size(view: Size<Pixels>, scale: f32) -> (u32, u32) {
@@ -953,12 +986,11 @@ mod tests {
 
     #[test]
     fn full_screen_shader_size_is_capped_with_aspect_preserved() {
-        // 4K (3840x2160) -> 40% = 1536x864.
-        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 2.0), (1536, 864));
-        // Portrait 4K -> 40% = 864x1536.
-        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2.0), (864, 1536));
-        // 1080p -> 40% = 768x432.
-        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 1.0), (768, 432));
+        // 4K, upright and on its side.
+        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 2.0), (960, 540));
+        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2.0), (540, 960));
+        // 1080p would be 480 wide, which is below the minimum.
+        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 1.0), (512, 288));
         // Small views never drop below GPU_FULL_MIN_SIDE (or native if smaller).
         assert_eq!(pixel_size(size(px(640.), px(400.)), 1.0), (512, 320));
     }

@@ -30,7 +30,7 @@ use crate::{
     ui::{
         color_picker::{self, ColorPickerTarget},
         icons::{Icon, icon},
-        playlist_cover::{gradient_bg, render_playlist_cover_box},
+        playlist_cover::{render_playlist_cover_box, with_gradient},
         settings_view::pill,
         songs::number_width,
         widgets::{
@@ -554,7 +554,17 @@ impl MusicPlayer {
                                     .size(px(scaled(28.)))
                                     .rounded(px(CORNER))
                                     .cursor_pointer()
-                                    .bg(gradient_bg(grad))
+                                    .relative()
+                                    .child(with_gradient(
+                                        // Reaches under the border.
+                                        div()
+                                            .absolute()
+                                            .top(px(-2.))
+                                            .left(px(-2.))
+                                            .size(px(scaled(28.)))
+                                            .rounded(px(CORNER)),
+                                        grad,
+                                    ))
                                     .border_2()
                                     .border_color(if active {
                                         Hsla::from(rgb(0xffffff))

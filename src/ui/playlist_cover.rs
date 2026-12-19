@@ -2,24 +2,37 @@
 
 use std::sync::Arc;
 
-use gpui::{Div, ObjectFit, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
+use gpui::{Div, Hsla, ObjectFit, div, linear_color_stop, linear_gradient, prelude::*, px, rgb};
 
 use crate::{
     library::{PlaylistCoverMode, PlaylistGradient, UserPlaylist},
     settings::palette,
-    theme::{CORNER, text_on},
+    theme::{CORNER, icon_on, with_alpha},
     ui::{color_picker::blend_rgb, decoded_images::art_at, icons::icon},
 };
 
-/// Diagonal gradient fill for a playlist cover tile.
-pub(crate) fn gradient_bg(gradient: PlaylistGradient) -> gpui::Background {
-    let p = palette();
-    let (start, end) = gradient.stops(p.accent);
-    linear_gradient(
-        135.,
-        linear_color_stop(rgb(start), 0.),
-        linear_color_stop(rgb(end), 1.),
-    )
+/// Fill `tile` with a gradient: diagonal, with a third color lighting the top
+/// right corner.
+pub(crate) fn with_gradient(tile: Div, gradient: PlaylistGradient) -> Div {
+    let accent = palette().accent;
+    let (start, end) = gradient.stops(accent);
+    let blend = |angle, from: Hsla, starts_at, to: Hsla| {
+        linear_gradient(
+            angle,
+            linear_color_stop(from, starts_at),
+            linear_color_stop(to, 1.),
+        )
+    };
+    tile.bg(blend(135., rgb(start).into(), 0., rgb(end).into()))
+        .children(gradient.glow(accent).map(|glow| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(CORNER))
+                .bg(blend(45., with_alpha(glow, 0.), 0.3, with_alpha(glow, 0.8)))
+        }))
 }
 
 pub(crate) fn render_playlist_cover_box(
@@ -113,9 +126,9 @@ pub(crate) fn render_playlist_cover_box(
 
     let (start, end) = pl.gradient.stops(palette().accent);
     let mid = blend_rgb(start, end, 0.5);
-    base.bg(gradient_bg(pl.gradient))
+    with_gradient(base.relative(), pl.gradient)
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(pl.icon.icon(), size * 0.46, text_on(mid)))
+        .child(icon(pl.icon.icon(), size * 0.46, icon_on(mid)))
 }

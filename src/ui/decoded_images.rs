@@ -235,7 +235,9 @@ impl DecodedImages {
 
     fn note_smooth_large(&mut self, drawn: Vec<SmoothKey>) -> Vec<SmoothKey> {
         let mut gone = std::mem::replace(&mut self.smooth_large, drawn);
-        gone.retain(|key| !self.smooth_large.contains(key) && !self.smooth_recent.contains_key(key));
+        gone.retain(|key| {
+            !self.smooth_large.contains(key) && !self.smooth_recent.contains_key(key)
+        });
         gone
     }
 
