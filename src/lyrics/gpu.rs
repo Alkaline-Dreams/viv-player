@@ -3,6 +3,8 @@
 //! GPUI has no way to run a shader of our own, so this has its own small
 //! Direct3D device: it draws into an image no one sees and copies that back.
 
+use std::sync::OnceLock;
+
 use anyhow::{Context as _, Result};
 use image::RgbaImage;
 use windows::{
@@ -80,11 +82,10 @@ impl GpuSwirl {
             let device: ID3D11Device = device.context("no graphics device")?;
             let context: ID3D11DeviceContext = context.context("no graphics device")?;
 
+            let (vs_bytes, ps_bytes) = compiled_shaders()?;
             let (mut vertex, mut pixel) = (None, None);
-            let code = compile(s!("vertex"), s!("vs_4_0"))?;
-            device.CreateVertexShader(bytes(&code), None, Some(&mut vertex))?;
-            let code = compile(s!("pixel"), s!("ps_4_0"))?;
-            device.CreatePixelShader(bytes(&code), None, Some(&mut pixel))?;
+            device.CreateVertexShader(vs_bytes, None, Some(&mut vertex))?;
+            device.CreatePixelShader(ps_bytes, None, Some(&mut pixel))?;
 
             let mut params = None;
             let desc = D3D11_BUFFER_DESC {
@@ -211,6 +212,19 @@ impl GpuSwirl {
         }
         RgbaImage::from_raw(target.width, target.height, pixels).context("wrong image size")
     }
+}
+
+/// Compile `swirl.hlsl` once per process and reuse the bytecode whenever the
+/// D3D11 device is recreated on re-entering Lyrics / Full Screen.
+fn compiled_shaders() -> Result<(&'static [u8], &'static [u8])> {
+    static CACHE: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+    if let Some((vs, ps)) = CACHE.get() {
+        return Ok((vs, ps));
+    }
+    let vs = bytes(&compile(s!("vertex"), s!("vs_4_0"))?).to_vec();
+    let ps = bytes(&compile(s!("pixel"), s!("ps_4_0"))?).to_vec();
+    let (vs, ps) = CACHE.get_or_init(|| (vs, ps));
+    Ok((vs, ps))
 }
 
 fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
