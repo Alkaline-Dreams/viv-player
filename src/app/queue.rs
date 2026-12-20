@@ -15,8 +15,6 @@ use crate::{
     },
     files::{collect_audio_paths, is_audio_file},
     library,
-    lyrics::backdrop::LyricsBackdrop,
-    settings::palette,
     tags::metadata,
 };
 
@@ -225,8 +223,7 @@ impl MusicPlayer {
     pub(crate) fn forget_song(&mut self) {
         self.meta = None;
         self.duration = None;
-        self.lyrics_bg
-            .set_backdrop(LyricsBackdrop::from_accent(palette().accent));
+        self.change_backdrop(None);
         self.lyrics_anim.reset();
         self.lyrics_smooth.sync();
     }
@@ -725,8 +722,7 @@ impl MusicPlayer {
         self.current = None;
         self.duration = None;
         self.meta = None;
-        self.lyrics_bg
-            .set_backdrop(LyricsBackdrop::from_accent(palette().accent));
+        self.change_backdrop(None);
         self.context_menu = None;
         self.drag = None;
         self.history.clear();

@@ -20,10 +20,10 @@ use crate::{
     },
     settings::{self, palette},
     theme::{
-        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, ui_scale, ui_scale_for_width,
-        with_alpha,
+        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, scaled, ui_scale,
+        ui_scale_for_width, with_alpha,
     },
-    ui::widgets::fraction_in,
+    ui::{topbar::TOPBAR_HEIGHT, widgets::fraction_in},
 };
 
 /// What a keyboard shortcut does, while shortcuts are `free` to be used.
@@ -331,11 +331,15 @@ impl Render for MusicPlayer {
                         .child(self.render_sidebar(cx))
                         .child(
                             div()
+                                .relative()
                                 .flex_1()
                                 .min_w_0()
                                 .min_h_0()
                                 .flex()
                                 .flex_col()
+                                .when(self.nav != NavView::Lyrics, |d| {
+                                    d.child(self.lyrics_bg.measure(scaled(TOPBAR_HEIGHT)))
+                                })
                                 .child(self.render_topbar(cx))
                                 .child(self.render_main_view(window, cx)),
                         ),

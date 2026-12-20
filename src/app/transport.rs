@@ -17,8 +17,6 @@ use crate::{
         playback::{self, Repeat},
         waveform,
     },
-    lyrics::backdrop::LyricsBackdrop,
-    settings::palette,
     tags::metadata,
 };
 
@@ -353,8 +351,11 @@ impl MusicPlayer {
         if self.dragging == Some(SliderKind::Seek) {
             self.dragging = None;
         }
-        self.lyrics_anim.reset();
-        self.lyrics_smooth.sync();
+        // Going on from where it was, the lyrics are in the right place already.
+        if !same_track || resume_pos.is_none() {
+            self.lyrics_anim.reset();
+            self.lyrics_smooth.sync();
+        }
 
         let gain = self.gain_for(&path);
         let loaded = self.engine.as_ref().unwrap().load(&path, gain, crossfade);
@@ -375,7 +376,7 @@ impl MusicPlayer {
                 self.measure_loudness(cx);
                 if same_track {
                     self.update_lyric_line();
-                } else {
+                } else if self.meta_loading != Some(track_id) {
                     self.load_metadata(track_id, path, cx);
                 }
             }
@@ -387,8 +388,7 @@ impl MusicPlayer {
                 self.duration = None;
                 self.active = false;
                 self.meta = None;
-                self.lyrics_bg
-                    .set_backdrop(LyricsBackdrop::from_accent(palette().accent));
+                self.change_backdrop(None);
                 self.status = Some(format!("{err:#}").into());
             }
         }
@@ -403,6 +403,7 @@ impl MusicPlayer {
         {
             self.waveform = None;
         }
+        self.meta_loading = Some(track_id);
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move { metadata::read(&path) }
@@ -410,16 +411,15 @@ impl MusicPlayer {
         cx.spawn(async move |this, cx| {
             let meta = task.await;
             this.update(cx, |this, cx| {
+                if this.meta_loading == Some(track_id) {
+                    this.meta_loading = None;
+                }
                 let still_current = this
                     .current
                     .and_then(|c| this.tracks.get(c))
                     .is_some_and(|t| t.id == track_id);
                 if still_current {
-                    let next_bd = meta
-                        .backdrop
-                        .clone()
-                        .unwrap_or_else(|| LyricsBackdrop::from_accent(palette().accent));
-                    this.lyrics_bg.set_backdrop(next_bd);
+                    this.change_backdrop(meta.backdrop.clone());
                     this.meta = Some(meta);
                     this.lyrics_anim.reset();
                     this.lyrics_smooth.sync();

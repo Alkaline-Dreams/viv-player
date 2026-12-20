@@ -17,6 +17,8 @@ use crate::{
     },
 };
 
+pub(crate) const TOPBAR_HEIGHT: f32 = 60.;
+
 impl MusicPlayer {
     pub(crate) fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
@@ -285,7 +287,7 @@ impl MusicPlayer {
             .justify_between()
             .gap_3()
             .px_4()
-            .h(px(scaled(60.)))
+            .h(px(scaled(TOPBAR_HEIGHT)))
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(Hsla::from(rgb(TRACK_BG)))

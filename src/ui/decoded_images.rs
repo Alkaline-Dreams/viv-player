@@ -195,8 +195,34 @@ pub fn large_art(image: Arc<Image>) -> Img {
 
 /// Like [`large_art`], smoothly downscaled to fit `logical_px` (taking display
 /// DPI into account) and freed as soon as it leaves the screen or resizes.
-pub fn large_art_at(image: Arc<Image>, logical_px: f32) -> Img {
+///
+/// With `at_once`, a cover that hasn't been drawn at this size yet is decoded
+/// here instead of showing up some frames later. That takes a few frames' time,
+/// so it's only for a view that would otherwise open without its cover.
+pub fn large_art_at(image: Arc<Image>, logical_px: f32, at_once: bool) -> Img {
+    if at_once && image.format != ImageFormat::Gif {
+        let bucket = bucket_px(logical_px, SCALE_FACTOR.with(Cell::get));
+        let key = (image.id, bucket, ImageFilter::Smooth);
+        SMOOTH_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if !matches!(cache.get(&key), Some(SmoothSlot::Scaled(_))) {
+                cache.insert(key, decode_at(&image.bytes, bucket));
+            }
+        });
+    }
     art_scaled(image, logical_px, ImageFilter::Smooth, true)
+}
+
+/// The image at most `target` pixels wide, ready to be drawn.
+fn decode_at(bytes: &[u8], target: u32) -> SmoothSlot {
+    match resample(bytes, target, ImageFilter::Smooth) {
+        // Small enough as it is.
+        SmoothSlot::Passthrough => image::load_from_memory(bytes)
+            .map_or(SmoothSlot::Passthrough, |image| {
+                SmoothSlot::Scaled(render_image(image.into_rgba8()))
+            }),
+        slot => slot,
+    }
 }
 
 /// Decode a cover that [`large_art`] will draw soon. Returns whether it's

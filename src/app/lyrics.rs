@@ -6,7 +6,7 @@ use gpui::{Context, Pixels, Point, Size, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
-    lyrics::{Lyrics, sweep},
+    lyrics::{Lyrics, backdrop::LyricsBackdrop, sweep},
     settings::palette,
 };
 
@@ -42,6 +42,16 @@ impl MusicPlayer {
     /// Lyrics are on screen, as a page or full screen.
     pub(crate) fn lyrics_showing(&self) -> bool {
         self.nav == NavView::Lyrics || self.full_view.open
+    }
+
+    /// Change the background's colors, to the accent color's if there are none.
+    pub(crate) fn change_backdrop(&mut self, next: Option<LyricsBackdrop>) {
+        let next = next.unwrap_or_else(|| LyricsBackdrop::from_accent(palette().accent));
+        if self.lyrics_showing() {
+            self.lyrics_bg.set_backdrop(next);
+        } else {
+            self.lyrics_bg.jump_to(next);
+        }
     }
 
     pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {

@@ -67,7 +67,7 @@ impl MusicPlayer {
             // Only for a moment, just after opening.
             return div().into_any_element();
         };
-        let (track, cover) = (&shown.track, &shown.cover);
+        let track = &shown.track;
         let lyrics = self
             .meta
             .as_ref()
@@ -113,7 +113,7 @@ impl MusicPlayer {
                         .h(px(side))
                         .items_center()
                         .gap(px((margin * 0.6).round()))
-                        .child(cover_square(cover.clone(), side))
+                        .child(cover_square(shown, side))
                         .child(song_names(track, name_sizes(side * 0.15)).flex_1()),
                 )
                 .child(self.render_full_player(w - 2. * margin, cx))
@@ -133,7 +133,7 @@ impl MusicPlayer {
                     .items_center()
                     .justify_center()
                     .gap(px(gap))
-                    .child(cover_square(cover.clone(), side))
+                    .child(cover_square(shown, side))
                     .child(
                         div()
                             .flex_none()

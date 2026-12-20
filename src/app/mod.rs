@@ -77,6 +77,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) position: Duration,
     pub(crate) active: bool,
     pub(crate) meta: Option<TrackMeta>,
+    /// Id of the song whose [`Self::meta`] is being read.
+    pub(crate) meta_loading: Option<u64>,
     pub(crate) status: Option<SharedString>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) volume_before_mute: f32,
@@ -238,6 +240,8 @@ pub(crate) struct ShownSong {
     pub(crate) cover: Option<Arc<gpui::Image>>,
     /// Assumed until it's known.
     pub(crate) has_lyrics: bool,
+    /// When the page was opened on this song, rather than changing to it.
+    pub(crate) opened: Option<Instant>,
 }
 
 impl Drop for MusicPlayer {
@@ -324,6 +328,7 @@ impl MusicPlayer {
             position: Duration::ZERO,
             active: false,
             meta: None,
+            meta_loading: None,
             status,
             focus_handle,
             volume_before_mute: 0.7,
@@ -432,7 +437,7 @@ impl MusicPlayer {
             match arg.to_str() {
                 Some("--play") => autoplay = true,
                 Some("--lyrics") => open_lyrics = true,
-                Some("--settings") => player.show_settings = true,
+                Some("--settings") => player.open_settings(cx),
                 _ => paths.push(PathBuf::from(arg)),
             }
         }
@@ -490,6 +495,9 @@ impl MusicPlayer {
                     player.position = pos;
                     player.restored_resume_pos = Some(pos);
                 }
+                // So that its lyrics, cover and colors are there before it plays.
+                let track = &player.tracks[cur];
+                player.load_metadata(track.id, track.path.clone(), cx);
             }
         } else if !paths.is_empty() {
             player.cli_session = true;

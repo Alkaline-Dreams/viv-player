@@ -539,6 +539,21 @@ impl LyricsBgState {
         self.mix = 0.0;
     }
 
+    /// Change to a new backdrop at once, while it isn't on screen, so that the
+    /// page opens with the right colors.
+    pub fn jump_to(&mut self, next: LyricsBackdrop) {
+        if self.current.key == next.key {
+            return;
+        }
+        self.from = next.spots;
+        self.current = next;
+        self.mix = 1.0;
+        // It has the old colors. [`Self::pause`] hands it over to be freed.
+        if let Some(image) = self.image.take() {
+            self.retired = Some(image);
+        }
+    }
+
     /// If currently displaying a fallback accent backdrop, keep it synced with
     /// the user's chosen accent colour (without disturbing a track's cover
     /// backdrop while the next track's metadata is still loading).
@@ -656,6 +671,23 @@ impl LyricsBgState {
     /// The size of the Lyrics view; zero until it has been drawn once.
     pub fn view_size(&self) -> Size<Pixels> {
         self.view.get()
+    }
+
+    /// Invisible, to fill the area of the page and the `above` pixels over it
+    /// while another page is open. Tells how big the view is going to be, so
+    /// that its first frame is laid out right.
+    pub fn measure(&self, above: f32) -> AnyElement {
+        let view = self.view.clone();
+        canvas(
+            move |bounds, _, _| {
+                let height = (bounds.size.height - px(above)).max(px(0.));
+                view.set(size(bounds.size.width, height));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 
     /// The background, to place behind the lyrics: the capped HLSL liquid/sheen

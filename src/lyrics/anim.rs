@@ -114,6 +114,12 @@ impl LyricsAnim {
         self.scroll_velocity = 0.;
     }
 
+    /// Whether the lines are where they belong. Just after opening they have to
+    /// be laid out once first, to know how far to scroll.
+    pub fn placed(&self) -> bool {
+        self.padded_view_h > 0. && !(self.snap && self.current.is_some())
+    }
+
     pub fn current(&self) -> Option<usize> {
         self.current
     }

@@ -29,7 +29,7 @@ pub(crate) const PACE_FACTOR: f32 = 1.12;
 const DEFAULT_DEVICE: &str = "System default";
 
 impl MusicPlayer {
-    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.info_modal = None;
         self.output_devices = engine::list_output_devices();

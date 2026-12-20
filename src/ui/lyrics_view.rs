@@ -1,13 +1,10 @@
 //! The Lyrics page.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, Image, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
-    canvas, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, ObjectFit, ScrollEvent, SharedString, Stateful, Window, canvas,
+    div, prelude::*, px, relative,
 };
 
 use crate::{
@@ -24,12 +21,16 @@ use crate::{
     },
 };
 
-/// The cover at `side` pixels, or a music note if there is none.
-pub(crate) fn cover_square(cover: Option<Arc<Image>>, side: f32) -> Div {
+/// How long the page can take to reach its final size after opening.
+const SETTLING: Duration = Duration::from_millis(500);
+
+/// The song's cover at `side` pixels, or a music note if there is none.
+pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
     let square = div().size(px(side)).flex_none().rounded(px(CORNER));
-    match cover {
+    let just_opened = song.opened.is_some_and(|at| at.elapsed() < SETTLING);
+    match song.cover.clone() {
         Some(cover) => square.child(
-            large_art_at(cover, side)
+            large_art_at(cover, side, just_opened)
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .rounded(px(CORNER)),
@@ -120,8 +121,13 @@ impl MusicPlayer {
             self.song_wait = None;
             return;
         }
+        // There's no previous song to leave up while this one's cover is
+        // decoded, so it's decoded as it's drawn.
+        let opened = self.shown_song.is_none().then(Instant::now);
         let ready = meta.filter(|meta| match &meta.large_art {
-            Some(cover) if !cover_hidden => prepare_large_art(cover, window, cx),
+            Some(cover) if !cover_hidden && opened.is_none() => {
+                prepare_large_art(cover, window, cx)
+            }
             _ => true,
         });
         if ready.is_some() {
@@ -136,6 +142,7 @@ impl MusicPlayer {
                 None => track.thumb.clone(),
             },
             has_lyrics,
+            opened,
         });
     }
 
@@ -154,7 +161,8 @@ impl MusicPlayer {
                 .into_any_element()
         };
 
-        if self.current.is_none() || (!self.active && self.meta.is_none()) {
+        let unloaded = self.meta.is_none() && self.meta_loading.is_none();
+        if self.current.is_none() || (!self.active && unloaded) {
             return wrap(
                 div()
                     .relative()
@@ -279,7 +287,8 @@ impl MusicPlayer {
                 let lyric_size = (self.settings.lyrics_size.px() * ui_scale() * zoom).round();
                 let edges = edges(lyric_size * SYNCED_FADE);
 
-                list.pt(view_h * anim::ANCHOR)
+                list.when(!anim.placed(), |d| d.opacity(0.))
+                    .pt(view_h * anim::ANCHOR)
                     .pb(view_h * (1. - anim::ANCHOR))
                     .children(lines.iter().enumerate().map(|(i, line)| {
                         let rest = if current.is_some_and(|c| i < c) {
@@ -390,8 +399,13 @@ impl MusicPlayer {
         // Beside the cover, the names get about half the width.
         let room_w = view_w - 2. * margin - if stacked { 0. } else { gap };
         let room_h = view_h - 2. * margin;
-        let widest = if stacked { room_w } else { room_w * 0.54 };
-        let side = widest.min(room_h).min(max_side);
+        // A cover as tall as the page would be overwhelming in a large window.
+        let side = if stacked {
+            room_w.min(room_h)
+        } else {
+            (room_w * 0.45).min(room_h * 0.7)
+        }
+        .min(max_side);
         // The names grow with the cover.
         let title_size = (side * 0.075).clamp(22. * scale, 44. * scale).round();
         let detail_size = (title_size * 0.6).max(16. * scale).round();
@@ -453,7 +467,7 @@ impl MusicPlayer {
             .items_center()
             .justify_center()
             .gap(px(gap))
-            .child(cover_square(song.cover.clone(), side))
+            .child(cover_square(song, side))
             .child(names)
             .into_any_element()
     }
