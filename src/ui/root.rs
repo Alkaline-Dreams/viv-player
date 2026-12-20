@@ -93,22 +93,9 @@ impl Render for MusicPlayer {
         self.step_lyrics_editor(window);
         self.step_smooth_scroll(window);
         self.sync_window_title(window);
-        // Only drive per-frame redraws for the 3-bar playing indicator when
-        // the playing track row was actually rendered on screen last frame
-        // (avoids burning 60-144 FPS when scrolled away or on another view).
-        let shows_playing_bars = !matches!(
-            self.nav,
-            NavView::Lyrics | NavView::Albums | NavView::Artists
-        );
-        let was_bar_visible = self.playing_bar_drawn.replace(false);
-        if shows_playing_bars
-            && self.is_playing()
-            && was_bar_visible
-            && !self.dialog_open()
-            && !self.show_settings
-        {
-            window.request_animation_frame();
-        }
+        // The song list says again where the playing song's bars are, if it
+        // shows them.
+        *self.playing_bars.borrow_mut() = Default::default();
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
         }

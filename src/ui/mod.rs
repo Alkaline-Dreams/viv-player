@@ -14,6 +14,7 @@ mod lyrics_sync;
 mod lyrics_view;
 mod main_view;
 mod player_bar;
+pub mod playing_bars;
 mod playlist_cover;
 mod playlist_page;
 mod queue_page;

@@ -28,7 +28,7 @@ use crate::{
     },
     app::MusicPlayer,
     settings::{Settings, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH},
-    ui::icons::Assets,
+    ui::{icons::Assets, playing_bars::Shell},
 };
 
 pub(crate) const APP_NAME: &str = "V.IV Player";
@@ -89,7 +89,7 @@ fn main() {
             move |window, cx| {
                 let entity = cx.new(|cx| MusicPlayer::new(window, cx));
                 let _ = window_player.set(entity.downgrade());
-                entity
+                cx.new(|cx| Shell::new(entity, cx))
             },
         )
         .detach_and_log_err(cx);

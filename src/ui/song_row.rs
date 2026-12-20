@@ -5,7 +5,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     ClickEvent, Context, Div, DragMoveEvent, ElementId, MouseButton, MouseDownEvent, Point,
-    SharedString, Stateful, div, prelude::*, px, rgb,
+    SharedString, Stateful, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -95,14 +95,27 @@ impl Credit {
 }
 
 impl MusicPlayer {
+    /// Whether the playing song's bars can be drawn over the window: nothing
+    /// is open that could cover them.
+    pub(crate) fn bars_can_float(&self) -> bool {
+        !(self.dialog_open()
+            || self.show_settings
+            || self.context_menu.is_some()
+            || self.open_dropdown.is_some()
+            || self.drag.is_some()
+            || self.external_drag_over
+            || self.full_view.open)
+    }
+
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = palette();
         let ix = row.ix;
         let is_current = row.is_current;
         let is_playing_now = is_current && self.is_playing();
-        if is_playing_now {
-            self.playing_bar_drawn.set(true);
-        }
+        // The moving bars are drawn over the window, so only where nothing
+        // could be in front of them.
+        let bars_spot =
+            (is_playing_now && self.bars_can_float()).then(|| self.playing_bars.clone());
         let is_fav = self.library_store.favorites.contains(&row.path);
         let is_selected = self.selection.contains(&row.key);
         let menu_here = self
@@ -134,7 +147,7 @@ impl MusicPlayer {
             .group_hover(group.clone(), |s| s.opacity(0.))
             .map(|d| {
                 if is_playing_now {
-                    d.child(playing_marker(row.anim_t, p.accent))
+                    d.child(playing_marker(row.anim_t, p.accent, bars_spot.clone()))
                 } else if is_current && self.active {
                     d.child(icon(Icon::Pause, 14., p.accent))
                 } else {
@@ -259,6 +272,14 @@ impl MusicPlayer {
             })
             .when(is_selected, |d| d.bg(rgb(p.tint)))
             .when(being_dragged, |d| d.opacity(0.35))
+            .children(bars_spot.map(|spot| {
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), _, _| spot.borrow_mut().row = Some(bounds),
+                )
+                .absolute()
+                .inset_0()
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {

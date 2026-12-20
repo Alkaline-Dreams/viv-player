@@ -30,6 +30,7 @@ use crate::{
     ui::{
         decoded_images::art_at,
         icons::{Icon, icon},
+        playing_bars::{BAR_MAX_H, BARS_W, SharedSpot},
         text_edit::{FieldLayout, TextEdit, scroll_to_caret},
     },
 };
@@ -254,15 +255,18 @@ pub(crate) fn accent_edge(height: f32) -> Div {
         )
 }
 
-/// Play icon framed by 3 small animated equalizer bars above and below it.
-pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
-    const BAR_MAX_H: f32 = 10.5;
+/// Play icon framed by 3 small equalizer bars above and below it. With a
+/// `spot`, the bars are left to [`super::playing_bars::PlayingBars`] to draw and move, and this says
+/// where they go. Without one they stand still, as at `t` seconds.
+pub(crate) fn playing_marker(t: f32, color: u32, spot: Option<SharedSpot>) -> Div {
     const BAR_MIN_H: f32 = 2.5;
     let bar_color = with_alpha(color, 0.85);
+    let moving = spot.is_some();
     let bars = |offset: usize, grow_up: bool| {
         div()
             .flex()
             .gap(px(3.))
+            .w(px(BARS_W))
             .h(px(BAR_MAX_H))
             .map(|d| {
                 if grow_up {
@@ -271,13 +275,16 @@ pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
                     d.items_start()
                 }
             })
-            .children((0..3).map(|i| {
-                let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
-                div().w(px(3.)).h(px(h)).rounded(px(CORNER)).bg(bar_color)
-            }))
+            .when(!moving, |d| {
+                d.children((0..3).map(|i| {
+                    let h = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(t, offset + i));
+                    div().w(px(3.)).h(px(h)).rounded(px(CORNER)).bg(bar_color)
+                }))
+            })
     };
 
     div()
+        .relative()
         .flex()
         .flex_col()
         .items_center()
@@ -286,6 +293,19 @@ pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
         .child(bars(0, true))
         .child(icon(Icon::Play, 16., color))
         .child(bars(3, false))
+        .children(spot.map(|spot| {
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let mut spot = spot.borrow_mut();
+                    spot.marker = Some(bounds);
+                    spot.visible = Some(window.content_mask().bounds);
+                    spot.color = color;
+                },
+            )
+            .absolute()
+            .inset_0()
+        }))
 }
 
 /// Draw a [`TextEdit`] as a one-line field `height` tall: the text with its

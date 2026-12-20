@@ -207,9 +207,9 @@ pub(crate) struct MusicPlayer {
     pub(crate) cli_session: bool,
     pub(crate) show_settings: bool,
     pub(crate) save_countdown: u8,
-    /// Set during `render` when the animated 3-bar playing indicator is
-    /// actually visible on screen, so off-screen playback doesn't burn 60-144 FPS.
-    pub(crate) playing_bar_drawn: std::cell::Cell<bool>,
+    /// Where the playing song's moving bars go, filled in as the song list is
+    /// drawn. See [`crate::ui::playing_bars`].
+    pub(crate) playing_bars: crate::ui::playing_bars::SharedSpot,
     /// Track id currently being opened off-thread for gapless pre-queueing.
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
@@ -436,7 +436,7 @@ impl MusicPlayer {
             cli_session: false,
             show_settings: false,
             save_countdown: 10,
-            playing_bar_drawn: std::cell::Cell::new(false),
+            playing_bars: Default::default(),
             gapless_preparing: None,
             output_devices: Vec::new(),
             default_music_folder: None,
