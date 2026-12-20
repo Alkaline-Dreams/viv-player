@@ -8,13 +8,13 @@ use gpui::{
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
-    audio::engine,
+    audio::{engine, loudness::LoudnessLevel},
     format::format_count,
     library,
     settings::{
-        self, Accent, CROSSFADE_MAX, LIQUID_FPS, LIQUID_SPEED_MAX, LIQUID_SPEED_MIN,
-        LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX, PACE_MIN,
-        Settings, palette,
+        self, Accent, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
+        LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
+        PACE_MIN, Settings, palette,
     },
     theme::{
         BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled,
@@ -26,12 +26,30 @@ use crate::{
 /// Each Slower/Faster click changes the karaoke pace by this factor.
 pub(crate) const PACE_FACTOR: f32 = 1.12;
 
+const DEFAULT_DEVICE: &str = "System default";
+
+/// The settings picked from a dropdown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dropdown {
+    Loudness,
+    OutputDevice,
+}
+
+impl Dropdown {
+    fn id(self) -> &'static str {
+        match self {
+            Dropdown::Loudness => "loudness-dropdown",
+            Dropdown::OutputDevice => "audio-dev-dropdown",
+        }
+    }
+}
+
 impl MusicPlayer {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.info_modal = None;
         self.output_devices = engine::list_output_devices();
-        self.device_dropdown_open = false;
+        self.open_dropdown = None;
         self.show_settings = true;
         cx.notify();
     }
@@ -56,7 +74,7 @@ impl MusicPlayer {
             }
         }
         if self.show_settings {
-            self.device_dropdown_open = false;
+            self.open_dropdown = None;
             self.show_settings = false;
             cx.notify();
         }
@@ -66,7 +84,8 @@ impl MusicPlayer {
     pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let old_size = self.settings.lyrics_size;
         let old_offset = self.settings.lyrics_offset_ms;
-        let old_normalize = self.settings.normalize;
+        let loudness = |s: &Settings| (s.normalize, s.normalize_level);
+        let old_loudness = loudness(&self.settings);
         let old_crossfade = self.settings.crossfade_secs;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
@@ -76,8 +95,10 @@ impl MusicPlayer {
         if self.settings.lyrics_offset_ms != old_offset {
             self.update_lyric_line();
         }
-        if self.settings.normalize != old_normalize {
+        if loudness(&self.settings) != old_loudness {
             self.sync_gain();
+            // The song lined up next was set to the old level.
+            self.cancel_gapless();
             self.measure_loudness(cx);
         }
         if self.settings.crossfade_secs != old_crossfade {
@@ -185,158 +206,68 @@ impl MusicPlayer {
             toggle("restore", s.restore_playlist).on_click(cx.listener(|this, _, _, cx| {
                 this.change(|s| s.restore_playlist = !s.restore_playlist, cx);
             }));
-        let normalize = toggle("normalize", s.normalize).on_click(
-            cx.listener(|this, _, _, cx| this.change(|s| s.normalize = !s.normalize, cx)),
+        let level = s.normalize.then_some(s.normalize_level);
+        let levels = std::iter::once(None).chain(LoudnessLevel::ALL.map(Some));
+        let label = |choice: Option<LoudnessLevel>| choice.map_or("Off", LoudnessLevel::label);
+        let normalize = self.render_dropdown(
+            Dropdown::Loudness,
+            label(level),
+            levels.map(|choice| (label(choice), choice == level, choice)),
+            |this, &choice, cx| {
+                this.change(
+                    |s| {
+                        s.normalize = choice.is_some();
+                        s.normalize_level = choice.unwrap_or(s.normalize_level);
+                    },
+                    cx,
+                );
+            },
+            cx,
         );
-        let measuring = (s.normalize && self.measuring_loudness).then(|| {
-            let (done, total) = (self.measured_songs(), self.library_tracks.len());
-            format!("Measuring songs, {done} of {total} done.")
+        let song_volumes = s.normalize.then(|| {
+            let progress = self
+                .measuring_loudness
+                .then(|| (self.measured_songs(), self.library_tracks.len()));
+            let button = if self.measuring_loudness && !self.loudness_stale.is_empty() {
+                pill("loudness-cancel", "Cancel", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_loudness_resync(cx)))
+            } else {
+                pill("loudness-resync", "Resync", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.resync_loudness(cx)))
+            };
+            let note = progress.map(|(done, total)| format!("{done} of {total} songs measured"));
+            div()
+                .child(row_with_note("Song volumes", note, button))
+                .children(progress.map(|(done, total)| progress_bar(done, total)))
         });
         let crossfade = stepper(
             ("crossfade-shorter", |s: &mut Settings| {
-                s.crossfade_secs = s.crossfade_secs.saturating_sub(1);
+                s.crossfade_secs = (s.crossfade_secs - CROSSFADE_STEP).max(0.);
             }),
             ("crossfade-longer", |s: &mut Settings| {
-                s.crossfade_secs = (s.crossfade_secs + 1).min(CROSSFADE_MAX);
+                s.crossfade_secs = (s.crossfade_secs + CROSSFADE_STEP).min(CROSSFADE_MAX);
             }),
-            match s.crossfade_secs {
-                0 => "Off".to_string(),
-                secs => format!("{secs} s"),
+            if s.crossfade_secs > 0. {
+                format!("{:.1} s", s.crossfade_secs)
+            } else {
+                "Off".to_string()
             },
             true,
             cx,
         );
 
-        let current_device_label: SharedString = s
-            .output_device
-            .as_deref()
-            .unwrap_or("System default")
-            .to_string()
-            .into();
-        let p = palette();
-        let device_menu =
-            self.device_dropdown_open.then(|| {
-                let option_row = |id: gpui::ElementId,
-                                  label: SharedString,
-                                  selected: bool,
-                                  target: Option<String>| {
-                    div()
-                        .id(id)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .px_2p5()
-                        .py_1()
-                        .rounded(px(CORNER))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(TEXT))
-                        .map(|d| {
-                            if selected {
-                                d.bg(rgb(p.tint))
-                            } else {
-                                d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                            }
-                        })
-                        .child(div().min_w_0().truncate().child(label))
-                        .when(selected, |d| {
-                            d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.device_dropdown_open = false;
-                            this.switch_output_device(target.clone(), cx);
-                        }))
-                };
-
-                deferred(
-                    div()
-                        .id("audio-dev-menu")
-                        .occlude()
-                        .absolute()
-                        .top_full()
-                        .mt_1()
-                        .left_0()
-                        .w_full()
-                        .max_h(px(scaled(220.)))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .p_1()
-                        .rounded(px(CORNER))
-                        .bg(rgb(PANEL))
-                        .border_1()
-                        .border_color(Hsla::from(rgb(TRACK_BG)))
-                        .shadow_lg()
-                        .child(option_row(
-                            "audio-dev-opt-default".into(),
-                            "System default".into(),
-                            s.output_device.is_none(),
-                            None,
-                        ))
-                        .children(self.output_devices.iter().cloned().enumerate().map(
-                            |(i, name)| {
-                                let selected = s.output_device.as_deref() == Some(name.as_str());
-                                let label: SharedString = name.clone().into();
-                                option_row(("audio-dev-opt", i).into(), label, selected, Some(name))
-                            },
-                        )),
-                )
-                .with_priority(3)
-            });
-
-        let device_dropdown = div()
-            .relative()
-            .w(px(scaled(260.)))
-            .child(
-                div()
-                    .id("audio-dev-trigger")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .w_full()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CORNER))
-                    .bg(rgb(BUTTON))
-                    .hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                    .border_1()
-                    .border_color(if self.device_dropdown_open {
-                        Hsla::from(rgb(p.accent))
-                    } else {
-                        Hsla::from(rgb(TRACK_BG))
-                    })
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .child(div().min_w_0().truncate().child(current_device_label))
-                    .child(div().flex_none().text_color(rgb(MUTED)).child(
-                        if self.device_dropdown_open {
-                            "▴"
-                        } else {
-                            "▾"
-                        },
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.device_dropdown_open = !this.device_dropdown_open;
-                        if this.device_dropdown_open {
-                            this.output_devices = engine::list_output_devices();
-                        }
-                        cx.notify();
-                    })),
-            )
-            .children(device_menu);
-
+        let device = s.output_device.as_deref();
+        let devices = std::iter::once(None).chain(self.output_devices.iter().cloned().map(Some));
+        let device_dropdown = self.render_dropdown(
+            Dropdown::OutputDevice,
+            device.unwrap_or(DEFAULT_DEVICE).to_string(),
+            devices.map(|choice| {
+                let label = choice.as_deref().unwrap_or(DEFAULT_DEVICE).to_string();
+                (label, choice.as_deref() == device, choice)
+            }),
+            |this, choice, cx| this.switch_output_device(choice.clone(), cx),
+            cx,
+        );
         // ---- lyrics ----
         let karaoke = toggle("karaoke", s.karaoke)
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)));
@@ -511,8 +442,7 @@ impl MusicPlayer {
                         this.active_input = None;
                         cx.notify();
                     }
-                    if this.device_dropdown_open {
-                        this.device_dropdown_open = false;
+                    if this.open_dropdown.take().is_some() {
                         cx.notify();
                     }
                     cx.stop_propagation();
@@ -528,7 +458,8 @@ impl MusicPlayer {
             .child(folder_list)
             .child(section("Playback"))
             .child(row("Reopen last queue", restore))
-            .child(row_with_note("Even out volume", measuring, normalize))
+            .child(row("Even out volume", normalize))
+            .children(song_volumes)
             .child(row("Crossfade", crossfade))
             .child(row("Output device", device_dropdown))
             .child(section("Lyrics"))
@@ -568,6 +499,121 @@ impl MusicPlayer {
             .with_priority(2)
             .into_any_element(),
         )
+    }
+
+    /// A button showing the `current` choice that opens a list of all `options`:
+    /// the label of each, whether it is the current one, and what `pick` gets.
+    fn render_dropdown<T: 'static, L: Into<SharedString>>(
+        &self,
+        which: Dropdown,
+        current: L,
+        options: impl Iterator<Item = (L, bool, T)>,
+        pick: fn(&mut Self, &T, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = palette();
+        let open = self.open_dropdown == Some(which);
+        let menu = open.then(|| {
+            let rows = options.enumerate().map(|(i, (label, selected, choice))| {
+                div()
+                    .id(("option", i))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_2p5()
+                    .py_1()
+                    .rounded(px(CORNER))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .map(|d| {
+                        if selected {
+                            d.bg(rgb(p.tint))
+                        } else {
+                            d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
+                        }
+                    })
+                    .child(div().min_w_0().truncate().child(label.into()))
+                    .when(selected, |d| {
+                        d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_dropdown = None;
+                        pick(this, &choice, cx);
+                        cx.notify();
+                    }))
+            });
+            deferred(
+                div()
+                    .id("menu")
+                    .occlude()
+                    .absolute()
+                    .top_full()
+                    .mt_1()
+                    .left_0()
+                    .w_full()
+                    .max_h(px(scaled(220.)))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .p_1()
+                    .rounded(px(CORNER))
+                    .bg(rgb(PANEL))
+                    .border_1()
+                    .border_color(Hsla::from(rgb(TRACK_BG)))
+                    .shadow_lg()
+                    .children(rows),
+            )
+            .with_priority(3)
+        });
+
+        let trigger = div()
+            .id("trigger")
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w_full()
+            .px_2p5()
+            .py_1()
+            .rounded(px(CORNER))
+            .bg(rgb(BUTTON))
+            .hover(|st| st.bg(rgb(BUTTON_HOVER)))
+            .border_1()
+            .border_color(Hsla::from(rgb(if open { p.accent } else { TRACK_BG })))
+            .cursor_pointer()
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(div().min_w_0().truncate().child(current.into()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(MUTED))
+                    .child(if open { "▴" } else { "▾" }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_dropdown = (this.open_dropdown != Some(which)).then_some(which);
+                if this.open_dropdown == Some(Dropdown::OutputDevice) {
+                    this.output_devices = engine::list_output_devices();
+                }
+                cx.notify();
+            }));
+        div()
+            .id(which.id())
+            .relative()
+            .w(px(scaled(260.)))
+            .child(trigger)
+            .children(menu)
     }
 }
 
@@ -610,6 +656,22 @@ fn row_with_note(label: &'static str, note: Option<String>, control: impl IntoEl
                 .children(note.map(|note| div().text_xs().text_color(rgb(MUTED)).child(note))),
         )
         .child(div().flex_none().child(control))
+}
+
+/// How far along something is.
+fn progress_bar(done: usize, total: usize) -> Div {
+    div()
+        .my_1()
+        .h(px(scaled(4.)))
+        .rounded(px(CORNER))
+        .overflow_hidden()
+        .bg(rgb(TRACK_BG))
+        .child(
+            div()
+                .h_full()
+                .w(relative(done as f32 / total.max(1) as f32))
+                .bg(rgb(palette().accent)),
+        )
 }
 
 /// An on/off switch.

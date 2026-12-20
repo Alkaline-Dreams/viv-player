@@ -15,17 +15,53 @@ use ebur128::{EbuR128, Mode};
 use rodio::{Decoder, Source};
 use serde::{Deserialize, Serialize};
 
-/// The level every song is brought to, in LUFS. What Spotify and YouTube use.
-const TARGET_LUFS: f32 = -14.;
+/// How loud every song is made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LoudnessLevel {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl LoudnessLevel {
+    pub const ALL: [LoudnessLevel; 3] = [
+        LoudnessLevel::Low,
+        LoudnessLevel::Normal,
+        LoudnessLevel::High,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LoudnessLevel::Low => "Low",
+            LoudnessLevel::Normal => "Normal",
+            LoudnessLevel::High => "High",
+        }
+    }
+
+    /// The level every song is brought to. The same three that Spotify has.
+    fn target_lufs(self) -> f32 {
+        match self {
+            LoudnessLevel::Low => -19.,
+            LoudnessLevel::Normal => -14.,
+            LoudnessLevel::High => -11.,
+        }
+    }
+
+    /// What to play a song at until it has been measured.
+    pub fn unmeasured_gain(self) -> f32 {
+        db_to_gain(self.target_lufs() - TYPICAL_LUFS)
+    }
+}
+
+/// About how loud most modern music is, so the correction that follows once a
+/// song is measured is small.
+const TYPICAL_LUFS: f32 = -9.;
 /// Quiet songs are only turned up until their peak reaches this, so they
 /// never distort.
 const PEAK_CEILING_DB: f32 = -1.;
 const MAX_BOOST_DB: f32 = 12.;
 const MAX_CUT_DB: f32 = -24.;
-
-/// Used until a song has been measured. Most modern music needs about this,
-/// so the correction that follows is small.
-pub const UNMEASURED_GAIN: f32 = 0.56;
 
 /// Files up to this size are read in one go, so they aren't held open while
 /// they're measured; larger lossless files stream from disk to avoid RAM spikes.
@@ -44,20 +80,24 @@ pub struct Loudness {
 }
 
 impl Loudness {
-    /// What to multiply the song's samples by.
-    pub fn gain(&self) -> f32 {
+    /// What to multiply the song's samples by to play it at `level`.
+    pub fn gain(&self, level: LoudnessLevel) -> f32 {
         let Some(lufs) = self.lufs_x100 else {
             return 1.;
         };
-        let wanted = TARGET_LUFS - lufs as f32 / 100.;
+        let wanted = level.target_lufs() - lufs as f32 / 100.;
         let headroom = PEAK_CEILING_DB - self.peak_db_x100 as f32 / 100.;
         let db = if wanted > 0. {
             wanted.min(headroom.max(0.))
         } else {
             wanted
         };
-        10_f32.powf(db.clamp(MAX_CUT_DB, MAX_BOOST_DB) / 20.)
+        db_to_gain(db.clamp(MAX_CUT_DB, MAX_BOOST_DB))
     }
+}
+
+fn db_to_gain(db: f32) -> f32 {
+    10_f32.powf(db / 20.)
 }
 
 /// Decode a whole song and measure it. Slow: use a background thread.
@@ -108,6 +148,8 @@ fn measure_source<R: Read + Seek + Send + Sync + 'static>(
 mod tests {
     use super::*;
 
+    const NORMAL: LoudnessLevel = LoudnessLevel::Normal;
+
     fn song(lufs: f32, peak_db: f32) -> Loudness {
         Loudness {
             stamp: (0, 0),
@@ -153,22 +195,35 @@ mod tests {
 
     #[test]
     fn loud_songs_are_turned_down_to_the_target() {
-        assert!((db(song(-8., 0.).gain()) + 6.).abs() < 0.01);
+        assert!((db(song(-8., 0.).gain(NORMAL)) + 6.).abs() < 0.01);
     }
 
     #[test]
     fn quiet_songs_are_turned_up_only_as_far_as_their_peak_allows() {
         // Plenty of room: the full 6 dB.
-        assert!((db(song(-20., -10.).gain()) - 6.).abs() < 0.01);
+        assert!((db(song(-20., -10.).gain(NORMAL)) - 6.).abs() < 0.01);
         // Peak at -3 dB: only 2 dB before it would distort.
-        assert!((db(song(-20., -3.).gain()) - 2.).abs() < 0.01);
+        assert!((db(song(-20., -3.).gain(NORMAL)) - 2.).abs() < 0.01);
         // Already at full scale: left alone rather than turned down.
-        assert!(db(song(-20., 0.).gain()).abs() < 0.01);
+        assert!(db(song(-20., 0.).gain(NORMAL)).abs() < 0.01);
+    }
+
+    #[test]
+    fn each_level_has_its_own_target() {
+        let gains = LoudnessLevel::ALL.map(|level| db(song(-8., 0.).gain(level)));
+        for (gain, wanted) in gains.into_iter().zip([-11., -6., -3.]) {
+            assert!((gain - wanted).abs() < 0.01, "{gain} {wanted}");
+        }
+        // A typical song doesn't change once it has been measured.
+        for level in LoudnessLevel::ALL {
+            let measured = song(TYPICAL_LUFS, 0.).gain(level);
+            assert!((level.unmeasured_gain() - measured).abs() < 1e-4);
+        }
     }
 
     #[test]
     fn silence_and_unreadable_songs_are_left_alone() {
-        assert_eq!(Loudness::default().gain(), 1.);
+        assert_eq!(Loudness::default().gain(NORMAL), 1.);
         assert!(measure_tone(0.).0.is_infinite());
     }
 

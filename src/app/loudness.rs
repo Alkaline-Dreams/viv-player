@@ -10,7 +10,7 @@ use gpui::Context;
 
 use crate::{
     app::MusicPlayer,
-    audio::loudness::{self, Loudness, UNMEASURED_GAIN},
+    audio::loudness::{self, Loudness},
     library,
 };
 
@@ -26,10 +26,11 @@ impl MusicPlayer {
         if !self.settings.normalize {
             return 1.;
         }
+        let level = self.settings.normalize_level;
         self.library_store
             .loudness
             .get(path)
-            .map_or(UNMEASURED_GAIN, Loudness::gain)
+            .map_or_else(|| level.unmeasured_gain(), |song| song.gain(level))
     }
 
     /// Apply the current song's correction, after it or the setting changed.
@@ -44,6 +45,9 @@ impl MusicPlayer {
     /// Whether `path` still has to be measured. Songs already tried since the
     /// app opened are skipped, so a broken file can't be retried forever.
     fn needs_measuring(&self, path: &Path) -> bool {
+        if self.loudness_stale.contains(path) {
+            return true;
+        }
         if self.loudness_tried.contains(path) {
             return false;
         }
@@ -65,6 +69,21 @@ impl MusicPlayer {
             .count()
     }
 
+    /// Measure the whole library again. Songs keep their old correction until
+    /// the new one is in.
+    pub(crate) fn resync_loudness(&mut self, cx: &mut Context<Self>) {
+        self.loudness_tried.clear();
+        self.loudness_stale = self.library_tracks.iter().map(|t| t.path.clone()).collect();
+        self.measure_loudness(cx);
+        cx.notify();
+    }
+
+    /// Leave the songs that weren't measured again as they were.
+    pub(crate) fn cancel_loudness_resync(&mut self, cx: &mut Context<Self>) {
+        self.loudness_stale.clear();
+        cx.notify();
+    }
+
     /// The song playing now or about to, if it isn't measured yet.
     fn next_to_measure(&self) -> Option<PathBuf> {
         self.tracks
@@ -76,14 +95,23 @@ impl MusicPlayer {
             .cloned()
     }
 
+    fn next_in_backlog(&mut self) -> Option<PathBuf> {
+        while let Some(path) = self.loudness_backlog.pop() {
+            if self.needs_measuring(&path) {
+                return Some(path);
+            }
+        }
+        None
+    }
+
     /// Measure whatever hasn't been, one song at a time: first what's about
-    /// to play, then the rest of the library. Does nothing if it's already
-    /// running or loudness is left alone.
+    /// to play, then the rest of the library. If that's already going on, it
+    /// takes in what's new. Does nothing while loudness is left alone.
     pub(crate) fn measure_loudness(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.normalize || self.measuring_loudness {
+        if !self.settings.normalize {
             return;
         }
-        let mut backlog: Vec<PathBuf> = self
+        self.loudness_backlog = self
             .library_tracks
             .iter()
             .rev()
@@ -91,7 +119,9 @@ impl MusicPlayer {
             .filter(|p| self.needs_measuring(p))
             .cloned()
             .collect();
-        if backlog.is_empty() && self.next_to_measure().is_none() {
+        if self.measuring_loudness
+            || (self.loudness_backlog.is_empty() && self.next_to_measure().is_none())
+        {
             return;
         }
         self.measuring_loudness = true;
@@ -106,27 +136,31 @@ impl MusicPlayer {
                 {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                 }
-                let next = this.update(cx, |this, _| {
-                    let next = this.settings.normalize.then(|| {
-                        this.next_to_measure().or_else(|| {
-                            std::iter::from_fn(|| backlog.pop()).find(|p| this.needs_measuring(p))
-                        })
-                    });
+                let next = this.update(cx, |this, cx| {
+                    let next = this
+                        .settings
+                        .normalize
+                        .then(|| this.next_to_measure().or_else(|| this.next_in_backlog()));
                     let next = next.flatten();
                     match &next {
                         Some(path) => {
+                            this.loudness_stale.remove(path);
                             this.loudness_tried.insert(path.clone());
                         }
                         None => {
                             this.measuring_loudness = false;
+                            this.loudness_stale.clear();
+                            cx.notify();
                             if unsaved > 0 {
                                 this.mark_library_dirty();
                             }
                         }
                     }
-                    next
+                    next.map(|path| (this.library_store.loudness.get(&path).copied(), path))
                 });
-                let Ok(Some(path)) = next else { break };
+                let Ok(Some((known, path))) = next else {
+                    break;
+                };
 
                 let measured = cx
                     .background_executor()
@@ -134,10 +168,13 @@ impl MusicPlayer {
                         let path = path.clone();
                         async move {
                             let stamp = library::file_stamp(&path)?;
-                            // A file that can't be measured is remembered too.
-                            Some(loudness::measure(&path, stamp).unwrap_or(Loudness {
-                                stamp,
-                                ..Loudness::default()
+                            // A file that can't be measured is remembered too,
+                            // unless it could be before.
+                            Some(loudness::measure(&path, stamp).unwrap_or_else(|_| {
+                                known.filter(|k| k.stamp == stamp).unwrap_or(Loudness {
+                                    stamp,
+                                    ..Loudness::default()
+                                })
                             }))
                         }
                     })

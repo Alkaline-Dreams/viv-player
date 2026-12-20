@@ -8,7 +8,7 @@ use std::{cell::Cell, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::playback::Repeat,
+    audio::{loudness::LoudnessLevel, playback::Repeat},
     library::SongSort,
     storage::{Loaded, SETTINGS},
     theme::{PANEL, text_on},
@@ -27,8 +27,10 @@ pub struct Settings {
     /// Play every song at about the same loudness.
     #[serde(alias = "replay_gain")]
     pub normalize: bool,
+    /// How loud that is.
+    pub normalize_level: LoudnessLevel,
     /// Seconds one song overlaps the next; 0 turns crossfading off.
-    pub crossfade_secs: u32,
+    pub crossfade_secs: f32,
     /// Show the audio waveform in the main seek bar.
     pub waveform_seekbar: bool,
     /// Preferred audio output device name (`None` = system default).
@@ -96,7 +98,8 @@ impl Default for Settings {
             repeat: Repeat::Off,
             restore_playlist: true,
             normalize: false,
-            crossfade_secs: 0,
+            normalize_level: LoudnessLevel::Normal,
+            crossfade_secs: 0.,
             waveform_seekbar: false,
             output_device: None,
             song_sort: SongSort::Title,
@@ -118,8 +121,9 @@ impl Default for Settings {
     }
 }
 
-/// Longest crossfade, in seconds.
-pub const CROSSFADE_MAX: u32 = 12;
+/// Longest crossfade and its step, in seconds.
+pub const CROSSFADE_MAX: f32 = 12.;
+pub const CROSSFADE_STEP: f32 = 0.5;
 /// Karaoke pace range and step, in seconds per letter.
 pub const PACE_MIN: f32 = 0.04;
 pub const PACE_MAX: f32 = 0.15;
@@ -162,7 +166,13 @@ impl Settings {
         } else {
             0.7
         };
-        self.crossfade_secs = self.crossfade_secs.min(CROSSFADE_MAX);
+        // Whole steps, so stepping down always reaches 0.
+        self.crossfade_secs = if self.crossfade_secs.is_finite() {
+            ((self.crossfade_secs / CROSSFADE_STEP).round() * CROSSFADE_STEP)
+                .clamp(0., CROSSFADE_MAX)
+        } else {
+            0.
+        };
         self.karaoke_pace = if self.karaoke_pace.is_finite() {
             self.karaoke_pace.clamp(PACE_MIN, PACE_MAX)
         } else {
@@ -334,6 +344,21 @@ mod tests {
     fn the_old_normalize_setting_carries_over() {
         let s: Settings = serde_json::from_str(r#"{ "replay_gain": true }"#).unwrap();
         assert!(s.normalize);
+        assert_eq!(s.normalize_level, LoudnessLevel::Normal);
+    }
+
+    #[test]
+    fn crossfade_reads_whole_seconds_and_keeps_to_steps() {
+        let read = |secs: &str| {
+            let json = format!(r#"{{ "crossfade_secs": {secs} }}"#);
+            let s: Settings = serde_json::from_str(&json).unwrap();
+            s.sanitized().crossfade_secs
+        };
+        // Saved before there were half seconds.
+        assert_eq!(read("6"), 6.);
+        assert_eq!(read("2.5"), 2.5);
+        assert_eq!(read("2.6"), 2.5);
+        assert_eq!(read("-3"), 0.);
     }
 
     #[test]

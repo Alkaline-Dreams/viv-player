@@ -60,6 +60,7 @@ use crate::{
         color_picker::ColorPickerState,
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages},
+        settings_view::Dropdown,
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
     },
@@ -92,6 +93,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) measuring_loudness: bool,
     /// Songs measured since the app opened, whether or not it worked.
     pub(crate) loudness_tried: HashSet<PathBuf>,
+    /// Songs still to be measured, the next one last.
+    pub(crate) loudness_backlog: Vec<PathBuf>,
+    /// Songs to measure again, though that was done before.
+    pub(crate) loudness_stale: HashSet<PathBuf>,
     pub(crate) saving_library: bool,
     pub(crate) library_tracks: Vec<LibraryTrack>,
     pub(crate) library_by_path: HashMap<PathBuf, usize>,
@@ -198,8 +203,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
     pub(crate) output_devices: Vec<String>,
-    /// Whether the audio output device dropdown in Settings is expanded.
-    pub(crate) device_dropdown_open: bool,
+    /// The dropdown that is open in Settings.
+    pub(crate) open_dropdown: Option<Dropdown>,
     /// Extracted amplitude envelope for the playing track (`(track_id, waveform)`).
     pub(crate) waveform: Option<(u64, crate::audio::waveform::Waveform)>,
     /// Watches library folders for added/removed/changed files.
@@ -331,6 +336,8 @@ impl MusicPlayer {
             library_dirty: migrated || library_news.is_some(),
             measuring_loudness: false,
             loudness_tried: HashSet::new(),
+            loudness_backlog: Vec::new(),
+            loudness_stale: HashSet::new(),
             saving_library: false,
             library_tracks: Vec::new(),
             library_by_path: HashMap::new(),
@@ -410,7 +417,7 @@ impl MusicPlayer {
             playing_bar_drawn: std::cell::Cell::new(false),
             gapless_preparing: None,
             output_devices: Vec::new(),
-            device_dropdown_open: false,
+            open_dropdown: None,
             waveform: None,
             folder_watcher: watcher::FolderWatcher::default(),
         };

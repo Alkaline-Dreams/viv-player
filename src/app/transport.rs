@@ -208,7 +208,7 @@ impl MusicPlayer {
 
     /// The song that should follow the playing one without a gap.
     fn gapless_target(&self) -> Option<(u64, PathBuf)> {
-        if self.settings.crossfade_secs > 0
+        if self.settings.crossfade_secs > 0.
             || self.dragging == Some(SliderKind::Seek)
             // An open file can't be replaced.
             || self.saving_tags()
@@ -301,6 +301,8 @@ impl MusicPlayer {
         self.seek_preview = None;
         self.lyrics_anim.reset();
         self.lyrics_smooth.sync();
+        // It may have been measured since it was lined up.
+        self.sync_gain();
         self.measure_loudness(cx);
         if same_track {
             self.update_lyric_line();
@@ -535,14 +537,14 @@ impl MusicPlayer {
 
     /// How long to crossfade for, when it's time to move on to the next song.
     fn crossfade_due(&self) -> Option<Duration> {
-        if self.settings.crossfade_secs == 0
+        if self.settings.crossfade_secs <= 0.
             || self.repeat == Repeat::One
             || self.dragging == Some(SliderKind::Seek)
             || !self.is_playing()
         {
             return None;
         }
-        let wanted = Duration::from_secs(self.settings.crossfade_secs.into());
+        let wanted = Duration::from_secs_f32(self.settings.crossfade_secs);
         playback::crossfade_due(wanted, self.duration?, self.position).filter(|_| self.has_next())
     }
 
