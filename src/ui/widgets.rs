@@ -20,6 +20,7 @@ use crate::{
         selection::RowKey,
         state::{ScrollTarget, SliderKind},
     },
+    audio::playback::Repeat,
     format::format_count,
     settings::palette,
     theme::{
@@ -207,6 +208,15 @@ pub(crate) fn mode_button(id: &'static str, glyph: Icon, on: bool) -> Stateful<D
         20.,
         if on { palette().accent } else { MUTED },
     )
+}
+
+/// The repeat button's icon and tooltip.
+pub(crate) fn repeat_look(repeat: Repeat) -> (Icon, &'static str) {
+    match repeat {
+        Repeat::Off => (Icon::Repeat, "Repeat off (R)"),
+        Repeat::All => (Icon::Repeat, "Repeat all (R)"),
+        Repeat::One => (Icon::RepeatOne, "Repeat one song (R)"),
+    }
 }
 
 /// Height (0..=1) of one of the bars beside the playing song at `t` seconds.

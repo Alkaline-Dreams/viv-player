@@ -18,7 +18,7 @@ use crate::{
     ui::{
         decoded_images,
         icons::{Icon, icon},
-        widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, slider},
+        widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, repeat_look, slider},
     },
 };
 
@@ -215,6 +215,7 @@ impl MusicPlayer {
     fn render_transport(&self, cx: &mut Context<Self>) -> Div {
         let (seek_bar, left_time, right_time) = self.render_seek_bar(5., rgb(TRACK_BG).into(), cx);
         let hovering_seek = self.hovering_seek();
+        let (repeat_icon, repeat_tip) = repeat_look(self.repeat);
         let (play_icon, play_tip) = if self.is_playing() {
             (Icon::Pause, "Pause (Space)")
         } else {
@@ -255,20 +256,9 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
                     )
                     .child(
-                        mode_button(
-                            "repeat",
-                            if self.repeat == Repeat::One {
-                                Icon::RepeatOne
-                            } else {
-                                Icon::Repeat
-                            },
-                            self.repeat == Repeat::One,
-                        )
-                        .tooltip(|_, cx| {
-                            cx.new(|_| TextTooltip("Repeat this song (R)".into()))
-                                .into()
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
+                        mode_button("repeat", repeat_icon, self.repeat != Repeat::Off)
+                            .tooltip(move |_, cx| cx.new(|_| TextTooltip(repeat_tip.into())).into())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
                     ),
             )
             .child(

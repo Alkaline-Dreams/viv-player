@@ -556,7 +556,7 @@ impl MusicPlayer {
 
     /// Whether [`Self::next`] would play something rather than stop.
     fn has_next(&self) -> bool {
-        self.next_index().is_some() || self.can_refill()
+        self.next_index().is_some() || (self.repeat != Repeat::Off && self.can_refill())
     }
 
     pub(crate) fn next(&mut self, cx: &mut Context<Self>) {
@@ -568,16 +568,37 @@ impl MusicPlayer {
         if self.tracks.is_empty() {
             return;
         }
-        if self.next_index().is_none() {
+        let ended = self.next_index().is_none();
+        if ended {
             self.refill_queue(cx);
         }
-        if let Some(ix) = self.next_index() {
-            self.play_index_with(ix, crossfade, cx);
-        } else {
-            self.skip_queue_to(self.tracks.len());
-            self.stop(cx);
-            self.forget_song();
+        match self.next_index() {
+            Some(ix) if ended && self.repeat == Repeat::Off => {
+                self.skip_queue_to(ix);
+                self.stop(cx);
+                self.show_first(cx);
+            }
+            Some(ix) => self.play_index_with(ix, crossfade, cx),
+            None => {
+                self.skip_queue_to(self.tracks.len());
+                self.stop(cx);
+                self.forget_song();
+            }
         }
+    }
+
+    /// Show the song at the top of the queue, ready to be played.
+    fn show_first(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.tracks.first() else {
+            return;
+        };
+        let (id, path) = (track.id, track.path.clone());
+        self.duration = track.duration;
+        self.meta = None;
+        self.song_wait = None;
+        self.lyrics_anim.reset();
+        self.lyrics_smooth.sync();
+        self.load_metadata(id, path, cx);
     }
 
     pub(crate) fn prev(&mut self, cx: &mut Context<Self>) {
@@ -623,7 +644,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn toggle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.repeat = self.repeat.toggled();
+        self.repeat = self.repeat.next();
         cx.notify();
     }
 

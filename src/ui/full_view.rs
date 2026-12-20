@@ -15,7 +15,7 @@ use crate::{
     ui::{
         icons::{Icon, icon_tinted},
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square},
-        widgets::{SLIDER_HEIGHT, TextTooltip},
+        widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look},
     },
 };
 
@@ -178,10 +178,7 @@ impl MusicPlayer {
         } else {
             (Icon::Play, "Play (Space)")
         };
-        let (repeat_icon, repeating) = match self.repeat {
-            Repeat::One => (Icon::RepeatOne, true),
-            _ => (Icon::Repeat, false),
-        };
+        let (repeat_icon, repeat_tip) = repeat_look(self.repeat);
 
         div()
             .flex_none()
@@ -233,8 +230,8 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.next(cx))),
                     )
                     .child(
-                        mode("repeat", repeat_icon, repeating)
-                            .tooltip(tip("Repeat this song (R)"))
+                        mode("repeat", repeat_icon, self.repeat != Repeat::Off)
+                            .tooltip(tip(repeat_tip))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_repeat(cx))),
                     ),
             )

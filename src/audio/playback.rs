@@ -7,18 +7,21 @@ const MIN_CROSSFADE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Repeat {
-    /// Older versions also had "All", which is now how every queue ends.
+    /// Stop when the queue ends.
     #[default]
-    #[serde(alias = "All")]
     Off,
+    /// Start over with what the queue was started from when it ends.
+    All,
     /// Replay the current song when it ends. Skipping still moves on.
     One,
 }
 
 impl Repeat {
-    pub fn toggled(self) -> Self {
+    /// What a click on the repeat button changes it to.
+    pub fn next(self) -> Self {
         match self {
-            Repeat::Off => Repeat::One,
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
             Repeat::One => Repeat::Off,
         }
     }
@@ -90,11 +93,9 @@ mod tests {
     }
 
     #[test]
-    fn repeat_toggles_and_reads_old_settings() {
-        assert_eq!(Repeat::Off.toggled(), Repeat::One);
-        assert_eq!(Repeat::One.toggled(), Repeat::Off);
-        let read = |s| serde_json::from_str::<Repeat>(s).unwrap();
-        assert_eq!(read("\"All\""), Repeat::Off);
-        assert_eq!(read("\"One\""), Repeat::One);
+    fn the_repeat_button_goes_through_every_mode() {
+        assert_eq!(Repeat::Off.next(), Repeat::All);
+        assert_eq!(Repeat::All.next(), Repeat::One);
+        assert_eq!(Repeat::One.next(), Repeat::Off);
     }
 }
