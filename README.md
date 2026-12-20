@@ -10,6 +10,12 @@
   <a href="https://github.com/RustAudio/rodio">rodio</a>.
 </p>
 
+<p align="center">
+  <a href="https://github.com/Alkaline-Dreams/viv-player/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Alkaline-Dreams/viv-player?label=Download%20the%20latest%20release&style=for-the-badge&color=5b8cff" alt="Download the latest release">
+  </a>
+</p>
+
 ![Playlist page](docs/screenshots/playlist.png)
 
 ## Features
