@@ -90,7 +90,8 @@ pub(crate) struct Tints {
     pub(crate) page_end: Option<u32>,
     /// The playing song's cover in the sidebar.
     pub(crate) cover: Option<Arc<Image>>,
-    cover_wait: Option<Instant>,
+    /// Since when the next one has been waited for.
+    pub(crate) cover_wait: Option<Instant>,
     /// When that cover came on screen.
     cover_opened: Option<Instant>,
 }

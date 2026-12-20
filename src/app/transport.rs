@@ -81,7 +81,6 @@ impl MusicPlayer {
             self.track_ended(cx);
             cx.notify();
         } else if !engine.is_paused() {
-            // While paused, playback position doesn't advance; skip 10 Hz redraws.
             self.position = engine.position();
             if let Some(fade) = self.crossfade_due() {
                 self.advance(fade, cx);
@@ -89,8 +88,30 @@ impl MusicPlayer {
                 self.maybe_prepare_gapless(cx);
                 self.update_lyric_line();
             }
-            cx.notify();
+            // Redraw only when it shows: a second has passed, or the seek bar
+            // has moved by a pixel. The sidebar's next cover may also be
+            // waiting for a redraw to give up on.
+            let shown = self.shown_progress();
+            if shown != self.shown_progress || self.tints.cover_wait.is_some() {
+                self.shown_progress = shown;
+                cx.notify();
+            }
         }
+    }
+
+    /// What the seek bar shows of how far the song is: the seconds played and
+    /// left, and how many pixels of the bar are filled.
+    fn shown_progress(&self) -> (u64, u64, u32) {
+        let Some(duration) = self.duration.filter(|d| !d.is_zero()) else {
+            return (self.position.as_secs(), 0, 0);
+        };
+        let width = f32::from(self.seek_bounds.get().size.width);
+        let filled = self.position.as_secs_f32() / duration.as_secs_f32() * width;
+        (
+            self.position.as_secs(),
+            duration.saturating_sub(self.position).as_secs(),
+            filled as u32,
+        )
     }
 
     pub(crate) fn sync_window_title(&mut self, window: &mut Window) {

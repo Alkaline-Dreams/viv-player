@@ -124,6 +124,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) seek_preview: Option<f32>,
     pub(crate) seek_hover: Option<f32>,
     pub(crate) seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// What the seek bar showed last: see [`MusicPlayer::shown_progress`].
+    pub(crate) shown_progress: (u64, u64, u32),
     pub(crate) volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) color_sv_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) color_hue_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -372,6 +374,7 @@ impl MusicPlayer {
             seek_preview: None,
             seek_hover: None,
             seek_bounds: Rc::default(),
+            shown_progress: (0, 0, 0),
             volume_bounds: Rc::default(),
             color_sv_bounds: Rc::default(),
             color_hue_bounds: Rc::default(),
