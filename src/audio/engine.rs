@@ -5,7 +5,7 @@
 use std::{
     cell::{Cell, RefCell},
     fs::File,
-    io::BufReader,
+    io::{BufReader, Cursor},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -306,6 +306,16 @@ impl AudioEngine {
     /// The playing song's controls, and what it sounds like right now.
     pub fn levels(&self) -> Arc<Levels> {
         self.playing.borrow().levels.clone()
+    }
+
+    /// Play a short sound over whatever is playing, paused or not, at the
+    /// volume the slider sets.
+    pub fn play_effect(&self, sound: &'static [u8]) -> Result<()> {
+        let decoder = Decoder::try_from(Cursor::new(sound)).context("unsupported sound")?;
+        self._sink
+            .mixer()
+            .add(decoder.amplify(self.output_volume()));
+        Ok(())
     }
 
     /// Glide the playing song to a new loudness correction.

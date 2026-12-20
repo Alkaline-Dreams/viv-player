@@ -318,7 +318,12 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon(Icon::Wolf, 28., p.accent))
+                            .child(
+                                div()
+                                    .id("buddy")
+                                    .child(icon(Icon::Wolf, 28., p.accent))
+                                    .on_click(cx.listener(|this, _, _, _| this.poke_wolf())),
+                            )
                             .child(
                                 div()
                                     .text_base()

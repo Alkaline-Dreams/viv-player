@@ -1,6 +1,9 @@
 //! Playback: play, pause, seek, volume, and what happens when a song ends.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use gpui::{Context, Window};
 
@@ -19,6 +22,13 @@ use crate::{
     },
     tags::metadata,
 };
+
+/// What the wolf says.
+const BUDDY: &[u8] = include_bytes!("../../assets/sounds/buddy.mp3");
+/// How many clicks in a row the wolf wants first.
+const BUDDY_CLICKS: u8 = 5;
+/// Longer than this between clicks starts the count again.
+const BUDDY_GAP: Duration = Duration::from_millis(600);
 
 impl MusicPlayer {
     /// Act on media keys pressed since the last tick, then tell the system
@@ -126,6 +136,28 @@ impl MusicPlayer {
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;
+        }
+    }
+
+    /// "Hey, buddy." Over the music, from clicking the wolf at the top left
+    /// five times in a row.
+    pub(crate) fn poke_wolf(&mut self) {
+        let now = Instant::now();
+        let (count, last) = self.wolf_pokes;
+        let count = if last.is_some_and(|at| now - at <= BUDDY_GAP) {
+            count + 1
+        } else {
+            1
+        };
+        if count < BUDDY_CLICKS {
+            self.wolf_pokes = (count, Some(now));
+            return;
+        }
+        self.wolf_pokes = (0, None);
+        if self.ensure_engine()
+            && let Some(engine) = &self.engine
+        {
+            let _ = engine.play_effect(BUDDY);
         }
     }
 
@@ -751,5 +783,14 @@ impl MusicPlayer {
 
     pub(crate) fn is_playing(&self) -> bool {
         self.active && self.engine.as_ref().is_some_and(|e| !e.is_paused())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_wolf_has_something_to_say() {
+        let sound = rodio::Decoder::try_from(std::io::Cursor::new(super::BUDDY)).unwrap();
+        assert!(sound.count() > 1000);
     }
 }
