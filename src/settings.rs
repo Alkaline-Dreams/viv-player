@@ -69,7 +69,7 @@ pub struct Settings {
     /// (the window-size UI scale is applied on top).
     pub sidebar_width: f32,
     /// Show the playing song's cover large in the sidebar when there's room,
-    /// instead of small in the player bar.
+    /// instead of small in the player bar. Next to lyrics it always is.
     pub large_cover: bool,
     /// Remembered window position, size, and maximized state.
     pub window_bounds: Option<SavedWindowBounds>,

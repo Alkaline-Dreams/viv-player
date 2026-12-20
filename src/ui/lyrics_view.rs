@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    app::{MusicPlayer, ShownSong},
+    app::{MusicPlayer, ShownSong, state::NavView},
     lyrics::{
         LoadedLyrics, Lyrics, anim,
         sweep::{self, EdgeFade},
@@ -164,6 +164,21 @@ impl MusicPlayer {
             has_lyrics,
             opened,
         });
+    }
+
+    /// The Lyrics page is open and shows the cover, because the song has no
+    /// lyrics.
+    pub(crate) fn page_shows_cover(&self) -> bool {
+        self.nav == NavView::Lyrics
+            && self.lyrics().is_none()
+            && self.shown_song.as_ref().is_some_and(|s| !s.has_lyrics)
+    }
+
+    /// The Lyrics page is open and shows lyrics. Stays true while the next
+    /// song loads, until that turns out to have none.
+    pub(crate) fn page_shows_lyrics(&self) -> bool {
+        self.nav == NavView::Lyrics
+            && (self.lyrics().is_some() || self.shown_song.as_ref().is_some_and(|s| s.has_lyrics))
     }
 
     pub(crate) fn render_lyrics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

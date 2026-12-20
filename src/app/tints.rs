@@ -88,6 +88,8 @@ pub(crate) struct Tints {
     /// The playing song's cover in the sidebar.
     pub(crate) cover: Option<Arc<Image>>,
     cover_wait: Option<Instant>,
+    /// When that cover came on screen.
+    cover_opened: Option<Instant>,
 }
 
 impl Default for Tints {
@@ -101,6 +103,7 @@ impl Default for Tints {
             page: None,
             cover: None,
             cover_wait: None,
+            cover_opened: None,
         }
     }
 }
@@ -114,6 +117,12 @@ impl Tints {
             let decoded = image::load_from_memory(&cover.bytes).ok()?;
             Some(LyricsBackdrop::from_image(&decoded, cover.id).tint())
         })
+    }
+
+    /// The sidebar's cover has only been on screen for a moment.
+    pub(crate) fn cover_just_opened(&self) -> bool {
+        self.cover_opened
+            .is_some_and(|at| at.elapsed() < LONGEST_WAIT)
     }
 
     /// Head for the playing song's color. Returns whether it's still changing.
@@ -190,9 +199,11 @@ impl MusicPlayer {
     /// Change the sidebar's cover once the next one can be drawn, so that it
     /// never blinks.
     fn step_sidebar_cover(&mut self, window: &mut Window, cx: &mut gpui::App) {
-        let Some(track) = self.current_track().filter(|_| self.large_cover_fits()) else {
+        let visible = self.large_cover_fits() && !self.page_shows_cover();
+        let Some(track) = self.current_track().filter(|_| visible) else {
             self.tints.cover = None;
             self.tints.cover_wait = None;
+            self.tints.cover_opened = None;
             return;
         };
         let small = track.thumb.clone();
@@ -202,9 +213,14 @@ impl MusicPlayer {
             None if self.meta_loading.is_none() => Some(small.clone()),
             None => None,
         };
+        self.tints.cover_opened.get_or_insert_with(Instant::now);
+        // There's no previous cover to leave up, so it's decoded as it's drawn.
+        let at_once = self.tints.cover_just_opened();
         let shown = self.tints.cover.as_ref().map(|c| c.id);
         let ready = next.filter(|next| match next {
-            Some(cover) if shown != Some(cover.id) => prepare_large_art(cover, window, cx),
+            Some(cover) if !at_once && shown != Some(cover.id) => {
+                prepare_large_art(cover, window, cx)
+            }
             _ => true,
         });
         match ready {

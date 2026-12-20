@@ -44,14 +44,16 @@ impl MusicPlayer {
     /// There's room for it under the playlists.
     fn large_cover_possible(&self) -> bool {
         let sidebar = self.window_height - scaled(PLAYER_BAR_HEIGHT);
-        // The Lyrics page can have a large one of its own.
-        self.current.is_some()
-            && self.nav != NavView::Lyrics
-            && sidebar - self.large_cover_side() >= scaled(SIDEBAR_LIST_ROOM)
+        self.current.is_some() && sidebar - self.large_cover_side() >= scaled(SIDEBAR_LIST_ROOM)
     }
 
+    /// The cover is large, so it isn't in the bar. It can still be hidden: see
+    /// [`Self::page_shows_cover`].
     pub(crate) fn large_cover_fits(&self) -> bool {
-        self.settings.large_cover && self.large_cover_possible() && !self.full_view.open
+        // Next to lyrics it's always large, whatever is chosen elsewhere.
+        (self.settings.large_cover || self.page_shows_lyrics())
+            && self.large_cover_possible()
+            && !self.full_view.open
     }
 
     /// The album of the playing song, if it's in the library.
@@ -95,7 +97,8 @@ impl MusicPlayer {
 
     /// The playing song's cover at the bottom of the sidebar.
     pub(crate) fn render_large_cover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.large_cover_fits() {
+        // Once on screen is enough.
+        if !self.large_cover_fits() || self.page_shows_cover() {
             return None;
         }
         let side = self.large_cover_side();
@@ -116,7 +119,7 @@ impl MusicPlayer {
             });
         let frame = match self.tints.cover.clone() {
             Some(cover) => frame.child(
-                decoded_images::large_art_at(cover, side, false)
+                decoded_images::large_art_at(cover, side, self.tints.cover_just_opened())
                     .size_full()
                     .rounded(px(CORNER))
                     .object_fit(ObjectFit::Cover),
@@ -128,7 +131,9 @@ impl MusicPlayer {
                 .justify_center()
                 .child(icon(Icon::Music, (side * 0.28).round(), DIM)),
         };
-        Some(frame.child(self.cover_size_button(true, cx)))
+        Some(frame.when(self.nav != NavView::Lyrics, |d| {
+            d.child(self.cover_size_button(true, cx))
+        }))
     }
 
     fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -171,9 +176,9 @@ impl MusicPlayer {
                 .justify_center()
                 .child(icon(Icon::Music, 26., MUTED)),
         };
-        frame.when(self.large_cover_possible(), |d| {
-            d.child(self.cover_size_button(false, cx))
-        })
+        // The Lyrics page decides for itself.
+        let can_grow = self.large_cover_possible() && self.nav != NavView::Lyrics;
+        frame.when(can_grow, |d| d.child(self.cover_size_button(false, cx)))
     }
 
     /// The seek bar, and the times to show beside it. `track` is the color of
