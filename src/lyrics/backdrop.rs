@@ -5,7 +5,9 @@
 //! thread. [`LyricsBgState`] moves them: every frame it has a small image of
 //! the swirl drawn, which is stretched smoothly over the view. The
 //! graphics card draws it, on a thread of its own so nothing waits for it;
-//! without one that works, the processor draws a smaller image.
+//! without one that works, the processor draws a smaller image. The thread
+//! starts with the app, so its graphics device is ready by the time it's first
+//! shown, and stays for good, waiting while there's nothing to draw.
 //!
 //! The graphics card can also draw other styles from the same colors, which
 //! move with the music. Those are in visuals.hlsl.
@@ -15,7 +17,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        mpsc::{self, Receiver, Sender, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     thread,
     time::{Duration, Instant},
@@ -42,7 +44,7 @@ const GPU_MAX_SIDE: u32 = 2560;
 /// How strongly the liquid catches the light. Only the graphics card draws it.
 #[cfg(windows)]
 pub(super) const SHEEN: f32 = 1.;
-/// After this long without drawing, the graphics device is freed.
+/// After this long without drawing, the images drawn into are freed.
 const IDLE: Duration = Duration::from_secs(10);
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
@@ -584,8 +586,8 @@ struct Request {
     size: (u32, u32),
 }
 
-/// Draws images on its own thread, one at a time. The thread ends when there
-/// has been nothing to draw for a while, freeing the graphics device.
+/// Draws images on its own thread, one at a time. When there has been nothing
+/// to draw for a while, it frees what it drew into and waits.
 struct Painter {
     requests: Sender<Request>,
     images: Receiver<RgbaImage>,
@@ -599,24 +601,40 @@ impl Painter {
         thread::spawn(move || {
             #[cfg(windows)]
             let mut gpu = GpuSwirl::new().ok();
-            while let Ok(Request {
-                spots,
-                scene,
-                phase,
-                aspect,
-                size,
-            }) = to_draw.recv_timeout(IDLE)
-            {
+            loop {
+                let request = match to_draw.recv_timeout(IDLE) {
+                    Ok(request) => request,
+                    Err(RecvTimeoutError::Timeout) => {
+                        #[cfg(windows)]
+                        if let Some(gpu) = &mut gpu {
+                            gpu.rest();
+                        }
+                        match to_draw.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                let Request {
+                    spots,
+                    scene,
+                    phase,
+                    aspect,
+                    size,
+                } = request;
                 let motion = Motion::at(phase, aspect);
                 #[cfg(windows)]
                 let image = {
                     let drawn = gpu
                         .as_mut()
                         .and_then(|gpu| gpu.draw(size, &spots, &motion, &scene, SHEEN).ok());
-                    if drawn.is_none() {
-                        // The driver may have restarted. The next thread
-                        // tries the graphics card again.
-                        gpu = None;
+                    if drawn.is_none() && gpu.is_some() {
+                        // The driver may have restarted. This one is drawn
+                        // without it, and the next thread tries it again.
+                        let image = draw_swirl(&spots, &motion);
+                        let _ = done.send(image);
+                        break;
                     }
                     drawn
                 };
@@ -679,7 +697,8 @@ impl LyricsBgState {
             pace: 1.,
             wanted: BackgroundStyle::Liquid,
             scene: Scene::only(BackgroundStyle::Liquid, [0.; BANDS]),
-            painter: None,
+            // Started now, so that the graphics device is ready before it's needed.
+            painter: Some(Painter::start()),
             view: Rc::default(),
             image: None,
             retired: None,
@@ -745,12 +764,11 @@ impl LyricsBgState {
     }
 
     /// Call while the background isn't shown. Returning then doesn't cause a
-    /// large time jump. Stops the thread that draws, with its graphics device.
-    /// The last image is kept to show on returning, until there's a new one.
-    /// Returns an image that can be freed.
+    /// large time jump. The thread that draws stays, ready for then. The last
+    /// image is kept to show on returning, until there's a new one. Returns an
+    /// image that can be freed.
     pub fn pause(&mut self) -> Option<Arc<RenderImage>> {
         self.last_tick = None;
-        self.painter = None;
         self.retired.take()
     }
 
@@ -775,7 +793,6 @@ impl LyricsBgState {
         self.advance_dt(dt, playing);
 
         if !self.liquid {
-            self.painter = None;
             return std::mem::replace(&mut self.retired, self.image.take());
         }
         let drawn = match self.painter.as_mut().map(|p| p.images.try_recv()) {
@@ -1271,21 +1288,21 @@ mod tests {
         state.show(RgbaImage::new(4, 4));
         let last = state.image.as_ref().unwrap().id;
         assert_eq!(state.pause().unwrap().id, first);
-        assert!(state.painter.is_none() && state.pause().is_none());
+        assert!(state.painter.is_some() && state.pause().is_none());
         // It's still there on returning, rather than a plain one.
         state.step(true, 1.);
         assert_eq!(state.image.as_ref().unwrap().id, last);
     }
 
     #[test]
-    fn turned_off_it_frees_everything_and_still_changes_color() {
+    fn turned_off_it_frees_its_images_and_still_changes_color() {
         let mut state = LyricsBgState::new(0x7c3aed);
         state.step(true, 1.);
         let image = state.image.as_ref().unwrap().id;
         assert!(state.set_liquid(false, 1.) && !state.set_liquid(false, 1.));
         assert!(state.step(true, 1.).is_none());
         assert_eq!(state.step(true, 1.).unwrap().id, image);
-        assert!(state.image.is_none() && state.painter.is_none() && !state.moving());
+        assert!(state.image.is_none() && !state.moving());
         state.set_backdrop(LyricsBackdrop::from_accent(0x3fbf7f));
         assert!(state.moving());
         state.advance_dt(1., true);

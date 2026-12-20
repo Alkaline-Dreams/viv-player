@@ -2,31 +2,27 @@
 //!
 //! GPUI has no way to run a shader of our own, so this has its own small
 //! Direct3D device: it draws into an image no one sees and copies that back.
-
-use std::sync::OnceLock;
+//! The shaders are compiled along with the app, by build.rs.
 
 use anyhow::{Context as _, Result};
 use image::RgbaImage;
-use windows::{
-    Win32::{
-        Foundation::HMODULE,
-        Graphics::{
-            Direct3D::{
-                D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-                Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile},
-                ID3DBlob,
-            },
-            Direct3D11::*,
-            Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+use windows::Win32::{
+    Foundation::HMODULE,
+    Graphics::{
+        Direct3D::{
+            D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
         },
+        Direct3D11::*,
+        Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
     },
-    core::{PCSTR, s},
 };
 
 use super::backdrop::{LIGHTS, Lab, Motion, RIPPLES, SOFTNESS, SPOTS, Scene, night};
 use crate::audio::spectrum::BANDS;
 
-const SHADER: &str = concat!(include_str!("swirl.hlsl"), include_str!("visuals.hlsl"));
+/// swirl.hlsl and visuals.hlsl, compiled.
+const VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vertex.cso"));
+const PIXEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixel.cso"));
 
 /// What the shader is told for each image. Matches `Params` in swirl.hlsl.
 #[repr(C)]
@@ -64,7 +60,7 @@ struct Target {
 }
 
 impl GpuSwirl {
-    /// Slow (it compiles the shader), so call this off the main thread.
+    /// Takes a moment, so call this off the main thread.
     pub fn new() -> Result<Self> {
         Self::with_driver(D3D_DRIVER_TYPE_HARDWARE)
     }
@@ -88,10 +84,9 @@ impl GpuSwirl {
             let device: ID3D11Device = device.context("no graphics device")?;
             let context: ID3D11DeviceContext = context.context("no graphics device")?;
 
-            let (vs_bytes, ps_bytes) = compiled_shaders()?;
             let (mut vertex, mut pixel) = (None, None);
-            device.CreateVertexShader(vs_bytes, None, Some(&mut vertex))?;
-            device.CreatePixelShader(ps_bytes, None, Some(&mut pixel))?;
+            device.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
+            device.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
 
             let mut params = None;
             let desc = D3D11_BUFFER_DESC {
@@ -116,6 +111,11 @@ impl GpuSwirl {
                 target: None,
             })
         }
+    }
+
+    /// Free the images it draws into, keeping the device ready for more.
+    pub fn rest(&mut self) {
+        self.target = None;
     }
 
     /// Make the images to draw into, and draw there from now on.
@@ -226,49 +226,6 @@ impl GpuSwirl {
         }
         RgbaImage::from_raw(target.width, target.height, pixels).context("wrong image size")
     }
-}
-
-/// Compile the shaders once per process and reuse the bytecode whenever the
-/// D3D11 device is recreated on re-entering Lyrics / Full Screen.
-fn compiled_shaders() -> Result<(&'static [u8], &'static [u8])> {
-    static CACHE: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-    if let Some((vs, ps)) = CACHE.get() {
-        return Ok((vs, ps));
-    }
-    let vs = bytes(&compile(s!("vertex"), s!("vs_4_0"))?).to_vec();
-    let ps = bytes(&compile(s!("pixel"), s!("ps_4_0"))?).to_vec();
-    let (vs, ps) = CACHE.get_or_init(|| (vs, ps));
-    Ok((vs, ps))
-}
-
-fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
-    let (mut code, mut errors) = (None, None);
-    // SAFETY: the source is passed with its length, and the rest are locals.
-    let done = unsafe {
-        D3DCompile(
-            SHADER.as_ptr().cast(),
-            SHADER.len(),
-            s!("swirl.hlsl"),
-            None,
-            None,
-            entry,
-            target,
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            Some(&mut errors),
-        )
-    };
-    if let Err(err) = done {
-        let why = errors.as_ref().map(|e| String::from_utf8_lossy(bytes(e)));
-        return Err(err).context(why.unwrap_or_default().into_owned());
-    }
-    code.context("no shader code")
-}
-
-fn bytes(blob: &ID3DBlob) -> &[u8] {
-    // SAFETY: the blob owns this many bytes for as long as it is borrowed.
-    unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
 #[cfg(test)]
