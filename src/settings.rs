@@ -266,15 +266,33 @@ pub enum BackgroundStyle {
     Aurora,
     Waves,
     Lanterns,
+    Nebula,
+    Bloom,
+    Ribbons,
+    Spotlights,
 }
 
 impl BackgroundStyle {
-    pub const ALL: [BackgroundStyle; 4] = [
+    pub const ALL: [BackgroundStyle; 8] = [
         BackgroundStyle::Liquid,
         BackgroundStyle::Aurora,
         BackgroundStyle::Waves,
         BackgroundStyle::Lanterns,
+        BackgroundStyle::Nebula,
+        BackgroundStyle::Bloom,
+        BackgroundStyle::Ribbons,
+        BackgroundStyle::Spotlights,
     ];
+
+    /// How much of the screen's resolution it needs, both ways. Soft ones look
+    /// the same stretched from a small image.
+    pub fn detail(self) -> f32 {
+        match self {
+            BackgroundStyle::Ribbons => 1.,
+            BackgroundStyle::Bloom => 0.5,
+            _ => 0.25,
+        }
+    }
 
     /// The one after it, and the first after the last.
     pub fn next(self) -> Self {
@@ -287,6 +305,10 @@ impl BackgroundStyle {
             BackgroundStyle::Aurora => "Aurora",
             BackgroundStyle::Waves => "Waves",
             BackgroundStyle::Lanterns => "Lanterns",
+            BackgroundStyle::Nebula => "Nebula",
+            BackgroundStyle::Bloom => "Bloom",
+            BackgroundStyle::Ribbons => "Ribbons",
+            BackgroundStyle::Spotlights => "Spotlights",
         }
     }
 }

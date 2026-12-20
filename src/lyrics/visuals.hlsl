@@ -44,33 +44,75 @@ float3 tame(float3 light) {
     return light / (1 + dot(light, float3(0.2126, 0.7152, 0.0722)) / 0.27);
 }
 
-// Curtains of light, taller and brighter where the music is loud: bass in the
-// middle, treble toward the sides.
-float3 aurora(float2 p) {
-    float3 sky = to_linear(night.xyz);
-    float3 light = sky * (1.5 - 1.1 * p.y);
-    for (int k = 0; k < 3; k++) {
-        float x = p.x + 0.14 * sin(p.x * 2.1 + p.y * 1.3 + clock(k));
-        float fold = 0.085 * sin(x * (2.3 + 0.6 * k) + clock(k + 1) + k * 2.1)
-            + 0.035 * sin(x * (5.2 + k) - clock(k + 3) + k);
-        float loud = level(saturate(abs(x + 0.18 * sin(clock(k + 2) + k * 2.0)) / aspect * 1.9));
-        float up = 0.34 - 0.21 * k + fold - p.y;
-        float tall = 0.10 + 0.30 * loud;
-        float body = smoothstep(-0.035, 0.055, up) * exp(-max(up, 0) / tall * 1.9);
-        // Rays bunch up where the curtain folds.
-        float along = x + 0.11 * sin(x * 4.7 + clock(k + 2));
-        float rays = 0.56 + 0.26 * sin(along * 17 + clock(k + 4) + k)
-            + 0.18 * sin(along * 41 - clock(k + 1) * 2 + k * 4.0);
-        float3 low = around(0.16 * k + 0.22 * x + 0.02);
-        float3 high = around(0.16 * k + 0.22 * x + 0.36);
-        float3 color = lerp(low, high, saturate(up / (tall * 1.5)));
-        light += color * body * rays * (0.24 + 0.95 * loud);
-        // What shines below the curtain, as if off haze.
-        light += low * 0.045 * exp(-abs(up) * 7) * (0.5 + loud);
-    }
-    return light;
+// Where a clock's hand points. Moving noise about by it never jumps.
+float2 hand(int i) {
+    return float2(cos(clock(i)), sin(clock(i)));
 }
 
+float hash(int2 cell) {
+    uint n = (uint)cell.x * 1597334677u ^ (uint)cell.y * 3812015801u;
+    n = (n ^ (n >> 15)) * 2246822519u;
+    n = (n ^ (n >> 13)) * 3266489917u;
+    return (n ^ (n >> 16)) / 4294967295.0;
+}
+
+// Smooth random hills, from 0 to 1.
+float noise(float2 p) {
+    int2 cell = (int2)floor(p);
+    float2 f = p - floor(p);
+    f = f * f * f * (f * (f * 6 - 15) + 10);
+    return lerp(
+        lerp(hash(cell), hash(cell + int2(1, 0)), f.x),
+        lerp(hash(cell + int2(0, 1)), hash(cell + int2(1, 1)), f.x), f.y);
+}
+
+// And with ever smaller hills on top.
+float clouds(float2 p) {
+    float sum = 0, size = 0.5;
+    for (int i = 0; i < 5; i++) {
+        sum += noise(p) * size;
+        p = float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 2.03 + 17.3;
+        size *= 0.5;
+    }
+    return sum / 0.97;
+}
+
+// Curtains of light hanging in the sky, seen from below: each is a winding line
+// drawn on the sky, stretched upward into rays. The line lights up where its
+// part of the music is loud.
+float3 aurora(float2 p) {
+    static const int STEPS = 64;
+    float3 light = to_linear(night.xyz) * (1.5 - 1.1 * p.y);
+    // How steeply up this pixel looks. Low ones see far away.
+    float up = 0.92 - 0.78 * p.y;
+    float3 sum = 0;
+    for (int i = 0; i < STEPS; i++) {
+        float rise = (i + 0.5) / STEPS;
+        float far = (1 + 1.1 * rise) / up;
+        float across = p.x * far;
+        for (int k = 0; k < 2; k++) {
+            // Folds that slide along the line and bunch it up.
+            float x = across + 0.30 * sin(far * 3.4 + clock(k) + k * 2.0);
+            float line_at = 1.10 + 0.50 * k
+                + 0.24 * sin(x * (1.6 - 0.3 * k) + clock(k + 1) + k * 2.4)
+                + 0.12 * sin(x * (3.7 - 0.7 * k) - clock(k + 3) + k)
+                + 0.035 * sin(x * 8.3 + clock(k + 2) + k * 4.0);
+            float off = (far - line_at) / (0.034 + 0.010 * k);
+            float lit = exp(-off * off);
+            float patch = noise(float2(x * 1.3 + hand(k).x * 0.5, k * 9 + hand(k).y * 0.5));
+            float loud = level(patch);
+            float fine = noise(float2(x * 11 + 0.8 * sin(clock(k + 4)), k * 5 + 3 + hand(5).y * 0.6));
+            // Parts of the line are hardly there at all.
+            float rays = (0.12 + 0.88 * smoothstep(0.22, 0.62, patch)) * (0.45 + 0.9 * fine * fine);
+            // Bright along the hem, then fading, slower where it's loud.
+            float fade = smoothstep(0, 0.04, rise) * exp(-rise * (9.0 - 4.2 * loud - 2.6 * fine))
+                * (1 - smoothstep(0.7, 1, rise));
+            float3 color = around(0.30 * k + 0.10 * x + 0.62 * rise + clock(6) / TAU);
+            sum += color * lit * rays * fade * (0.30 + 1.15 * loud);
+        }
+    }
+    return light + sum * (26.0 / STEPS);
+}
 // Sheets of silk, one behind the other, each swelling with its part of the
 // music: treble at the back, bass in front.
 float3 waves(float2 p) {
@@ -106,9 +148,9 @@ float3 lanterns(float2 p) {
         float size = lights[i].z * (0.9 + 0.28 * loud);
         float far = length(p - lights[i].xy) / size;
         // Big ones are nearer, so softer at the edge.
-        float soft = 0.22 + 1.6 * lights[i].z;
+        float soft = 0.34 + 3.2 * lights[i].z;
         float disc = 1 - smoothstep(1 - soft, 1 + soft, far);
-        disc *= 0.62 + 0.38 * smoothstep(0.3, 0.95, far);
+        disc *= 0.78 + 0.22 * smoothstep(0.2, 0.9, far);
         float halo = exp(-far * far * 0.42);
         float bright = lights[i].w * (0.18 + 0.95 * loud);
         light += glow(spots[i % SPOTS].xyz) * bright * (0.62 * disc + 0.28 * halo);
@@ -116,6 +158,142 @@ float3 lanterns(float2 p) {
     return light;
 }
 
+// Clouds of glowing dust, which shines where its part of the music is loud. The
+// stars are drawn over it at full size: see `paint_stars` in backdrop.rs.
+float3 nebula(float2 p) {
+    float2 q = p * 1.7 + 3;
+    float2 bend = float2(clouds(q + hand(0) * 0.25), clouds(q + 5.2 + hand(1) * 0.25));
+    float2 r = q + 1.5 * (bend - 0.5);
+    float dust = clouds(r * 1.25 + hand(2) * 0.2);
+    float shade = clouds(r * 2.1 + 9.7 + hand(3) * 0.2);
+    float loud = level(saturate(bend.x * 2.2 - 0.6));
+    float thick = smoothstep(0.36, 0.78, dust);
+    float3 color = around(bend.y * 1.3 + 0.25 * dust + clock(4) / TAU);
+    float3 light = to_linear(night.xyz) * 0.8;
+    light += color * thick * (0.16 + 0.75 * loud) * (0.35 + 1.1 * shade);
+    // The densest parts glow from within.
+    light += color * pow(thick, 4) * (0.10 + 0.8 * loud);
+    return light;
+}
+
+// Lay a huge flower's petals over `light`. They sit in rings around `heart`,
+// every ring covering the start of the one outside it, and each ring is as much
+// bigger as the last one was, so it can keep opening forever. `opened` goes from
+// 0 to 1 and starts over without a jump. Petals end around `reach` from the heart.
+float3 blossom(
+    float3 light, float2 p, float2 heart, float count, float tight, float curl,
+    float opened, float hue, float reach
+) {
+    static const int LAYERS = 4;
+    float2 to = p - heart;
+    float out_by = log(length(to) + 1e-4) * tight;
+    float around_by = atan2(to.y, to.x) / TAU * count + curl * out_by;
+    // Every other ring is turned by half a petal, so it repeats after two.
+    float ring = out_by - opened * 2;
+    for (int i = LAYERS - 1; i >= 0; i--) {
+        // From the petals at the back to the ones in front. A petal starts at
+        // its own ring and reaches over the next ones.
+        float start = floor(ring) - (LAYERS - 1 - i);
+        float turned = around_by + 0.5 * fmod(abs(start), 2);
+        float side = turned - floor(turned) - 0.5;
+        // Where the petal is, rather than this pixel, so it has one color.
+        float middle = start + opened * 2;
+        // The last ones shrink back under the others.
+        float grown = 1 - smoothstep(tight * 0.5 + reach, tight * 0.5 + reach + 2, middle);
+        float along = (ring - start) / LAYERS / lerp(0.2, 1, grown);
+        float angle = (floor(turned) + 0.5 - 0.5 * fmod(abs(start), 2) - curl * out_by) / count * TAU;
+        float loud = level(0.5 + 0.5 * sin(angle * 2 + middle * 0.9));
+
+        // Narrow where it starts, then wide, with a round tip.
+        float tip = saturate((along - 0.46) / (0.49 + 0.05 * loud));
+        float wide = lerp(0.26, 0.47, smoothstep(0, 0.55, along)) * pow(saturate(1 - pow(tip, 1.8)), 0.66);
+        float across = abs(side) / max(wide, 1e-3);
+        // It casts a soft shadow on what is under it.
+        float shade = (1 - smoothstep(0.75, 1.55, across)) * smoothstep(1.02, 0.85, along);
+        float shown = smoothstep(0, 0.1, grown);
+        light *= 1 - 0.60 * shade * shown;
+
+        float3 color = around(hue + 0.10 * middle + 0.10 * sin(angle) + 0.13 * along);
+        float bright = 0.05 + 0.95 * pow(smoothstep(0.08, 1.0, along), 1.35);
+        // Faint veins fan out from where it starts.
+        bright *= 1 - 0.13 * (0.5 + 0.5 * cos(across * 15)) * smoothstep(0.95, 0.5, along);
+        // It arches, so it's lightest along the middle and at the very rim.
+        bright *= 1 - 0.42 * across * across;
+        bright += 0.16 * smoothstep(0.55, 0.95, across) * along;
+        float there = (1 - smoothstep(0.76, 1.0, across)) * smoothstep(0.01, 0.06, wide) * shown;
+        light = lerp(light, color * bright * (0.16 + 0.85 * loud), there);
+    }
+    return light;
+}
+
+// Two huge flowers up close, opening slowly. Their hearts are out of view. Every
+// petal lights up with its part of the music.
+float3 bloom(float2 p) {
+    float3 light = to_linear(night.xyz) * 0.8;
+    float2 sway = 0.03 * hand(1);
+    light = blossom(light, p, float2(-0.62 * aspect, -0.74) + sway,
+        19, 4.9, 0.12, clock(0) / TAU, clock(6) / TAU, 9);
+    return blossom(light, p, float2(0.60 * aspect, 0.86) - sway,
+        17, 4.5, -0.15, clock(2) / TAU, clock(6) / TAU + 0.4, -2.6);
+}
+// Bundles of fine glowing threads that twist as they cross the view. They spread
+// out and swing further where the music is loud: bass at the left, treble at the
+// right.
+float3 ribbons(float2 p) {
+    static const int THREADS = 11;
+    float along = p.x / aspect + 0.5;
+    float3 light = to_linear(night.xyz) * (1.25 - 0.9 * abs(p.y));
+    for (int k = 0; k < 3; k++) {
+        float loud = level(saturate(along + 0.10 * sin(clock(k + 4) + k * 2.0)));
+        float swing = 0.07 + 0.13 * loud;
+        float middle = 0.17 * (k - 1)
+            + swing * sin(p.x * (2.0 + 0.5 * k) + clock(k) + k * 2.2)
+            + 0.05 * sin(p.x * 1.2 - clock(k + 2) + k);
+        float twist = p.x * (1.7 + 0.4 * k) - clock(k + 3) + k * 1.3;
+        float3 bundle = 0;
+        for (int j = 0; j < THREADS; j++) {
+            float t = j / (THREADS - 1.0) * 2 - 1;
+            // Turning over, a ribbon looks narrow, then wide again.
+            float y = middle + (0.03 + 0.12 * loud) * t * sin(twist + t * 0.9)
+                + 0.014 * sin(p.x * 5.3 + clock(k + 1) + j * 0.5);
+            float d = abs(p.y - y);
+            float thread = 0.55 * exp(-d * d * 60000) + 0.18 * exp(-d * 75) + 0.07 * exp(-d * 16);
+            bundle += around(0.28 * k + 0.16 * along + 0.07 * t + clock(5) / TAU) * thread
+                * (1 - 0.55 * t * t);
+        }
+        light += bundle * (0.10 + 0.62 * loud);
+    }
+    return light;
+}
+// Rows of stage lights swinging through haze, each with its part of the music.
+float3 spotlights(float2 p) {
+    static const int LAMPS = 13;
+    float3 light = to_linear(night.xyz) * (0.9 + 0.7 * (p.y + 0.5));
+    float haze = 0.55 + 0.9 * clouds(p * float2(1.8, 2.4) + hand(0) * 0.4 + 6);
+    for (int i = 0; i < LAMPS; i++) {
+        // Every other one hangs further back: thinner and dimmer.
+        bool back = i % 2 == 1;
+        float loud = bands[(i * 5) % BANDS].x;
+        float side = (i + 0.5) / LAMPS * 2 - 1;
+        float2 lamp = float2(side * 0.60 * aspect, back ? -0.58 : -0.66);
+        // Neighbors swing apart and cross over again.
+        float lean = -0.30 * side + 0.46 * sin(clock(i % BANDS) + i * 2.4);
+        float2 aim = normalize(float2(lean, 1));
+        float2 to = p - lamp;
+        float along = max(dot(to, aim), 0);
+        float aside = abs(to.x * aim.y - to.y * aim.x);
+        float wide = (0.012 + along * (0.070 + 0.035 * loud)) * (back ? 0.6 : 1);
+        float beam = exp(-pow(aside / wide, 2) * 1.6) * 0.75 + exp(-aside / wide * 2.2) * 0.25;
+        float dim = smoothstep(0, 0.1, along) / (0.45 + 2.0 * along * along);
+        float3 color = around(i / 13.0 * 2);
+        light += color * beam * dim * haze * (0.05 + 0.72 * loud) * (back ? 0.6 : 1);
+        // The lamp itself.
+        light += lerp(color, 1, 0.3) * exp(-dot(to, to) * 700) * (0.1 + 0.9 * loud);
+    }
+    // What lands on the floor.
+    light += around(0.2 * p.x + clock(5) / TAU) * exp(-(0.5 - p.y) * 7) * (0.04 + 0.20 * level(0.1));
+    return light;
+}
 // One background's color, ready for the screen.
 float3 look(int style, float2 at) {
     float2 p = (at / pixels - 0.5) * float2(aspect, 1);
@@ -128,6 +306,14 @@ float3 look(int style, float2 at) {
         light = tame(waves(p));
     } else if (style == 3) {
         light = tame(lanterns(p));
+    } else if (style == 4) {
+        light = tame(nebula(p));
+    } else if (style == 5) {
+        light = tame(bloom(p));
+    } else if (style == 6) {
+        light = tame(ribbons(p));
+    } else if (style == 7) {
+        light = tame(spotlights(p));
     }
     return encode(light);
 }

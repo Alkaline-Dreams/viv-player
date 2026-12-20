@@ -386,6 +386,36 @@ mod tests {
     }
 
     #[test]
+    fn no_style_jumps_when_a_clock_goes_around() {
+        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        // Right before and after each of them does. So close together, nothing
+        // gets far by just moving.
+        const STEP: f64 = 0.001;
+        let clocks: Vec<_> = (0..25_000)
+            .map(|i| Motion::at(f64::from(i) * STEP, 1.6).clocks)
+            .collect();
+        let wraps: Vec<f64> = (0..clocks.len() - 1)
+            .filter(|&i| (0..BANDS).any(|c| clocks[i + 1][c] < clocks[i][c]))
+            .map(|i| i as f64 * STEP)
+            .collect();
+        assert!(wraps.len() >= BANDS);
+        for style in BackgroundStyle::ALL {
+            let scene = Scene::only(style, [0.6; BANDS]);
+            for &t in &wraps {
+                let mut at = |t| {
+                    let motion = Motion::at(t, 1.6);
+                    gpu.draw((64, 40), &spots, &motion, &scene, SHEEN).unwrap()
+                };
+                let (was, is) = (at(t), at(t + STEP));
+                let pairs = was.as_raw().iter().zip(is.as_raw());
+                let most = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(most <= 4, "{style:?} jumps by {most} at {t}");
+            }
+        }
+    }
+
+    #[test]
     fn a_style_starts_from_one_dark_color() {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
         let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();

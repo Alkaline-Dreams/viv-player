@@ -23,7 +23,7 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size,
-    canvas, fill, point, prelude::*, px, rgb, size,
+    Window, canvas, fill, point, prelude::*, px, rgb, size,
 };
 use image::{DynamicImage, Frame, RgbaImage, imageops};
 
@@ -35,15 +35,10 @@ use super::gpu::GpuSwirl;
 /// Size of the swirl image when the processor draws it.
 pub(super) const FIELD_W: u32 = 128;
 pub(super) const FIELD_H: u32 = 80;
-/// And when the graphics card does, unless it's in full screen.
-const GPU_FIELD: (u32, u32) = (512, 320);
-/// Size of the full-screen image, of the screen's own. Stretched from this,
-/// nearly every pixel is within 2 steps of 255 of one drawn at full size. Much
-/// smaller and the thin highlights start to look different.
-const GPU_FULL_SCALE: f32 = 0.25;
-/// Bounds for the full-screen shader's long edge.
-const GPU_FULL_MIN_SIDE: u32 = 512;
-const GPU_FULL_MAX_SIDE: u32 = 1600;
+/// Bounds for the long edge of the one that the graphics card draws. How much
+/// of the screen's own size it is depends on the style.
+const GPU_MIN_SIDE: u32 = 512;
+const GPU_MAX_SIDE: u32 = 2560;
 /// How strongly the liquid catches the light. Only the graphics card draws it.
 #[cfg(windows)]
 pub(super) const SHEEN: f32 = 1.;
@@ -274,6 +269,34 @@ fn fill_spots(colors: &[(Lab, f32)]) -> [Lab; SPOTS] {
     })
 }
 
+/// Reorder the first spots so that each is as much like the ones beside it as
+/// can be, going around, with the main color still first. Neighbors get blended
+/// into each other, and opposite colors would turn gray.
+fn line_up(spots: &mut [Lab; SPOTS]) {
+    fn search(order: &mut [Lab], from: usize, length: f32, best: &mut (f32, Vec<Lab>)) {
+        if length >= best.0 {
+            return;
+        }
+        if from == order.len() {
+            let length = length + order[from - 1].distance(order[0]);
+            if length < best.0 {
+                *best = (length, order.to_vec());
+            }
+            return;
+        }
+        for next in from..order.len() {
+            order.swap(from, next);
+            let step = order[from - 1].distance(order[from]);
+            search(order, from + 1, length + step, best);
+            order.swap(from, next);
+        }
+    }
+    let around = &mut spots[..MAX_COLORS];
+    let mut best = (f32::MAX, around.to_vec());
+    search(around, 1, 0., &mut best);
+    around.copy_from_slice(&best.1);
+}
+
 /// The colors to swirl for one cover.
 #[derive(Clone)]
 pub struct LyricsBackdrop {
@@ -303,8 +326,10 @@ impl LyricsBackdrop {
                 }
             }
         }
+        let mut spots = fill_spots(&colors);
+        line_up(&mut spots);
         Self {
-            spots: fill_spots(&colors),
+            spots,
             key: key & !(1_u64 << 63),
         }
     }
@@ -357,15 +382,19 @@ pub fn tint_of(color: u32) -> u32 {
     Lab::from_rgb([c.r, c.g, c.b]).tint()
 }
 
-/// What's behind the lights in the styles other than liquid: the cover's main
-/// color, nearly black.
+/// What's behind the lights in the styles other than liquid: all of the cover's
+/// colors together, nearly black.
 pub(super) fn night(spots: &[Lab; SPOTS]) -> Lab {
-    let main = spots[0];
-    let scale = 0.45 * (0.1 / main.chroma().max(0.1));
-    Lab {
+    let mean = spots.iter().fold(Lab::default(), |sum, spot| Lab {
         l: 0.17,
-        a: main.a * scale,
-        b: main.b * scale,
+        a: sum.a + spot.a / SPOTS as f32,
+        b: sum.b + spot.b / SPOTS as f32,
+    });
+    let scale = 0.6 * (0.06 / mean.chroma().max(0.06));
+    Lab {
+        a: mean.a * scale,
+        b: mean.b * scale,
+        ..mean
     }
 }
 
@@ -726,9 +755,9 @@ impl LyricsBgState {
     }
 
     /// Move on to the current frame. Returns an image that is no longer shown
-    /// and can be freed. With `full_size`, the number of pixels on screen per
-    /// pixel of the view, the shader renders at higher (capped) resolution.
-    pub fn step(&mut self, playing: bool, full_size: Option<f32>) -> Option<Arc<RenderImage>> {
+    /// and can be freed. `scale` is the number of pixels on screen per pixel of
+    /// the view.
+    pub fn step(&mut self, playing: bool, scale: f32) -> Option<Arc<RenderImage>> {
         let view = self.view.get();
         let aspect = if view.height > px(0.) {
             view.width / view.height
@@ -775,8 +804,11 @@ impl LyricsBgState {
                 }
             })
         });
-        let known = full_size.filter(|_| view.height > px(0.));
-        let size = known.map_or(GPU_FIELD, |scale| pixel_size(view, scale));
+        // While one style changes into another, both get the size that the more
+        // detailed one needs.
+        let from = self.scene.from.filter(|_| self.scene.mix < 1.);
+        let detail = from.map_or(0., BackgroundStyle::detail);
+        let size = pixel_size(view, scale, detail.max(self.scene.style.detail()));
         self.request_image(aspect, size);
         self.show(drawn?)
     }
@@ -851,6 +883,8 @@ impl LyricsBgState {
         let view = self.view.clone();
         let phase = self.phase as f32;
         let orb_share = smoothstep(self.scene.share(BackgroundStyle::Liquid));
+        let stars = smoothstep(self.scene.share(BackgroundStyle::Nebula));
+        let treble = self.scene.bands[BANDS - 1];
         let spots = self.spots();
         let spot_color = |i: usize| -> Hsla {
             let [r, g, b] = spots[i].to_rgb();
@@ -886,7 +920,11 @@ impl LyricsBgState {
                                 bounds.size.height + edge_y * 2.,
                             ),
                         };
+                        let nebula = (stars > 0.).then(|| image.clone());
                         let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
+                        if let Some(nebula) = nebula {
+                            paint_stars(bounds, &nebula, phase, treble, stars, window);
+                        }
                     }
 
                     // Native GPUI analytical GPU Gaussian glow orbs with zero
@@ -1002,15 +1040,73 @@ impl LyricsBgState {
     }
 }
 
-/// Shader render size for full-screen view: [`GPU_FULL_SCALE`] of the screen's
-/// (clamped on the long edge to `[GPU_FULL_MIN_SIDE, GPU_FULL_MAX_SIDE]`) with
-/// aspect ratio preserved.
-fn pixel_size(view: Size<Pixels>, scale: f32) -> (u32, u32) {
+/// Stars to look at behind the dust of the Nebula style.
+const STARS: u32 = 380;
+
+/// Draw the stars over `nebula`, right on the window, so that they're as sharp
+/// as it gets. Each hides where there's dust in front of it. `strength` is how
+/// much of them to show and `treble` how loud that is, both from 0 to 1.
+fn paint_stars(
+    bounds: Bounds<Pixels>,
+    nebula: &RenderImage,
+    phase: f32,
+    treble: f32,
+    strength: f32,
+    window: &mut Window,
+) {
+    let (Some(pixels), size_px) = (nebula.as_bytes(0), nebula.size(0)) else {
+        return;
+    };
+    let (w, h) = (size_px.width.0 as usize, size_px.height.0 as usize);
+    let (view_w, view_h) = (bounds.size.width, bounds.size.height);
+    for star in 0..STARS {
+        // Scattered at random, the same every time.
+        let chance = |salt: u32| {
+            let mut n = star.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
+            n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
+            n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
+            (n ^ (n >> 15)) as f32 / u32::MAX as f32
+        };
+        let (x, y) = (chance(1), chance(2));
+        let at =
+            (((y * h as f32) as usize).min(h - 1) * w + ((x * w as f32) as usize).min(w - 1)) * 4;
+        let dust = pixels[at..at + 3].iter().copied().max().unwrap_or(0);
+        let clear = 1. - smoothstep((f32::from(dust) - 24.) / 70.);
+        // Few are big and bright.
+        let big = chance(3).powi(9);
+        let twinkle = 0.75 + 0.25 * (phase * (1.1 + 2. * chance(4)) + chance(5) * 40.).sin();
+        let alpha = (0.25 + 0.55 * chance(6) + 0.6 * big) * (0.75 + 0.5 * treble);
+        let alpha = (alpha * twinkle * clear * strength).min(1.);
+        if alpha < 0.02 {
+            continue;
+        }
+        let side = px(1.3 + 1.7 * big);
+        let middle = point(bounds.origin.x + view_w * x, bounds.origin.y + view_h * y);
+        let star = Bounds::centered_at(middle, size(side, side));
+        let color = Hsla::from(rgb(if chance(7) < 0.5 { 0xdfe8ff } else { 0xfff1e0 }));
+        let corners = Corners::all(side / 2.);
+        if big > 0.35 {
+            let glow = BoxShadow {
+                color: color.opacity(alpha * 0.45),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(5. + 4. * treble),
+                spread_radius: px(0.5),
+                inset: false,
+            };
+            window.paint_drop_shadows(star, corners, &[glow]);
+        }
+        window.paint_quad(fill(star, color.opacity(alpha)).corner_radii(corners));
+    }
+}
+
+/// How big an image to draw for the view: `detail` of its size on screen, with
+/// the long edge from [`GPU_MIN_SIDE`] to [`GPU_MAX_SIDE`].
+fn pixel_size(view: Size<Pixels>, scale: f32, detail: f32) -> (u32, u32) {
     let w = (f32::from(view.width) * scale).max(1.);
     let h = (f32::from(view.height) * scale).max(1.);
     let long = w.max(h);
-    let target_long = (long * GPU_FULL_SCALE)
-        .clamp(GPU_FULL_MIN_SIDE as f32, GPU_FULL_MAX_SIDE as f32)
+    let target_long = (long * detail)
+        .clamp(GPU_MIN_SIDE as f32, GPU_MAX_SIDE as f32)
         .min(long);
     let ratio = target_long / long;
     (
@@ -1018,7 +1114,6 @@ fn pixel_size(view: Size<Pixels>, scale: f32) -> (u32, u32) {
         (h * ratio).round().max(1.) as u32,
     )
 }
-
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -1171,25 +1266,25 @@ mod tests {
     #[test]
     fn leaving_keeps_only_the_last_image() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, Some(1.));
+        state.step(true, 1.);
         let first = state.image.as_ref().unwrap().id;
         state.show(RgbaImage::new(4, 4));
         let last = state.image.as_ref().unwrap().id;
         assert_eq!(state.pause().unwrap().id, first);
         assert!(state.painter.is_none() && state.pause().is_none());
         // It's still there on returning, rather than a plain one.
-        state.step(true, None);
+        state.step(true, 1.);
         assert_eq!(state.image.as_ref().unwrap().id, last);
     }
 
     #[test]
     fn turned_off_it_frees_everything_and_still_changes_color() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, None);
+        state.step(true, 1.);
         let image = state.image.as_ref().unwrap().id;
         assert!(state.set_liquid(false, 1.) && !state.set_liquid(false, 1.));
-        assert!(state.step(true, None).is_none());
-        assert_eq!(state.step(true, None).unwrap().id, image);
+        assert!(state.step(true, 1.).is_none());
+        assert_eq!(state.step(true, 1.).unwrap().id, image);
         assert!(state.image.is_none() && state.painter.is_none() && !state.moving());
         state.set_backdrop(LyricsBackdrop::from_accent(0x3fbf7f));
         assert!(state.moving());
@@ -1212,13 +1307,13 @@ mod tests {
     #[test]
     fn the_background_thread_keeps_new_images_coming() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, None);
+        state.step(true, 1.);
         let first = state.image.as_ref().unwrap().id;
         let started = Instant::now();
         while state.image.as_ref().unwrap().id == first {
             assert!(started.elapsed() < Duration::from_secs(20), "nothing drawn");
             thread::sleep(Duration::from_millis(5));
-            state.step(true, None);
+            state.step(true, 1.);
         }
         // One that ended is replaced.
         state.painter = Some(Painter {
@@ -1226,21 +1321,23 @@ mod tests {
             images: mpsc::channel().1,
             busy: true,
         });
-        state.step(true, None);
+        state.step(true, 1.);
         assert!(state.painter.as_ref().is_none_or(|p| p.busy));
     }
 
     #[test]
-    fn full_screen_shader_size_is_capped_with_aspect_preserved() {
+    fn image_size_follows_the_screen_and_the_style() {
         // 4K, upright and on its side.
-        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 2.0), (960, 540));
-        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2.0), (540, 960));
+        let wide = size(px(1920.), px(1080.));
+        assert_eq!(pixel_size(wide, 2., 0.25), (960, 540));
+        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2., 0.25), (540, 960));
         // 1080p would be 480 wide, which is below the minimum.
-        assert_eq!(pixel_size(size(px(1920.), px(1080.)), 1.0), (512, 288));
-        // Small views never drop below GPU_FULL_MIN_SIDE (or native if smaller).
-        assert_eq!(pixel_size(size(px(640.), px(400.)), 1.0), (512, 320));
+        assert_eq!(pixel_size(wide, 1., 0.25), (512, 288));
+        assert_eq!(pixel_size(wide, 1., 0.75), (1440, 810));
+        // Never too big, nor bigger than the view.
+        assert_eq!(pixel_size(wide, 2., 1.), (2560, 1440));
+        assert_eq!(pixel_size(size(px(400.), px(300.)), 1., 0.75), (400, 300));
     }
-
     #[test]
     fn styles_fade_into_each_other_one_at_a_time() {
         use BackgroundStyle::{Aurora, Liquid, Waves};
@@ -1260,6 +1357,28 @@ mod tests {
         assert_eq!(state.scene.share(Aurora), 1.);
         state.advance_dt(0.1, true);
         assert_eq!((state.scene.from, state.scene.style), (Some(Aurora), Waves));
+    }
+
+    #[test]
+    fn colors_line_up_with_the_ones_most_like_them() {
+        // Two reds, two blues and two greens, as mixed up as can be.
+        let colors = [
+            [200, 40, 40],
+            [40, 60, 200],
+            [40, 160, 60],
+            [220, 70, 40],
+            [40, 100, 210],
+            [80, 170, 50],
+        ]
+        .map(lab);
+        let mut spots = std::array::from_fn(|i| colors[i % 6]);
+        line_up(&mut spots);
+        assert_eq!(spots[0], colors[0]);
+        let beside = |a: usize, b: usize| {
+            let at = |c: usize| spots[..6].iter().position(|s| *s == colors[c]).unwrap();
+            matches!(at(a).abs_diff(at(b)), 1 | 5)
+        };
+        assert!(beside(0, 3) && beside(1, 4) && beside(2, 5), "{spots:?}");
     }
 
     #[test]

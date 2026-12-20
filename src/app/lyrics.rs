@@ -176,8 +176,8 @@ impl MusicPlayer {
             let style = self.settings.background;
             let bands = self.music_levels(liquid && style != BackgroundStyle::Liquid);
             self.lyrics_bg.set_scene(style, bands);
-            let full_size = self.full_view.open.then(|| window.scale_factor());
-            if let Some(retired) = self.lyrics_bg.step(self.is_playing(), full_size) {
+            let scale = window.scale_factor();
+            if let Some(retired) = self.lyrics_bg.step(self.is_playing(), scale) {
                 let _ = window.drop_image(retired);
             }
         }
