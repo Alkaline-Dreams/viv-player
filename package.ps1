@@ -16,7 +16,10 @@ $stage = "dist\V.IV Player"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe (Join-Path $stage "V.IV Player.exe")
-Copy-Item README.md (Join-Path $stage "README.md")
+Copy-Item packaging\README.txt (Join-Path $stage "README.txt")
+foreach ($file in "LICENSE", "THIRD-PARTY-NOTICES.md") {
+    Copy-Item $file (Join-Path $stage $file)
+}
 
 $zip = "dist\V.IV-Player-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }

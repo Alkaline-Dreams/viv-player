@@ -1,76 +1,121 @@
-# V.IV Player
+<p align="center">
+  <img src="assets/viv-icon.svg" width="128" alt="V.IV Player icon">
+</p>
 
-A music player for Windows, built in Rust with [GPUI](https://www.gpui.rs).
+<h1 align="center">V.IV Player</h1>
+
+<p align="center">
+  A music player for Windows, written in Rust with
+  <a href="https://www.gpui.rs">GPUI</a> and
+  <a href="https://github.com/RustAudio/rodio">rodio</a>.
+</p>
+
+![Playlist page](docs/screenshots/playlist.png)
 
 ## Features
 
-- **Music Library** with watched folders and persistent tag caching (`library.json`) for instant startup
-- Browse by **Songs** (sortable columns), **Albums** (cover grid + disc/tracklist detail), **Artists**, and **Favorites**
-- **Instant multi-word search** across title, artist, album, and year (`Ctrl+F` or `/`)
-- **User Playlists** (covers made from an icon and a color, from album art, or from your own image) & separate **Playback Queue** with live Favorites/Playlist queue sync, drag-and-drop reordering, auto-scroll, and right-click context menus
-- Drag and drop folders or audio files straight from Windows Explorer
-- The playing song is always first in the queue, and shuffle reorders the queue itself. Songs leave it once played, Previous puts it back how it was, and when it runs out it refills from the playlist, favorites or songs you started
-- Shuffle, repeat all or one song, hover seek-time preview, clickable remaining-time readout, and scroll-wheel volume
-- Keyboard and headset media keys, with the song and cover shown in Windows' media controls
-- Synced lyrics (`.lrc` files or embedded `SYLT` / text tags) with a karaoke-style wipe; click any line to jump to it. The **Sync** button sets timing and wipe for one song. Songs without lyrics show their cover, title, artist and album there
-- **Edit tags and cover art**: right-click a song to change any of its tags, add new ones, or set a cover for that song or its whole album. Changes are written to the music files; each is made on a copy and checked before it replaces the original
-- Crossfade between songs, and even volume across loud and quiet ones
-- Settings: watched library folders, remembered queue, lyrics timing and text size, accent color
+- Library of the folders you choose, kept up to date as files change
+- Songs, albums, artists, favorites and search
+- Playlists with custom covers
+- Queue with shuffle, repeat, play next and drag to reorder
+- Gapless playback and crossfade
+- Volume leveling between songs
+- Synced lyrics from `.lrc` files or tags, with per-song timing
+- Full-screen lyrics view
+- Eight GPU-drawn backgrounds colored from the album cover
+- Tag and cover art editing
+- Media keys and Windows media controls
+- MP3, FLAC, AAC/M4A, Ogg Vorbis and WAV
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Songs](docs/screenshots/songs.png) | ![Album](docs/screenshots/album.png) |
+| ![Waves background](docs/screenshots/lyrics-waves.png) | ![Bloom background](docs/screenshots/lyrics-bloom.png) |
+
+![Full screen](docs/screenshots/full-screen.png)
+
+Album: *Polygondwanaland* by King Gizzard & The Lizard Wizard, released free
+for anyone to use.
 
 ## Using it
 
-Unzip anywhere and run `V.IV Player.exe`. Nothing to install.
-On first launch your Windows `Music` folder is indexed automatically; add or remove folders anytime from the sidebar, Settings, or by dragging them into the window.
+Unzip it anywhere and run `V.IV Player.exe`. Nothing needs installing.
+Requires 64-bit Windows 10 or 11.
+
+Settings, the library and the queue are saved in `%APPDATA%\V.IV Player\`,
+with a backup copy of the settings and library in case a file gets damaged.
+
+Lyrics come from the song's tags, or from a `.lrc` or `.txt` file with the
+same name in the same folder.
 
 | Key | Action |
 | --- | --- |
 | Space | Play / pause |
-| Media keys | Play / pause, next, previous, stop (also in the background) |
-| Left / Right | Previous / next track |
-| Shift+Left / Shift+Right | Seek −5s / +5s |
+| Left / Right | Previous / next song |
+| Shift+Left / Shift+Right | Back / forward 5 seconds |
 | Up / Down | Volume |
-| M | Mute / unmute |
-| F | Favorite / unfavorite current track |
-| I | Song info (codec, bitrate, sample rate, tags) |
-| Ctrl+click | Select a song, or deselect it |
-| Shift+click | Select every song from the last one clicked |
-| Ctrl+A | Select the whole list |
-| Ctrl+F or / | Search library |
-| Q | Playback queue |
-| L | Lyrics view |
-| B | Next moving background, on the lyrics page or in full screen |
-| F11 | Full-screen view with the cover, song and lyrics |
-| S / R | Shuffle / repeat off, all or one song |
+| M | Mute |
+| F | Favorite the current song |
+| I | Song info |
+| Ctrl+A | Select all |
+| Ctrl+F or / | Search |
+| Q | Queue |
+| L | Lyrics |
+| B | Next background |
+| F11 | Full screen |
+| S / R | Shuffle / repeat |
+| Alt+Left / Alt+Right | Back / forward between pages |
 | Ctrl+, | Settings |
-| Escape | Leave full screen / clear search / close menu / deselect songs |
+| Escape | Leave full screen, clear search, close a menu or deselect |
 | Ctrl+Q | Quit |
 
-Lyrics are read from the file's tags, or from a `.lrc` / `.txt` file with the same name next to the song.
-
-Settings, the library, the queue and your place in it are saved to `%APPDATA%\V.IV Player\`. Settings and the library keep a backup next to them, used if the file is ever damaged.
-
-## Finding your way around the code
-
-| Path | What's in it |
-| --- | --- |
-| `src/main.rs` | Opens the window and binds the keys |
-| `src/app/` | `MusicPlayer` and what it can do: playback, queue, playlists, library scan |
-| `src/ui/` | Everything drawn on screen, one file per page or dialog |
-| `src/audio/` | Decoding and output, repeat, media keys |
-| `src/lyrics/` | Parsing lyrics, per-song timing, and their animation |
-| `src/tags/` | Reading tags and covers, and writing them back safely |
-| `src/library.rs`, `src/settings.rs` | The library and the settings |
-| `src/storage.rs` | Saving files safely and recovering damaged ones |
 ## Building
+
+Needs [Rust](https://rustup.rs) with the MSVC toolchain on Windows.
 
 ```powershell
 cargo run --release
 ```
 
-That build is quick to repeat after a change. To make the portable zip in `dist\`, which is fully optimized and takes longer:
+To build the portable zip in `dist\` (slower, fully optimized):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
-The app icon is drawn in `assets/viv-icon.svg`; `assets/viv.ico` is rendered from it at 16–256 px.
+Checks:
+
+```powershell
+cargo fmt --check
+```
+
+```powershell
+cargo clippy --all-targets -- -D warnings
+```
+
+```powershell
+cargo test
+```
+
+## Code layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main.rs` | Window setup and key bindings |
+| `src/app/` | Player state: playback, queue, playlists, library scanning |
+| `src/ui/` | Pages, dialogs and controls |
+| `src/audio/` | Output, gapless playback, crossfade, loudness, waveform, media keys |
+| `src/lyrics/` | Lyrics parsing and timing, and the background shaders (`*.hlsl`) |
+| `src/tags/` | Reading and writing tags and covers |
+| `src/library.rs`, `src/settings.rs` | Library and settings |
+| `src/storage.rs` | Safe saving and recovery of damaged files |
+| `assets/` | App icon, interface icons and sounds |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Third-party libraries keep their own licenses; see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
