@@ -97,7 +97,12 @@ impl Render for MusicPlayer {
             NavView::Lyrics | NavView::Albums | NavView::Artists
         );
         let was_bar_visible = self.playing_bar_drawn.replace(false);
-        if shows_playing_bars && self.is_playing() && was_bar_visible {
+        if shows_playing_bars
+            && self.is_playing()
+            && was_bar_visible
+            && !self.dialog_open()
+            && !self.show_settings
+        {
             window.request_animation_frame();
         }
         if self.drag.is_some() && !cx.has_active_drag() {

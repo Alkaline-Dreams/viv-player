@@ -22,7 +22,7 @@ use super::anim::edge_opacity;
 
 /// Width of the soft leading edge, in pixels, and how many bands draw it.
 const FEATHER: f32 = 28.0;
-const FEATHER_BANDS: usize = 7;
+const FEATHER_BANDS: usize = 4;
 /// Longest a line's wipe may take: a short lead-in plus a per-letter
 /// allowance (the user's pace setting; ~0.075s is normal singing speed).
 const CAP_BASE: f32 = 0.4;

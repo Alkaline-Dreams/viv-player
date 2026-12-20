@@ -33,6 +33,7 @@ impl MusicPlayer {
         self.context_menu = None;
         self.info_modal = None;
         self.output_devices = engine::list_output_devices();
+        self.default_music_folder = library::default_music_folder();
         self.open_dropdown = None;
         self.show_settings = true;
         cx.notify();
@@ -71,6 +72,7 @@ impl MusicPlayer {
         let loudness = |s: &Settings| (s.normalize, s.normalize_level);
         let old_loudness = loudness(&self.settings);
         let old_crossfade = self.settings.crossfade_secs;
+        let old_waveform = self.settings.waveform_seekbar;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -87,6 +89,9 @@ impl MusicPlayer {
         }
         if self.settings.crossfade_secs != old_crossfade {
             self.cancel_gapless();
+        }
+        if self.settings.waveform_seekbar && !old_waveform {
+            self.ensure_waveform(cx);
         }
         cx.notify();
     }
@@ -114,8 +119,11 @@ impl MusicPlayer {
             );
 
         // ---- library ----
-        let default_music =
-            library::default_music_folder().filter(|dir| !self.library_store.folders.contains(dir));
+        let default_music = self
+            .default_music_folder
+            .as_ref()
+            .filter(|dir| !self.library_store.folders.contains(*dir))
+            .cloned();
         let library_actions = div()
             .flex()
             .items_center()

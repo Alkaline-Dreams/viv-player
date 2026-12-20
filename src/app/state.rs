@@ -200,6 +200,8 @@ pub(crate) struct ViewCache {
     pub(crate) all_albums: Vec<library::AlbumSummary>,
     pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
     pub(crate) all_artists: Vec<library::ArtistSummary>,
+    /// Cached indices into `all_albums` (sorted oldest-first) for the open ArtistDetail page.
+    pub(crate) artist_albums: Option<(String, Vec<usize>)>,
     pub(crate) playlist: Option<PlaylistViewCache>,
     /// Up to 4 distinct album-art thumbnails per playlist (indexed by `pl_ix`)
     /// for O(1) rendering of 2x2 collage covers in the sidebar and header.
@@ -222,6 +224,7 @@ impl Default for ViewCache {
             all_albums: Vec::new(),
             filtered_artists: None,
             all_artists: Vec::new(),
+            artist_albums: None,
             playlist: None,
             playlist_grid_thumbs: Vec::new(),
         }

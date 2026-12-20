@@ -371,7 +371,10 @@ impl TrackMeta {
 /// Blocking: read this on a background thread.
 pub fn read(path: &Path) -> TrackMeta {
     let mut meta = TrackMeta::default();
-    let tagged = lofty::read_from_path(path).ok();
+    let tagged = Probe::open(path)
+        .ok()
+        .map(|p| p.options(ParseOptions::new().read_properties(false)))
+        .and_then(|p| p.read().ok());
     meta.lyrics = lyrics::load(path, tagged.as_ref());
 
     if let Some(file) = &tagged

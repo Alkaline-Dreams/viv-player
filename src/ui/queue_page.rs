@@ -28,15 +28,17 @@ impl MusicPlayer {
         }
 
         let can_reorder = self.search_query.trim().is_empty();
-        let visible_indices = self.visible_queue_indices();
+        // Avoid allocating a `(0..tracks.len())` Vec every frame when unfiltered.
+        let visible_indices: Option<Vec<usize>> =
+            (!can_reorder).then(|| self.visible_queue_indices());
+        let row_count = visible_indices.as_ref().map_or(self.tracks.len(), Vec::len);
 
-        if visible_indices.is_empty() {
+        if row_count == 0 {
             return self.no_matches("songs in the queue");
         }
 
         let num_width = number_width(self.tracks.len());
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
-        let row_count = visible_indices.len();
         let selected_count = self.selected_count();
 
         let show_album = self.table_overhang() == 0.;
@@ -46,7 +48,7 @@ impl MusicPlayer {
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
                     .map(|vis_ix| {
-                        let ix = visible_indices[vis_ix];
+                        let ix = visible_indices.as_ref().map_or(vis_ix, |v| v[vis_ix]);
                         let track = &this.tracks[ix];
                         let is_current = this.current == Some(ix);
                         let in_library = this.library_by_path.get(&track.path);

@@ -127,7 +127,16 @@ impl MusicPlayer {
             save_in_background(self, |this| &mut this.saved_queue, queue, cx);
         }
         if let Some(position) = self.position_snapshot() {
-            save_in_background(self, |this| &mut this.saved_position, position, cx);
+            let due = match &self.saved_position.value {
+                None => true,
+                Some(prev) => {
+                    prev.song != position.song
+                        || prev.position_ms.abs_diff(position.position_ms) >= 5_000
+                }
+            };
+            if due {
+                save_in_background(self, |this| &mut this.saved_position, position, cx);
+            }
         }
 
         if self.library_dirty && self.scanning_library == 0 && !self.saving_library {

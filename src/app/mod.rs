@@ -204,10 +204,14 @@ pub(crate) struct MusicPlayer {
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
     pub(crate) output_devices: Vec<String>,
+    /// Cached OS Music folder check, refreshed when opening Settings (avoids per-frame `stat`).
+    pub(crate) default_music_folder: Option<PathBuf>,
     /// The id of the dropdown that is open.
     pub(crate) open_dropdown: Option<&'static str>,
     /// Extracted amplitude envelope for the playing track (`(track_id, waveform)`).
     pub(crate) waveform: Option<(u64, crate::audio::waveform::Waveform)>,
+    /// Track id whose waveform is currently being decoded off-thread.
+    pub(crate) waveform_loading: Option<u64>,
     /// Watches library folders for added/removed/changed files.
     pub(crate) folder_watcher: watcher::FolderWatcher,
 }
@@ -421,8 +425,10 @@ impl MusicPlayer {
             playing_bar_drawn: std::cell::Cell::new(false),
             gapless_preparing: None,
             output_devices: Vec::new(),
+            default_music_folder: None,
             open_dropdown: None,
             waveform: None,
+            waveform_loading: None,
             folder_watcher: watcher::FolderWatcher::default(),
         };
         if let Some(engine) = &player.engine {

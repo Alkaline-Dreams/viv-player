@@ -146,20 +146,19 @@ impl MusicPlayer {
             .filter(|&ix| library::matches_query(&self.library_tracks[ix], &self.search_query))
             .collect();
 
-        // This artist's albums, oldest first, shown under the header.
-        let mut artist_albums: Vec<&library::AlbumSummary> = self
+        // This artist's albums, oldest first, precomputed in ViewCache.
+        let artist_albums: Vec<&library::AlbumSummary> = self
             .view_cache
-            .all_albums
-            .iter()
-            .filter(|alb| {
-                alb.artist.to_lowercase() == key
-                    || alb
-                        .track_indices
-                        .iter()
-                        .any(|&ix| library::artist_key_for(&self.library_tracks[ix]) == key)
+            .artist_albums
+            .as_ref()
+            .filter(|(k, _)| k == &key)
+            .map(|(_, indices)| {
+                indices
+                    .iter()
+                    .filter_map(|&ix| self.view_cache.all_albums.get(ix))
+                    .collect()
             })
-            .collect();
-        artist_albums.sort_by(|a, b| a.year.cmp(&b.year).then_with(|| a.title.cmp(&b.title)));
+            .unwrap_or_default();
 
         let facts = div().text_sm().text_color(rgb(MUTED)).child(format!(
             "{}, {}, {}",

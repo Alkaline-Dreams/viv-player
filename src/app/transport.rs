@@ -431,21 +431,44 @@ impl MusicPlayer {
         })
         .detach();
 
-        // Extract waveform peaks independently so cover art and lyrics appear
-        // immediately without waiting for audio decoding.
+        if self.settings.waveform_seekbar || self.lyrics_editor.is_some() {
+            self.ensure_waveform(cx);
+        }
+    }
+
+    /// Extract the playing track's waveform envelope off-thread on demand
+    /// (only when the waveform seek bar or Lyrics Editor actually needs it).
+    pub(crate) fn ensure_waveform(&mut self, cx: &mut Context<Self>) {
+        let Some((track_id, path)) = self
+            .current
+            .and_then(|c| self.tracks.get(c))
+            .map(|t| (t.id, t.path.clone()))
+        else {
+            return;
+        };
+        if self
+            .waveform
+            .as_ref()
+            .is_some_and(|(id, _)| *id == track_id)
+            || self.waveform_loading == Some(track_id)
+        {
+            return;
+        }
+        self.waveform_loading = Some(track_id);
         let wf_task = cx
             .background_executor()
             .spawn(async move { waveform::extract(&path) });
         cx.spawn(async move |this, cx| {
-            let Some(wf) = wf_task.await else {
-                return;
-            };
+            let wf = wf_task.await;
             this.update(cx, |this, cx| {
+                if this.waveform_loading == Some(track_id) {
+                    this.waveform_loading = None;
+                }
                 let still_current = this
                     .current
                     .and_then(|c| this.tracks.get(c))
                     .is_some_and(|t| t.id == track_id);
-                if still_current {
+                if still_current && let Some(wf) = wf {
                     this.waveform = Some((track_id, wf));
                     cx.notify();
                 }

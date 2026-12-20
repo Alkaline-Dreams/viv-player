@@ -10,8 +10,9 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, Corners, Div, ElementId, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    Window, canvas, div, fill, point, prelude::*, px, relative, rgb, size,
+    MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollStrategy, SharedString,
+    Stateful, UniformListScrollHandle, Window, canvas, div, fill, point, prelude::*, px, relative,
+    rgb, size, uniform_list,
 };
 
 use crate::{
@@ -47,8 +48,8 @@ pub(crate) struct EditableLyric {
 pub(crate) struct LyricsEditor {
     pub(crate) track_id: u64,
     pub(crate) path: PathBuf,
-    pub(crate) title: SharedString,
-    pub(crate) artist: Option<SharedString>,
+    pub(crate) subtitle: SharedString,
+    pub(crate) save_hint: SharedString,
     pub(crate) lines: Vec<EditableLyric>,
     pub(crate) selected: usize,
     pub(crate) editing: Option<(usize, TextEdit, Rc<RefCell<FieldLayout>>)>,
@@ -57,6 +58,7 @@ pub(crate) struct LyricsEditor {
     pub(crate) view_start: f32,
     pub(crate) wave_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) hover_frac: Option<f32>,
+    pub(crate) list_scroll: UniformListScrollHandle,
     pub(crate) scroll: SmoothScroll,
     pub(crate) dirty: bool,
     pub(crate) error: Option<SharedString>,
@@ -147,6 +149,7 @@ impl MusicPlayer {
         self.info_modal = None;
         self.lyrics_sync_open = false;
         window.focus(&self.focus_handle, cx);
+        self.ensure_waveform(cx);
 
         let lines: Vec<EditableLyric> = match self.lyrics() {
             Some(Lyrics::Synced(synced)) if !synced.is_empty() => synced
@@ -169,11 +172,23 @@ impl MusicPlayer {
             }],
         };
 
+        let lrc_name = track
+            .path
+            .with_extension("lrc")
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "lyrics.lrc".into());
+        let subtitle: SharedString = match &track.artist {
+            Some(a) => format!("{} — {a}", track.title).into(),
+            None => track.title,
+        };
+        let list_scroll = UniformListScrollHandle::new();
+        let scroll = SmoothScroll::new(list_scroll.0.borrow().base_handle.clone());
         self.lyrics_editor = Some(LyricsEditor {
             track_id: track.id,
             path: track.path,
-            title: track.title,
-            artist: track.artist,
+            subtitle,
+            save_hint: format!("Saves to {lrc_name}").into(),
             lines,
             selected: 0,
             editing: None,
@@ -181,7 +196,8 @@ impl MusicPlayer {
             view_start: 0.,
             wave_bounds: Rc::new(Cell::new(Bounds::default())),
             hover_frac: None,
-            scroll: SmoothScroll::new(ScrollHandle::new()),
+            list_scroll,
+            scroll,
             dirty: false,
             error: None,
         });
@@ -249,6 +265,9 @@ impl MusicPlayer {
             ed.dirty = true;
             if ed.selected + 1 < ed.lines.len() {
                 ed.selected += 1;
+                ed.list_scroll
+                    .scroll_to_item(ed.selected, ScrollStrategy::Nearest);
+                ed.scroll.sync();
             }
         }
         cx.notify();
@@ -557,18 +576,10 @@ impl MusicPlayer {
     pub(crate) fn render_lyrics_editor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ed = self.lyrics_editor.as_ref()?;
 
+        let line_count = ed.lines.len();
         let rows_list = div()
-            .id("le-lines")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&ed.scroll.handle)
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                if let Some(ed) = &mut this.lyrics_editor {
-                    ed.scroll.on_scroll(ev.delta.precise());
-                    cx.notify();
-                }
-            }))
             .rounded(px(CORNER))
             .bg(rgb(BG))
             .border_1()
@@ -576,24 +587,35 @@ impl MusicPlayer {
             .p_1()
             .flex()
             .flex_col()
-            .gap_0p5()
-            .children(
-                ed.lines
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, line)| self.render_lyric_line(ed, ix, line, cx)),
+            .child(
+                uniform_list(
+                    "le-lines",
+                    line_count,
+                    cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                        let Some(ed) = &this.lyrics_editor else {
+                            return Vec::new();
+                        };
+                        range
+                            .filter_map(|ix| {
+                                ed.lines
+                                    .get(ix)
+                                    .map(|line| this.render_lyric_line(ed, ix, line, cx))
+                            })
+                            .collect()
+                    }),
+                )
+                .flex_1()
+                .track_scroll(&ed.list_scroll)
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    if let Some(ed) = &mut this.lyrics_editor {
+                        ed.scroll.on_scroll(ev.delta.precise());
+                        cx.notify();
+                    }
+                })),
             );
 
-        let lrc_name = ed
-            .path
-            .with_extension("lrc")
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "lyrics.lrc".into());
-        let subtitle: SharedString = match &ed.artist {
-            Some(a) => format!("{} — {a}", ed.title).into(),
-            None => ed.title.clone(),
-        };
+        let subtitle = ed.subtitle.clone();
+        let save_hint = ed.save_hint.clone();
 
         let finish_edit = |this: &mut Self, cx: &mut Context<Self>| {
             if this.active_input == Some(ActiveInput::LyricLine) {
@@ -659,11 +681,7 @@ impl MusicPlayer {
                             } else {
                                 rgb(MUTED)
                             })
-                            .child(
-                                ed.error
-                                    .clone()
-                                    .unwrap_or_else(|| format!("Saves to {lrc_name}").into()),
-                            ),
+                            .child(ed.error.clone().unwrap_or(save_hint)),
                     )
                     .child(
                         div()
@@ -966,11 +984,12 @@ impl MusicPlayer {
 
         div()
             .id(("le-row", ix))
+            .w_full()
+            .h(px(scaled(32.)))
             .flex()
             .items_center()
             .gap_2()
             .px_2()
-            .py_1()
             .rounded(px(CORNER))
             .map(|d| {
                 if is_sel {
@@ -1148,8 +1167,8 @@ impl WaveView {
         ));
 
         if let Some(wf) = &self.waveform {
-            let step = 3.0_f32;
-            let bar_w = 2.0_f32;
+            let step = 4.0_f32;
+            let bar_w = 2.5_f32;
             let count = ((w / step).floor() as usize).max(1);
             let played_peak = Hsla::from(rgb(p.accent)).opacity(0.45);
             let played_rms: Hsla = rgb(p.accent).into();
@@ -1178,16 +1197,18 @@ impl WaveView {
                     )
                     .corner_radii(Corners::all(px(1.))),
                 );
-                window.paint_quad(
-                    fill(
-                        Bounds::new(
-                            point(px(bx), px(mid_y - rms_h * 0.5)),
-                            size(px(bar_w), px(rms_h)),
-                        ),
-                        r_col,
-                    )
-                    .corner_radii(Corners::all(px(1.))),
-                );
+                if rms_h > 2.5 && peak_h - rms_h > 1.0 {
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(px(bx), px(mid_y - rms_h * 0.5)),
+                                size(px(bar_w), px(rms_h)),
+                            ),
+                            r_col,
+                        )
+                        .corner_radii(Corners::all(px(1.))),
+                    );
+                }
             }
         }
 

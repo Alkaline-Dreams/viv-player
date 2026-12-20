@@ -87,6 +87,7 @@ impl MusicPlayer {
                 self.view_cache.all_albums = library::group_albums(&self.library_tracks, "");
                 self.view_cache.albums_dirty = false;
                 self.view_cache.albums_filter_dirty = true;
+                self.view_cache.artist_albums = None;
             }
             if self.view_cache.albums_filter_dirty {
                 self.view_cache.filtered_albums = (!self.search_query.trim().is_empty())
@@ -105,6 +106,37 @@ impl MusicPlayer {
                 self.view_cache.filtered_artists = (!self.search_query.trim().is_empty())
                     .then(|| library::group_artists(&self.library_tracks, &self.search_query));
                 self.view_cache.artists_filter_dirty = false;
+            }
+        }
+
+        if let NavView::ArtistDetail(key) = &self.nav {
+            let needs_rebuild = self
+                .view_cache
+                .artist_albums
+                .as_ref()
+                .is_none_or(|(k, _)| k != key);
+            if needs_rebuild {
+                let mut indices: Vec<usize> = self
+                    .view_cache
+                    .all_albums
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, alb)| {
+                        alb.artist.to_lowercase() == *key
+                            || alb.track_indices.iter().any(|&ix| {
+                                library::artist_key_for(&self.library_tracks[ix]) == *key
+                            })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                indices.sort_by(|&a, &b| {
+                    let (aa, ab) = (
+                        &self.view_cache.all_albums[a],
+                        &self.view_cache.all_albums[b],
+                    );
+                    aa.year.cmp(&ab.year).then_with(|| aa.title.cmp(&ab.title))
+                });
+                self.view_cache.artist_albums = Some((key.clone(), indices));
             }
         }
 

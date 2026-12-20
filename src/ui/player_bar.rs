@@ -133,8 +133,8 @@ impl MusicPlayer {
                             if w <= 2. || h <= 2. {
                                 return;
                             }
-                            let step = 3.0_f32;
-                            let bar_w = 2.0_f32;
+                            let step = 4.0_f32;
+                            let bar_w = 2.5_f32;
                             let count = ((w / step).floor() as usize).max(1);
                             let max_h = (h - 4.).max(4.);
                             let mid_y = f32::from(bounds.origin.y) + h * 0.5;

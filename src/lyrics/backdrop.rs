@@ -121,10 +121,18 @@ impl Lab {
         self.a.hypot(self.b)
     }
 
+    /// Squared perceptual distance in Oklab (avoids `sqrt` in hot loops).
+    #[inline]
+    fn distance_sq(self, other: Self) -> f32 {
+        let l = (self.l - other.l) * 0.5;
+        let a = self.a - other.a;
+        let b = self.b - other.b;
+        l * l + a * a + b * b
+    }
+
     /// How different two colors look, minding hue more than brightness.
     fn distance(self, other: Self) -> f32 {
-        let l = (self.l - other.l) * 0.5;
-        (l * l + (self.a - other.a).powi(2) + (self.b - other.b).powi(2)).sqrt()
+        self.distance_sq(other).sqrt()
     }
 
     fn mix(self, other: Self, t: f32) -> Self {
@@ -176,10 +184,14 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     let total = pixels.len() as f32;
     // How much of the cover looks like each pixel. Colorful parts count for
     // more than black, white and gray ones.
+    const SAME_SQ: f32 = SAME * SAME;
     let scores: Vec<(f32, f32)> = pixels
         .iter()
         .map(|p| {
-            let alike = pixels.iter().filter(|q| p.distance(**q) < SAME).count();
+            let alike = pixels
+                .iter()
+                .filter(|q| p.distance_sq(**q) < SAME_SQ)
+                .count();
             let share = alike as f32 / total;
             (share, share.sqrt() * (0.06 + p.chroma()))
         })
