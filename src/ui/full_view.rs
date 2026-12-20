@@ -28,7 +28,7 @@ impl MusicPlayer {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(self.lyrics_bg.render())
+            .child(self.lyrics_bg.place(true))
             .child(self.render_full_content(window, cx))
             .when(pointer > 0., |d| {
                 d.child(

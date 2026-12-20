@@ -28,7 +28,7 @@ use crate::{
     },
     app::MusicPlayer,
     settings::{Settings, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH},
-    ui::{icons::Assets, playing_bars::Shell},
+    ui::{icons::Assets, layers::Shell},
 };
 
 pub(crate) const APP_NAME: &str = "V.IV Player";

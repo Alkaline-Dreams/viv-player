@@ -314,7 +314,8 @@ impl Render for MusicPlayer {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
+            // The window's color is under it all, with the lyrics' background:
+            // see `ui::layers`.
             .text_color(rgb(TEXT))
             .map(|d| {
                 if self.full_view.open {
@@ -335,12 +336,9 @@ impl Render for MusicPlayer {
                                 .flex()
                                 .flex_col()
                                 .map(|d| {
-                                    if self.nav == NavView::Lyrics {
-                                        d.child(self.lyrics_bg.render())
-                                    } else {
-                                        d.child(self.lyrics_bg.measure())
-                                            .child(self.render_page_wash())
-                                    }
+                                    let lyrics = self.nav == NavView::Lyrics;
+                                    d.child(self.lyrics_bg.place(lyrics))
+                                        .when(!lyrics, |d| d.child(self.render_page_wash()))
                                 })
                                 .child(self.render_topbar(cx))
                                 .child(self.render_main_view(window, cx)),

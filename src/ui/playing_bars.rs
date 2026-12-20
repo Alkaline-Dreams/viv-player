@@ -1,6 +1,7 @@
 //! The bars that move beside the playing song. They're drawn over the rest of
 //! the window, in a view of their own, so that moving them redraws nothing
-//! else: the rest of the window is reused as it was last drawn.
+//! else: the rest of the window is reused as it was last drawn. See
+//! [`super::layers`].
 
 use std::{
     cell::RefCell,
@@ -9,12 +10,10 @@ use std::{
 };
 
 use gpui::{
-    Bounds, ContentMask, Context, Entity, Pixels, StyleRefinement, Window, canvas, div, fill,
-    point, prelude::*, px, size,
+    Bounds, ContentMask, Context, Pixels, Window, canvas, fill, point, prelude::*, px, size,
 };
 
 use crate::{
-    app::MusicPlayer,
     theme::{lerp, with_alpha},
     ui::widgets::eq_bar_level,
 };
@@ -120,33 +119,5 @@ impl Render for PlayingBars {
         .absolute()
         .inset_0()
         .size_full()
-    }
-}
-
-/// The window's view: the player, kept as it was last drawn until it changes,
-/// and the bars over it.
-pub(crate) struct Shell {
-    player: Entity<MusicPlayer>,
-    bars: Entity<PlayingBars>,
-}
-
-impl Shell {
-    pub(crate) fn new(player: Entity<MusicPlayer>, cx: &mut Context<Self>) -> Self {
-        let spot = player.read(cx).playing_bars.clone();
-        let bars = cx.new(|cx| PlayingBars::new(spot, cx));
-        Self { player, bars }
-    }
-}
-
-impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut fill_window = StyleRefinement::default();
-        fill_window.size.width = Some(gpui::relative(1.).into());
-        fill_window.size.height = Some(gpui::relative(1.).into());
-        div()
-            .relative()
-            .size_full()
-            .child(self.player.clone().cached(fill_window))
-            .child(self.bars.clone())
     }
 }

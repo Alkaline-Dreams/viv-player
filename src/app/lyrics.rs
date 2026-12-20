@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Pixels, Point, Size, Window};
+use gpui::{Context, Pixels, Point, Size, WeakEntity, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
@@ -157,7 +157,10 @@ impl MusicPlayer {
         ))
     }
 
-    pub(crate) fn step_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Move the background on, when it's time for its next frame. Called as
+    /// it's drawn, under the rest of the window, which needn't be drawn again
+    /// for it.
+    pub(crate) fn step_backdrop(&mut self, window: &mut Window) {
         if !self.lyrics_showing() {
             if let Some(image) = self.lyrics_bg.pause() {
                 let _ = window.drop_image(image);
@@ -180,6 +183,20 @@ impl MusicPlayer {
             if let Some(retired) = self.lyrics_bg.step(self.is_playing(), scale) {
                 let _ = window.drop_image(retired);
             }
+        }
+    }
+
+    /// Have the background drawn again, without the rest of the window.
+    fn redraw_backdrop(&self, cx: &mut Context<Self>) {
+        match self.backdrop_layer.as_ref().and_then(WeakEntity::upgrade) {
+            Some(layer) => layer.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
+    }
+
+    pub(crate) fn step_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.lyrics_showing() {
+            return;
         }
         if self.is_playing() {
             self.update_lyric_line();
@@ -254,12 +271,14 @@ impl MusicPlayer {
                     this.update_lyric_line();
                 }
                 let background = this.lyrics_bg.moving();
-                if this.lyrics_moving()
-                    || this.lyrics_frame != this.lyrics_frame_now()
-                    || background && this.liquid_pacer.due(Instant::now())
-                {
+                if this.lyrics_moving() || this.lyrics_frame != this.lyrics_frame_now() {
                     cx.notify();
-                } else if background || this.is_playing() || this.full_view.open {
+                    return;
+                }
+                if background && this.liquid_pacer.due(Instant::now()) {
+                    this.redraw_backdrop(cx);
+                }
+                if background || this.is_playing() || this.full_view.open {
                     this.await_lyrics_frame(window, cx);
                 }
             })

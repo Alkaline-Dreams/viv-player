@@ -678,6 +678,8 @@ pub struct LyricsBgState {
     painter: Option<Painter>,
     /// How big the view was when last drawn.
     view: Rc<Cell<Size<Pixels>>>,
+    /// Where in the window to draw it, while it's on screen.
+    area: Rc<Cell<Option<Bounds<Pixels>>>>,
     image: Option<Arc<RenderImage>>,
     /// The image before that, kept until the new one is on screen.
     retired: Option<Arc<RenderImage>>,
@@ -700,6 +702,7 @@ impl LyricsBgState {
             // Started now, so that the graphics device is ready before it's needed.
             painter: Some(Painter::start()),
             view: Rc::default(),
+            area: Rc::default(),
             image: None,
             retired: None,
         }
@@ -881,21 +884,30 @@ impl LyricsBgState {
         self.view.get()
     }
 
-    /// Invisible, to fill the area of the page while another one is open. Tells
-    /// how big the view is going to be, so that its first frame is laid out
-    /// right.
-    pub fn measure(&self) -> AnyElement {
-        let view = self.view.clone();
-        canvas(move |bounds, _, _| view.set(bounds.size), |_, (), _, _| {})
-            .absolute()
-            .size_full()
-            .into_any_element()
+    /// Invisible, to fill the area the background is for. Tells how big the
+    /// view is, so that even its first frame is laid out right, and while it's
+    /// `shown`, where [`Self::render`] is to draw it. That's known once the
+    /// window is laid out, before anything is drawn.
+    pub fn place(&self, shown: bool) -> AnyElement {
+        let (view, area) = (self.view.clone(), self.area.clone());
+        canvas(
+            move |bounds, _, _| {
+                view.set(bounds.size);
+                area.set(shown.then_some(bounds));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 
-    /// The background, to place behind the lyrics: the capped HLSL image
-    /// stretched smoothly by the GPU. The liquid is layered with native
-    /// analytical GPU Gaussian glow orbs for depth.
+    /// The background, to go under the whole window, drawn where
+    /// [`Self::place`] says: the capped HLSL image stretched smoothly by the
+    /// GPU. The liquid is layered with native analytical GPU Gaussian glow orbs
+    /// for depth.
     pub fn render(&self) -> AnyElement {
+        let area = self.area.clone();
         let image = self.image.clone();
         let view = self.view.clone();
         let phase = self.phase as f32;
@@ -912,7 +924,10 @@ impl LyricsBgState {
         let plain = (!self.liquid).then(|| spot_color(0));
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |_, _, window, _| {
+                let Some(bounds) = area.get() else {
+                    return;
+                };
                 view.set(bounds.size);
                 let w = f32::from(bounds.size.width);
                 let h = f32::from(bounds.size.height);

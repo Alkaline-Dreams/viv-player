@@ -9,6 +9,7 @@ pub mod crop_editor;
 pub mod decoded_images;
 pub mod full_view;
 pub mod icons;
+pub mod layers;
 pub mod lyrics_editor;
 mod lyrics_sync;
 mod lyrics_view;

@@ -182,6 +182,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) decoded_images: DecodedImages,
     /// The moving background of the Lyrics view.
     pub(crate) lyrics_bg: LyricsBgState,
+    /// What draws [`Self::lyrics_bg`], under the rest of the window.
+    pub(crate) backdrop_layer: Option<gpui::WeakEntity<crate::ui::layers::BackdropLayer>>,
     pub(crate) spectrum: Spectrum,
     pub(crate) liquid_pacer: FramePacer,
     pub(crate) lyrics_frame: lyrics::LyricsFrame,
@@ -416,6 +418,7 @@ impl MusicPlayer {
             rename_layout: Default::default(),
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
+            backdrop_layer: None,
             spectrum: Spectrum::default(),
             liquid_pacer: FramePacer::default(),
             lyrics_frame: lyrics::LyricsFrame::default(),
