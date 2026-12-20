@@ -1,10 +1,7 @@
 //! The Settings panel: a card over a dimmed window. Changes apply at once;
 //! the player saves them to disk on its next tick.
 
-use gpui::{
-    AnyElement, Context, Div, Hsla, MouseButton, SharedString, Stateful, deferred, div, prelude::*,
-    px, relative, rgb,
-};
+use gpui::{AnyElement, Context, Div, Hsla, Stateful, div, prelude::*, px, relative, rgb};
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
@@ -14,35 +11,22 @@ use crate::{
     settings::{
         self, Accent, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
         LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
-        PACE_MIN, Settings, palette,
+        PACE_MIN, Settings,
     },
-    theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled,
-        with_alpha,
+    theme::{BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, TEXT, scaled, with_alpha},
+    ui::{
+        color_picker::ColorPickerTarget,
+        controls::{
+            dialog, dialog_backdrop, dialog_card, pill, progress_bar, row, row_with_note, section,
+            stepper, toggle,
+        },
     },
-    ui::color_picker::ColorPickerTarget,
 };
 
 /// Each Slower/Faster click changes the karaoke pace by this factor.
 pub(crate) const PACE_FACTOR: f32 = 1.12;
 
 const DEFAULT_DEVICE: &str = "System default";
-
-/// The settings picked from a dropdown.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dropdown {
-    Loudness,
-    OutputDevice,
-}
-
-impl Dropdown {
-    fn id(self) -> &'static str {
-        match self {
-            Dropdown::Loudness => "loudness-dropdown",
-            Dropdown::OutputDevice => "audio-dev-dropdown",
-        }
-    }
-}
 
 impl MusicPlayer {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -210,7 +194,7 @@ impl MusicPlayer {
         let levels = std::iter::once(None).chain(LoudnessLevel::ALL.map(Some));
         let label = |choice: Option<LoudnessLevel>| choice.map_or("Off", LoudnessLevel::label);
         let normalize = self.render_dropdown(
-            Dropdown::Loudness,
+            "loudness-dropdown",
             label(level),
             levels.map(|choice| (label(choice), choice == level, choice)),
             |this, &choice, cx| {
@@ -222,6 +206,7 @@ impl MusicPlayer {
                     cx,
                 );
             },
+            |_| {},
             cx,
         );
         let song_volumes = s.normalize.then(|| {
@@ -240,7 +225,7 @@ impl MusicPlayer {
                 .child(row_with_note("Song volumes", note, button))
                 .children(progress.map(|(done, total)| progress_bar(done, total)))
         });
-        let crossfade = stepper(
+        let crossfade = setting_stepper(
             ("crossfade-shorter", |s: &mut Settings| {
                 s.crossfade_secs = (s.crossfade_secs - CROSSFADE_STEP).max(0.);
             }),
@@ -259,19 +244,20 @@ impl MusicPlayer {
         let device = s.output_device.as_deref();
         let devices = std::iter::once(None).chain(self.output_devices.iter().cloned().map(Some));
         let device_dropdown = self.render_dropdown(
-            Dropdown::OutputDevice,
+            "audio-dev-dropdown",
             device.unwrap_or(DEFAULT_DEVICE).to_string(),
             devices.map(|choice| {
                 let label = choice.as_deref().unwrap_or(DEFAULT_DEVICE).to_string();
                 (label, choice.as_deref() == device, choice)
             }),
             |this, choice, cx| this.switch_output_device(choice.clone(), cx),
+            |this| this.output_devices = engine::list_output_devices(),
             cx,
         );
         // ---- lyrics ----
         let karaoke = toggle("karaoke", s.karaoke)
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.karaoke = !s.karaoke, cx)));
-        let pace = stepper(
+        let pace = setting_stepper(
             ("pace-slower", |s: &mut Settings| {
                 s.karaoke_pace = (s.karaoke_pace * PACE_FACTOR).min(PACE_MAX);
             }),
@@ -282,7 +268,7 @@ impl MusicPlayer {
             s.karaoke,
             cx,
         );
-        let offset = stepper(
+        let offset = setting_stepper(
             ("offset-later", |s: &mut Settings| {
                 s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS);
             }),
@@ -305,7 +291,7 @@ impl MusicPlayer {
         // ---- liquid background ----
         let liquid = toggle("liquid", s.liquid)
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.liquid = !s.liquid, cx)));
-        let liquid_speed = stepper(
+        let liquid_speed = setting_stepper(
             ("liquid-slower", |s: &mut Settings| {
                 s.liquid_speed = (s.liquid_speed - LIQUID_SPEED_STEP).max(LIQUID_SPEED_MIN);
             }),
@@ -413,9 +399,7 @@ impl MusicPlayer {
                 .text_color(rgb(ERROR))
                 .child("Settings can't be saved on this computer.")
         });
-        let card = div()
-            .id("settings-card")
-            .occlude()
+        let card = dialog_card("settings-card", Self::press_settings, cx)
             .w(px(scaled(620.)))
             .max_w(relative(0.94))
             .max_h(relative(0.9))
@@ -425,29 +409,7 @@ impl MusicPlayer {
                 this.settings_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .flex()
-            .flex_col()
             .p_5()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded(px(CORNER))
-            .shadow_lg()
-            .text_color(rgb(TEXT))
-            // Clicks inside the card mustn't reach the backdrop and close it.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.active_input == Some(ActiveInput::ColorHex) {
-                        this.active_input = None;
-                        cx.notify();
-                    }
-                    if this.open_dropdown.take().is_some() {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
             .child(title_bar)
             .child(section("Library"))
             .child(row_with_note(
@@ -477,146 +439,18 @@ impl MusicPlayer {
             .child(row("Waveform seek bar", waveform_bar))
             .children(cant_save);
 
-        Some(
-            deferred(
-                div()
-                    .id("settings-backdrop")
-                    .occlude()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(with_alpha(0x000000, 0.55))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close_settings(cx)),
-                    )
-                    .child(card),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        let backdrop = dialog_backdrop("settings-backdrop", Self::close_settings, cx);
+        Some(dialog(backdrop, card))
     }
 
-    /// A button showing the `current` choice that opens a list of all `options`:
-    /// the label of each, whether it is the current one, and what `pick` gets.
-    fn render_dropdown<T: 'static, L: Into<SharedString>>(
-        &self,
-        which: Dropdown,
-        current: L,
-        options: impl Iterator<Item = (L, bool, T)>,
-        pick: fn(&mut Self, &T, &mut Context<Self>),
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let p = palette();
-        let open = self.open_dropdown == Some(which);
-        let menu = open.then(|| {
-            let rows = options.enumerate().map(|(i, (label, selected, choice))| {
-                div()
-                    .id(("option", i))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .map(|d| {
-                        if selected {
-                            d.bg(rgb(p.tint))
-                        } else {
-                            d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                        }
-                    })
-                    .child(div().min_w_0().truncate().child(label.into()))
-                    .when(selected, |d| {
-                        d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_dropdown = None;
-                        pick(this, &choice, cx);
-                        cx.notify();
-                    }))
-            });
-            deferred(
-                div()
-                    .id("menu")
-                    .occlude()
-                    .absolute()
-                    .top_full()
-                    .mt_1()
-                    .left_0()
-                    .w_full()
-                    .max_h(px(scaled(220.)))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .p_1()
-                    .rounded(px(CORNER))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(Hsla::from(rgb(TRACK_BG)))
-                    .shadow_lg()
-                    .children(rows),
-            )
-            .with_priority(3)
-        });
-
-        let trigger = div()
-            .id("trigger")
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .w_full()
-            .px_2p5()
-            .py_1()
-            .rounded(px(CORNER))
-            .bg(rgb(BUTTON))
-            .hover(|st| st.bg(rgb(BUTTON_HOVER)))
-            .border_1()
-            .border_color(Hsla::from(rgb(if open { p.accent } else { TRACK_BG })))
-            .cursor_pointer()
-            .text_xs()
-            .text_color(rgb(TEXT))
-            .child(div().min_w_0().truncate().child(current.into()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(MUTED))
-                    .child(if open { "▴" } else { "▾" }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_dropdown = (this.open_dropdown != Some(which)).then_some(which);
-                if this.open_dropdown == Some(Dropdown::OutputDevice) {
-                    this.output_devices = engine::list_output_devices();
-                }
-                cx.notify();
-            }));
-        div()
-            .id(which.id())
-            .relative()
-            .w(px(scaled(260.)))
-            .child(trigger)
-            .children(menu)
+    fn press_settings(&mut self, cx: &mut Context<Self>) {
+        if self.active_input == Some(ActiveInput::ColorHex) {
+            self.active_input = None;
+            cx.notify();
+        }
+        self.close_dropdown(cx);
     }
 }
-
 pub(crate) fn offset_label(ms: i32) -> String {
     match ms {
         0 => "In sync".to_string(),
@@ -625,141 +459,24 @@ pub(crate) fn offset_label(ms: i32) -> String {
     }
 }
 
-pub(crate) fn section(title: &'static str) -> Div {
-    div()
-        .pt_5()
-        .pb_1()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(title)
-}
+type Change = (&'static str, fn(&mut Settings));
 
-/// A setting: label on the left, its control on the right.
-pub(crate) fn row(label: &'static str, control: impl IntoElement) -> Div {
-    row_with_note(label, None, control)
-}
-
-/// A [`row`] with how things stand under its label.
-fn row_with_note(label: &'static str, note: Option<String>, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_1p5()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_sm().child(label))
-                .children(note.map(|note| div().text_xs().text_color(rgb(MUTED)).child(note))),
-        )
-        .child(div().flex_none().child(control))
-}
-
-/// How far along something is.
-fn progress_bar(done: usize, total: usize) -> Div {
-    div()
-        .my_1()
-        .h(px(scaled(4.)))
-        .rounded(px(CORNER))
-        .overflow_hidden()
-        .bg(rgb(TRACK_BG))
-        .child(
-            div()
-                .h_full()
-                .w(relative(done as f32 / total.max(1) as f32))
-                .bg(rgb(palette().accent)),
-        )
-}
-
-/// An on/off switch.
-pub(crate) fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .relative()
-        .w(px(scaled(44.)))
-        .h(px(scaled(24.)))
-        .rounded(px(CORNER))
-        .cursor_pointer()
-        .bg(rgb(if on { palette().accent } else { BUTTON_HOVER }))
-        .child(
-            div()
-                .absolute()
-                .top(px(scaled(3.)))
-                .left(px(scaled(if on { 23. } else { 3. })))
-                .size(px(scaled(18.)))
-                .rounded(px(CORNER))
-                .bg(rgb(if on { palette().on_accent } else { MUTED })),
-        )
-}
-
-/// A small text button; `selected` marks the active choice in a group.
-pub(crate) fn pill(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .whitespace_nowrap()
-        .h(px(scaled(32.)))
-        .px_3()
-        .rounded(px(CORNER))
-        .text_sm()
-        .cursor_pointer()
-        .map(|d| {
-            if selected {
-                d.bg(rgb(THUMB)).text_color(rgb(BG))
-            } else {
-                d.bg(rgb(BUTTON)).hover(|s| s.bg(rgb(BUTTON_HOVER)))
-            }
-        })
-        .child(label.into())
-}
-
-type Step = (&'static str, fn(&mut Settings));
-
-/// [−] value [+], greyed out and inert when not enabled. Every one is the same
-/// width, so they line up down the dialog.
-fn stepper(
-    less: Step,
-    more: Step,
+/// A [`stepper`] that changes the settings.
+fn setting_stepper(
+    less: Change,
+    more: Change,
     value: String,
     enabled: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Div {
-    let button = |(id, apply): Step, label: &'static str, cx: &mut Context<MusicPlayer>| {
-        pill(id, label, false)
-            .w(px(scaled(44.)))
-            .when(enabled, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| this.change(apply, cx)))
-            })
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .when(!enabled, |d| d.opacity(0.4))
-        .child(button(less, "\u{2212}", cx))
-        .child(
-            div()
-                .w(px(scaled(116.)))
-                .whitespace_nowrap()
-                .flex()
-                .justify_center()
-                .text_sm()
-                .text_color(rgb(MUTED))
-                .child(value),
+    let step = |(id, apply): Change| {
+        (
+            id,
+            move |this: &mut MusicPlayer, cx: &mut Context<MusicPlayer>| this.change(apply, cx),
         )
-        .child(button(more, "+", cx))
+    };
+    stepper(step(less), step(more), value, enabled, cx)
 }
-
 #[cfg(test)]
 mod tests {
     use super::offset_label;

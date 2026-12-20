@@ -1,42 +1,36 @@
 //! The page of one user playlist.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent, Point,
-    ScrollEvent, SharedString, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, Div, DragMoveEvent, Hsla, MouseButton, MouseDownEvent, ScrollEvent,
+    Stateful, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
     app::{
         MusicPlayer,
         selection::RowKey,
-        state::{
-            ActiveInput, ContextTarget, NavView, PlaylistDrag, PlaylistRowRef, PlaylistViewCache,
-            ScrollTarget,
-        },
+        state::{ActiveInput, ContextTarget, PlaylistRowRef, PlaylistViewCache, ScrollTarget},
     },
     files::file_title,
-    format::{format_count, format_duration_long, format_time},
+    format::{format_count, format_duration_long},
     library::{
-        self, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
+        PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
         UserPlaylist,
     },
     settings::palette,
     theme::{
-        ALBUM_WIDTH, BG, BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, ROW_HOVER, SELECTED,
-        TEXT, THUMB, TITLE_MIN_WIDTH, row_height, scaled, thumb_size, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, scaled, with_alpha,
     },
     ui::{
         color_picker::{self, ColorPickerTarget},
+        controls::pill,
         icons::{Icon, icon},
         playlist_cover::{render_playlist_cover_box, with_gradient},
-        settings_view::pill,
+        song_row::{Credit, SongRow},
         songs::number_width,
-        widgets::{
-            DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field, playing_marker,
-            thumbnail,
-        },
+        widgets::{DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field},
     },
 };
 
@@ -62,16 +56,17 @@ struct ListLook {
 }
 
 impl MusicPlayer {
+    /// What the open page shows, if it's the one of this playlist.
+    pub(crate) fn open_playlist(&self, pl_ix: usize) -> Option<&PlaylistViewCache> {
+        let cached = self.view_cache.playlist.as_ref();
+        cached.filter(|c| c.pl_ix == pl_ix)
+    }
+
     pub(crate) fn render_user_playlist(&self, pl_ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(playlist) = self.library_store.playlists.get(pl_ix) else {
             return empty_placeholder("That playlist is gone", "");
         };
-        let Some(cached) = self
-            .view_cache
-            .playlist
-            .as_ref()
-            .filter(|c| c.pl_ix == pl_ix)
-        else {
+        let Some(cached) = self.open_playlist(pl_ix) else {
             return empty_placeholder("That playlist is gone", "");
         };
 
@@ -123,12 +118,7 @@ impl MusicPlayer {
             "user-playlist-list",
             row_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let Some(cached) = this
-                    .view_cache
-                    .playlist
-                    .as_ref()
-                    .filter(|c| c.pl_ix == pl_ix)
-                else {
+                let Some(cached) = this.open_playlist(pl_ix) else {
                     return Vec::new();
                 };
                 range
@@ -151,20 +141,8 @@ impl MusicPlayer {
                 if !can_reorder || !ev.drag(cx).reorderable {
                     return;
                 }
-                let (from, many) = (ev.drag(cx).ix, ev.drag(cx).count > 1);
-                let drag = this.drag.get_or_insert(PlaylistDrag {
-                    from,
-                    many,
-                    gap: None,
-                    pointer: ev.event.position,
-                    list: ev.bounds,
-                    last_frame: None,
-                });
-                drag.pointer = ev.event.position;
-                drag.list = ev.bounds;
-                this.context_menu = None;
+                this.drag_songs_over(ev, cx);
                 this.update_drop_gap_for(row_count, &this.library_scroll.clone());
-                cx.notify();
             }),
         )
         .on_drop(cx.listener(move |this, dragged: &DraggedTrack, _, cx| {
@@ -709,388 +687,42 @@ impl MusicPlayer {
     fn render_playlist_row(
         &self,
         pl_ix: usize,
-        vis_ix: usize,
+        ix: usize,
         row: &PlaylistRowRef,
         list: &ListLook,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (can_reorder, row_count) = (list.can_reorder, list.row_count);
-        let (num_width, anim_t) = (list.num_width, list.anim_t);
-        let playing_path = &list.playing_path;
-        let orig_ix = row.orig_ix;
-        let lib_track = row.lib_ix.and_then(|ix| self.library_tracks.get(ix));
-        let path = lib_track
-            .map(|t| t.path.clone())
-            .unwrap_or_else(|| row.fallback_path.clone());
-        let title: SharedString = lib_track
-            .map(|t| t.title.clone())
-            .unwrap_or_else(|| file_title(&path).into());
-        let artist_opt = lib_track.and_then(|t| t.artist.clone());
-        let has_real_artist = artist_opt.is_some();
-        let artist_key = lib_track.map(library::artist_key_for).unwrap_or_default();
-        let display_artist = lib_track
-            .map(|t| t.display_artist().to_string())
-            .unwrap_or_else(|| UNKNOWN_ARTIST.to_string());
-        let album_label: SharedString = lib_track
-            .and_then(|t| t.album.clone())
-            .unwrap_or_else(|| UNKNOWN_ALBUM.into());
-        let has_real_album = lib_track.and_then(|t| t.album.as_ref()).is_some();
-        let album_key = lib_track.map(library::album_key_for);
-        let thumb = lib_track.and_then(|t| t.thumb.clone());
-        let duration = lib_track.and_then(|t| t.duration);
-
-        let is_current = playing_path.as_deref() == Some(path.as_path());
-        let is_playing_now = is_current && self.is_playing();
-        if is_playing_now {
-            self.playing_bar_drawn.set(true);
-        }
-        let is_fav = self.library_store.favorites.contains(&path);
-        let row_key = RowKey::PlaylistRow(orig_ix);
-        let is_selected = self.selection.contains(&row_key);
-        let (key_1, key_2, key_3) = (row_key.clone(), row_key.clone(), row_key.clone());
-        let drag_row = row_key.clone();
-        let menu_here = self.context_menu.as_ref().is_some_and(|m| match &m.target {
-            ContextTarget::Library {
-                path: p,
-                playlist_row,
-            } => p == &path && *playlist_row == Some((pl_ix, orig_ix)),
-            ContextTarget::Queue(_)
-            | ContextTarget::Selected
-            | ContextTarget::SidebarPlaylist(_) => false,
-        });
-        let being_dragged = self.drag.as_ref().filter(|_| can_reorder).is_some_and(|d| {
-            if d.many {
-                is_selected
-            } else {
-                d.from == vis_ix
-            }
-        });
-        let indicator = self.drag.as_ref().filter(|_| can_reorder).and_then(|d| {
-            let (from, gap) = (d.from, d.gap?);
-            if !d.many && (gap == from || gap == from + 1) {
-                None
-            } else if gap == vis_ix {
-                Some(true)
-            } else if gap == vis_ix + 1 && vis_ix + 1 == row_count {
-                Some(false)
-            } else {
-                None
-            }
-        });
-
-        let marker = if is_playing_now {
-            Some(Icon::Play)
-        } else if is_current && self.active {
-            Some(Icon::Pause)
-        } else {
-            None
+    ) -> Stateful<Div> {
+        let track = row.lib_ix.and_then(|ix| self.library_tracks.get(ix));
+        let path = track.map_or_else(|| row.fallback_path.clone(), |t| t.path.clone());
+        let row = SongRow {
+            ix,
+            key: RowKey::PlaylistRow(row.orig_ix),
+            number: (row.orig_ix + 1).to_string().into(),
+            number_width: list.num_width,
+            title: track.map_or_else(|| file_title(&path).into(), |t| t.title.clone()),
+            artist: track.map_or_else(|| Credit::unknown(UNKNOWN_ARTIST), Credit::artist_of),
+            album: Some(track.map_or_else(|| Credit::unknown(UNKNOWN_ALBUM), Credit::album_of)),
+            note: None,
+            duration: track.and_then(|t| t.duration),
+            thumb: track.and_then(|t| t.thumb.clone()),
+            is_current: list.playing_path.as_ref() == Some(&path),
+            menu: ContextTarget::Library {
+                path: path.clone(),
+                playlist_row: Some((pl_ix, row.orig_ix)),
+            },
+            reorder_in: list.can_reorder.then_some(list.row_count),
+            selected_count: list.selected_count,
+            anim_t: list.anim_t,
+            play: Rc::new(move |this, cx| {
+                if let Some(paths) = this.open_playlist(pl_ix).map(|c| c.visible_paths.clone()) {
+                    this.play_playlist(pl_ix, &paths, ix, false, cx);
+                }
+            }),
+            path,
         };
-
-        let right_path = path.clone();
-        let more_path = path.clone();
-        let fav_path = path.clone();
-        let drag_path = path.clone();
-        let row_group: SharedString = format!("upl-tr-{vis_ix}").into();
-
-        div()
-            .id(("upl-row", vis_ix))
-            .group(row_group.clone())
-            .relative()
-            .flex()
-            .items_center()
-            .gap_3()
-            .w_full()
-            .h(px(row_height()))
-            .pl_3()
-            .pr_7()
-            .cursor_pointer()
-            .when(is_current, |d| d.bg(rgb(SELECTED)))
-            .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
-            .when(!is_current && !is_selected, |d| {
-                d.hover(|s| s.bg(rgb(ROW_HOVER)))
-            })
-            .when(is_selected, |d| d.bg(rgb(palette().tint)))
-            .when(being_dragged, |d| d.opacity(0.35))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.open_context_menu(
-                        ContextTarget::Library {
-                            path: right_path.clone(),
-                            playlist_row: Some((pl_ix, orig_ix)),
-                        },
-                        ev.position,
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }),
-            )
-            .child(
-                div()
-                    .id(("upl-num-play", vis_ix))
-                    .relative()
-                    .w(px(num_width))
-                    .h(px(scaled(32.)))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(CORNER))
-                    .text_sm()
-                    .text_color(rgb(if is_current { palette().accent } else { MUTED }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if this.click_selects(&key_1, ev, cx) {
-                            return;
-                        }
-                        if is_current && this.active {
-                            this.toggle_play(cx);
-                        } else if let Some(paths) = this
-                            .view_cache
-                            .playlist
-                            .as_ref()
-                            .filter(|c| c.pl_ix == pl_ix)
-                            .map(|c| c.visible_paths.clone())
-                        {
-                            this.play_playlist(pl_ix, &paths, vis_ix, false, cx);
-                        }
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .group_hover(row_group.clone(), |s| s.opacity(0.))
-                            .map(|d| match marker {
-                                Some(Icon::Play) => {
-                                    d.child(playing_marker(anim_t, palette().accent))
-                                }
-                                Some(m) => d.child(icon(m, 14., palette().accent)),
-                                None => d.child(SharedString::from(format!("{}", orig_ix + 1))),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .opacity(0.)
-                            .group_hover(row_group.clone(), |s| s.opacity(1.))
-                            .child(icon(
-                                if is_playing_now {
-                                    Icon::Pause
-                                } else {
-                                    Icon::Play
-                                },
-                                15.,
-                                if is_current { palette().accent } else { TEXT },
-                            )),
-                    ),
-            )
-            .child(thumbnail(thumb, thumb_size()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(rgb(if is_current { palette().hover } else { TEXT }))
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .id(("upl-artist", vis_ix))
-                            .self_start()
-                            .max_w_full()
-                            .truncate()
-                            .text_sm()
-                            .text_color(rgb(if has_real_artist { MUTED } else { DIM }))
-                            .when(has_real_artist, |el| {
-                                el.hover(|s| s.text_color(rgb(TEXT)))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                                    )
-                                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        if this.click_selects(&key_2, ev, cx) {
-                                            return;
-                                        }
-                                        this.navigate(
-                                            NavView::ArtistDetail(artist_key.clone()),
-                                            cx,
-                                        );
-                                    }))
-                            })
-                            .child(display_artist),
-                    ),
-            )
-            .child(
-                div()
-                    .id(("upl-album", vis_ix))
-                    .w(px(scaled(ALBUM_WIDTH)))
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .text_color(rgb(if has_real_album { MUTED } else { DIM }))
-                    .when_some(album_key.filter(|_| has_real_album), |el, ak| {
-                        el.hover(|s| s.text_color(rgb(TEXT)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                            )
-                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                if this.click_selects(&key_3, ev, cx) {
-                                    return;
-                                }
-                                this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                            }))
-                    })
-                    .child(album_label),
-            )
-            .child(
-                div()
-                    .w(px(scaled(64.)))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id(("fav-upl", vis_ix))
-                            .size(px(scaled(30.)))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(CORNER))
-                            .when(!is_fav, |d| {
-                                d.opacity(0.)
-                                    .group_hover(row_group.clone(), |s| s.opacity(1.))
-                            })
-                            .hover(|s| s.bg(rgb(BUTTON)))
-                            .child(icon(
-                                if is_fav {
-                                    Icon::HeartFilled
-                                } else {
-                                    Icon::Heart
-                                },
-                                16.,
-                                if is_fav { palette().accent } else { MUTED },
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_favorite_path(&fav_path, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id(("more-upl", vis_ix))
-                            .size(px(scaled(30.)))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(CORNER))
-                            .opacity(if menu_here { 1. } else { 0. })
-                            .group_hover(row_group, |s| s.opacity(1.))
-                            .hover(|s| s.bg(rgb(BUTTON)))
-                            .child(icon(Icon::More, 16., MUTED))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_context_menu(
-                                        ContextTarget::Library {
-                                            path: more_path.clone(),
-                                            playlist_row: Some((pl_ix, orig_ix)),
-                                        },
-                                        ev.position,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .on_click(|_, _, cx| cx.stop_propagation()),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(scaled(54.)))
-                    .whitespace_nowrap()
-                    .flex_none()
-                    .text_right()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(duration.map(format_time).unwrap_or_default()),
-            )
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                if this.click_selects(&row_key, ev, cx) {
-                    return;
-                }
-                if let Some(paths) = this
-                    .view_cache
-                    .playlist
-                    .as_ref()
-                    .filter(|c| c.pl_ix == pl_ix)
-                    .map(|c| c.visible_paths.clone())
-                {
-                    this.play_playlist(pl_ix, &paths, vis_ix, false, cx);
-                }
-            }))
-            .when_some(indicator, |d, at_top| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(12.))
-                        .right(px(scaled(12.)))
-                        .h(px(2.))
-                        .rounded(px(CORNER))
-                        .bg(rgb(palette().accent))
-                        .map(|l| {
-                            if at_top {
-                                l.top(px(-1.))
-                            } else {
-                                l.bottom(px(-1.))
-                            }
-                        }),
-                )
-            })
-            .on_drag(
-                DraggedTrack {
-                    row: drag_row,
-                    ix: vis_ix,
-                    path: drag_path,
-                    count: if is_selected { list.selected_count } else { 1 },
-                    reorderable: can_reorder,
-                    title,
-                    artist: artist_opt,
-                    grab: Point::default(),
-                },
-                |dragged, grab, _, cx| {
-                    let mut card = dragged.clone();
-                    card.grab = grab;
-                    cx.new(|_| card)
-                },
-            )
-            .into_any_element()
+        self.render_song_row(row, cx)
     }
 }
-
 /// The name of a row in the cover picker.
 fn picker_label(label: &'static str) -> Div {
     div()

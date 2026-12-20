@@ -11,7 +11,7 @@ use std::{
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, Div, ExternalPaths, Hsla, Image, Keystroke,
     MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, ScrollEvent, SharedString,
-    WeakEntity, deferred, div, point, prelude::*, px, relative, rgb,
+    WeakEntity, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -27,11 +27,11 @@ use crate::{
         metadata::{self, BasicTags},
         tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
     },
-    theme::{BG, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{BG, CORNER, DIM, ERROR, MUTED, TEXT, TRACK_BG, scaled},
     ui::{
+        controls::{dialog, dialog_backdrop, dialog_card, pill, section},
         decoded_images::art,
         icons::{Icon, icon},
-        settings_view::{pill, section},
         text_edit::{EditOutcome, FieldLayout, TextEdit},
         widgets::{action_btn, name_field},
     },
@@ -580,7 +580,7 @@ impl MusicPlayer {
         if let Some(engine) = &self.engine {
             engine.end_crossfade();
         }
-        let track = self.tracks.get(self.current?).filter(|t| t.path == path)?;
+        let track = self.current_track().filter(|t| t.path == path)?;
         let engine = self.engine.as_ref().filter(|_| self.active)?;
         let held = Paused {
             track_id: track.id,
@@ -595,10 +595,7 @@ impl MusicPlayer {
     /// Pick playback up where [`Self::release_playing`] left it.
     fn resume_playing(&mut self, held: Paused, path: &Path) {
         self.swapping_file = false;
-        let still = self
-            .current
-            .and_then(|ix| self.tracks.get(ix))
-            .is_some_and(|t| t.id == held.track_id);
+        let still = self.current_track().is_some_and(|t| t.id == held.track_id);
         let Some(engine) = self.engine.as_ref().filter(|_| self.active && still) else {
             return;
         };
@@ -677,7 +674,7 @@ impl MusicPlayer {
         self.mark_library_dirty();
         self.invalidate_view_cache();
         if thumb.is_some()
-            && let Some(track) = self.current.and_then(|ix| self.tracks.get(ix))
+            && let Some(track) = self.current_track()
             && track.path == path
         {
             self.load_metadata(track.id, path.to_path_buf(), cx);
@@ -818,63 +815,26 @@ impl MusicPlayer {
             .pb_4()
             .child(content);
 
-        let card = div()
-            .id("tag-editor-card")
-            .occlude()
+        let leave_box = |this: &mut Self, cx: &mut Context<Self>| {
+            this.active_input = None;
+            cx.notify();
+        };
+        let card = dialog_card("tag-editor-card", leave_box, cx)
             .w(px(scaled(if ed.album_only { 520. } else { 700. })))
             .max_w(relative(0.94))
             .max_h(relative(0.92))
-            .flex()
-            .flex_col()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded(px(CORNER))
-            .shadow_lg()
-            .text_color(rgb(TEXT))
-            // Clicks on the card leave the text box, and mustn't reach the
-            // backdrop and close it.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.active_input = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
             .child(title_bar)
             .child(body)
             .child(self.render_tag_footer(ed, cx));
 
-        Some(
-            deferred(
-                div()
-                    .id("tag-editor-backdrop")
-                    .occlude()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(with_alpha(0x000000, 0.55))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.request_close_tag_editor(cx)),
-                    )
-                    .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
-                        if let Some(image) = dropped.paths().first() {
-                            this.use_cover_file(image.clone(), cx);
-                        }
-                    }))
-                    .child(card),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        let backdrop = dialog_backdrop("tag-editor-backdrop", Self::request_close_tag_editor, cx)
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+                if let Some(image) = dropped.paths().first() {
+                    this.use_cover_file(image.clone(), cx);
+                }
+            }));
+        Some(dialog(backdrop, card))
     }
-
     fn render_tag_footer(&self, ed: &TagEditor, cx: &mut Context<Self>) -> Div {
         let note: (SharedString, u32) = if let Stage::Saving { done, total } = ed.stage {
             let text = if total == 1 {

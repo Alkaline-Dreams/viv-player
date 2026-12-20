@@ -52,7 +52,7 @@ impl MusicPlayer {
     }
 
     fn render_full_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(current) = self.current.and_then(|ix| self.tracks.get(ix)) else {
+        let Some(current) = self.current_track() else {
             return div()
                 .relative()
                 .flex_1()

@@ -26,7 +26,7 @@ const ART_SIZE: f32 = 64.;
 
 impl MusicPlayer {
     fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current_track = self.current.and_then(|ix| self.tracks.get(ix));
+        let current_track = self.current_track();
         let jump_album = current_track
             .and_then(|t| self.library_by_path.get(&t.path))
             .map(|&ix| &self.library_tracks[ix])
@@ -103,8 +103,7 @@ impl MusicPlayer {
             .settings
             .waveform_seekbar
             .then(|| {
-                self.current
-                    .and_then(|ix| self.tracks.get(ix))
+                self.current_track()
                     .and_then(|t| self.waveform.as_ref().filter(|(id, _)| *id == t.id))
                     .map(|(_, wf)| wf.clone())
             })
@@ -298,7 +297,7 @@ impl MusicPlayer {
     /// queue and volume.
     pub(crate) fn render_player_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
-        let track = self.current.and_then(|ix| self.tracks.get(ix));
+        let track = self.current_track();
         let title: SharedString = track
             .map(|t| t.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());

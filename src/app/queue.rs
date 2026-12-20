@@ -10,7 +10,7 @@ use gpui::{Context, PathPromptOptions, point, px};
 use crate::{
     app::{
         MusicPlayer, play_order,
-        scan::worker_count,
+        scan::{in_parallel, worker_count},
         state::{NavView, QueueSource, Track},
     },
     files::{collect_audio_paths, is_audio_file},
@@ -406,13 +406,7 @@ impl MusicPlayer {
         shuffle: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(paths) = self
-            .view_cache
-            .playlist
-            .as_ref()
-            .filter(|c| c.pl_ix == pl_ix)
-            .map(|c| c.visible_paths.clone())
-        {
+        if let Some(paths) = self.open_playlist(pl_ix).map(|c| c.visible_paths.clone()) {
             self.play_playlist(pl_ix, &paths, 0, shuffle, cx);
         }
     }
@@ -569,6 +563,11 @@ impl MusicPlayer {
         self.load_queue_tags(new_items, cx);
     }
 
+    /// The song playing, or the one that Play would start.
+    pub(crate) fn current_track(&self) -> Option<&Track> {
+        self.tracks.get(self.current?)
+    }
+
     fn load_queue_tags(&mut self, items: Vec<(u64, PathBuf)>, cx: &mut Context<Self>) {
         if items.is_empty() {
             return;
@@ -576,27 +575,12 @@ impl MusicPlayer {
         let scan_gen = self.queue_scan_gen;
         let workers = worker_count();
         cx.spawn(async move |this, cx| {
-            let batch_size = workers * 16;
-            for super_batch in items.chunks(batch_size) {
-                let sub_size = super_batch.len().div_ceil(workers).max(1);
-                let tasks: Vec<_> = super_batch
-                    .chunks(sub_size)
-                    .map(|sub| {
-                        let sub = sub.to_vec();
-                        cx.background_executor().spawn(async move {
-                            sub.into_iter()
-                                .map(|(id, p)| (id, metadata::read_basic(&p)))
-                                .collect::<Vec<_>>()
-                        })
-                    })
+            for batch in items.chunks(workers * 16) {
+                let read = |(id, path): (u64, PathBuf)| (id, metadata::read_basic(&path));
+                let mut results: HashMap<_, _> = in_parallel(cx, batch, workers, read)
+                    .await
+                    .into_iter()
                     .collect();
-
-                let mut results = HashMap::with_capacity(super_batch.len());
-                for task in tasks {
-                    for (id, tags) in task.await {
-                        results.insert(id, tags);
-                    }
-                }
 
                 let keep_going = this.update(cx, |this, cx| {
                     if this.queue_scan_gen != scan_gen {

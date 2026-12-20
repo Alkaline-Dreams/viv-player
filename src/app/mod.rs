@@ -60,7 +60,6 @@ use crate::{
         color_picker::ColorPickerState,
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages},
-        settings_view::Dropdown,
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
     },
@@ -203,8 +202,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
     pub(crate) output_devices: Vec<String>,
-    /// The dropdown that is open in Settings.
-    pub(crate) open_dropdown: Option<Dropdown>,
+    /// The id of the dropdown that is open.
+    pub(crate) open_dropdown: Option<&'static str>,
     /// Extracted amplitude envelope for the playing track (`(track_id, waveform)`).
     pub(crate) waveform: Option<(u64, crate::audio::waveform::Waveform)>,
     /// Watches library folders for added/removed/changed files.

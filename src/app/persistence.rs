@@ -67,7 +67,7 @@ impl MusicPlayer {
         if self.cli_session {
             return None;
         }
-        let current = self.current.and_then(|ix| self.tracks.get(ix));
+        let current = self.current_track();
         let current = current.filter(|_| self.settings.restore_playlist);
         Some(
             current.map_or_else(SavedPosition::default, |track| SavedPosition {

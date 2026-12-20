@@ -17,7 +17,8 @@ use crate::{
     ui::{
         albums::{cover_tile, grid_columns, page_header},
         icons::Icon,
-        widgets::{action_btn, empty_placeholder, text_btn, thumbnail},
+        songs::play_buttons,
+        widgets::{empty_placeholder, thumbnail},
     },
 };
 
@@ -167,22 +168,7 @@ impl MusicPlayer {
             format_duration_long(artist.total_duration)
         ));
 
-        let songs = Arc::new(artist.track_indices);
-        let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
-        let buttons = div()
-            .child(
-                action_btn("artist-play", Some(Icon::Play), "Play", true).on_click(
-                    cx.listener(move |this, _, _, cx| this.play_library_list(&to_play, 0, cx)),
-                ),
-            )
-            .child(
-                action_btn("artist-shuffle", Some(Icon::Shuffle), "Shuffle", false).on_click(
-                    cx.listener(move |this, _, _, cx| this.shuffle_library_list(&to_shuffle, cx)),
-                ),
-            )
-            .child(text_btn("artist-enqueue", "Add to queue").on_click(
-                cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
-            ));
+        let buttons = play_buttons(Arc::new(artist.track_indices), cx);
 
         let albums = div()
             .id("artist-albums-strip")
@@ -235,7 +221,7 @@ impl MusicPlayer {
                 buttons,
             ))
             .child(albums)
-            .child(self.render_library_track_list(Arc::from(filtered), false, false, None, cx))
+            .child(self.render_library_track_list(Arc::from(filtered), false, false, cx))
             .into_any_element()
     }
 }

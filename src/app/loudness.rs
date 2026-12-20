@@ -36,7 +36,7 @@ impl MusicPlayer {
     /// Apply the current song's correction, after it or the setting changed.
     pub(crate) fn sync_gain(&self) {
         if let Some(engine) = &self.engine
-            && let Some(track) = self.current.and_then(|ix| self.tracks.get(ix))
+            && let Some(track) = self.current_track()
         {
             engine.set_gain(self.gain_for(&track.path));
         }
@@ -186,10 +186,7 @@ impl MusicPlayer {
                     unsaved = 0;
                 }
                 this.update(cx, |this, cx| {
-                    let playing = this
-                        .current
-                        .and_then(|ix| this.tracks.get(ix))
-                        .is_some_and(|t| t.path == path);
+                    let playing = this.current_track().is_some_and(|t| t.path == path);
                     this.library_store.loudness.insert(path, measured);
                     if playing {
                         this.sync_gain();

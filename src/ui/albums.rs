@@ -19,7 +19,8 @@ use crate::{
     ui::{
         decoded_images::art_at,
         icons::{Icon, icon},
-        widgets::{TextTooltip, action_btn, empty_placeholder, text_btn},
+        songs::play_buttons,
+        widgets::{TextTooltip, empty_placeholder},
     },
 };
 
@@ -262,22 +263,7 @@ impl MusicPlayer {
                     .child(details.join(", ")),
             );
 
-        let songs = Arc::new(album.track_indices);
-        let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
-        let buttons = div()
-            .child(
-                action_btn("album-play", Some(Icon::Play), "Play", true).on_click(
-                    cx.listener(move |this, _, _, cx| this.play_library_list(&to_play, 0, cx)),
-                ),
-            )
-            .child(
-                action_btn("album-shuffle", Some(Icon::Shuffle), "Shuffle", false).on_click(
-                    cx.listener(move |this, _, _, cx| this.shuffle_library_list(&to_shuffle, cx)),
-                ),
-            )
-            .child(text_btn("album-enqueue", "Add to queue").on_click(
-                cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
-            ));
+        let buttons = play_buttons(Arc::new(album.track_indices), cx);
 
         // Like a playlist's: point at the cover to change it.
         let cover = cover_tile(album.thumb, scaled(176.), Icon::Disc)
@@ -308,7 +294,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(page_header(cover, album.title, facts, buttons))
-            .child(self.render_library_track_list(Arc::from(filtered), true, false, None, cx))
+            .child(self.render_library_track_list(Arc::from(filtered), true, false, cx))
             .into_any_element()
     }
 }

@@ -1,16 +1,21 @@
 //! The song info dialog.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Hsla, MouseButton, ScrollEvent, SharedString,
-    deferred, div, prelude::*, px, relative, rgb,
+    AnyElement, ClipboardItem, Context, Div, ScrollEvent, SharedString, div, prelude::*, px,
+    relative, rgb,
 };
 
 use crate::{
     app::{MusicPlayer, state::InfoModalState},
     files::file_title,
     format::{format_bytes, format_time},
-    theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
-    ui::{albums::cover_tile, icons::Icon, settings_view::pill, widgets::action_btn},
+    theme::{MUTED, scaled},
+    ui::{
+        albums::cover_tile,
+        controls::{dialog, dialog_backdrop, dialog_card, pill},
+        icons::Icon,
+        widgets::action_btn,
+    },
 };
 /// One fact about the song: its name in a fixed column, then the value.
 fn fact(label: &'static str, value: impl Into<SharedString>) -> Div {
@@ -172,9 +177,7 @@ impl MusicPlayer {
                     .into_any_element()
             }
         };
-        let card = div()
-            .id("track-info-card")
-            .occlude()
+        let card = dialog_card("track-info-card", |_, _| {}, cx)
             .w(px(scaled(580.)))
             .max_w(relative(0.94))
             .max_h(relative(0.88))
@@ -184,42 +187,10 @@ impl MusicPlayer {
                 this.info_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .flex()
-            .flex_col()
             .p_5()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded(px(CORNER))
-            .shadow_lg()
-            .text_color(rgb(TEXT))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-            )
             .child(content);
 
-        Some(
-            deferred(
-                div()
-                    .id("track-info-backdrop")
-                    .occlude()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(with_alpha(0x000000, 0.55))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close_track_info(cx)),
-                    )
-                    .child(card),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        let backdrop = dialog_backdrop("track-info-backdrop", Self::close_track_info, cx);
+        Some(dialog(backdrop, card))
     }
 }

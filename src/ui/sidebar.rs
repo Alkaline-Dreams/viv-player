@@ -1,6 +1,9 @@
 //! The sidebar: library views, playlists and the buttons below them.
 
-use gpui::{Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, div, prelude::*, px, rgb};
+use gpui::{
+    Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, StyleRefinement, div, prelude::*, px,
+    rgb,
+};
 
 use crate::{
     app::{
@@ -19,6 +22,15 @@ use crate::{
         widgets::{DraggedTrack, TextTooltip, icon_button, name_field},
     },
 };
+
+/// How something looks while songs are held over it that can be dropped there.
+fn drop_highlight(style: StyleRefinement) -> StyleRefinement {
+    let p = palette();
+    style
+        .bg(rgb(p.tint))
+        .border_1()
+        .border_color(Hsla::from(rgb(p.accent)))
+}
 
 impl MusicPlayer {
     /// Sidebar width at the current UI scale: the user's dragged width
@@ -95,11 +107,7 @@ impl MusicPlayer {
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .hover(|s| s.bg(rgb(ROW_HOVER)).text_color(rgb(TEXT)))
-                        .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                            s.bg(rgb(p.tint))
-                                .border_1()
-                                .border_color(Hsla::from(rgb(p.accent)))
-                        })
+                        .drag_over::<DraggedTrack>(|s, _, _, _| drop_highlight(s))
                         .on_drop(cx.listener(|this, dragged: &DraggedTrack, _, cx| {
                             this.create_playlist(Some(this.dragged_paths(dragged)), cx);
                         }))
@@ -166,11 +174,7 @@ impl MusicPlayer {
                                 .when(editing, |d| {
                                     d.border_1().border_color(Hsla::from(rgb(p.accent)))
                                 })
-                                .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                    s.bg(rgb(p.tint))
-                                        .border_1()
-                                        .border_color(Hsla::from(rgb(p.accent)))
-                                })
+                                .drag_over::<DraggedTrack>(|s, _, _, _| drop_highlight(s))
                                 .on_drop(cx.listener(move |this, dragged: &DraggedTrack, _, cx| {
                                     for path in this.dragged_paths(dragged) {
                                         this.add_path_to_playlist(ix, path, cx);
@@ -364,11 +368,7 @@ impl MusicPlayer {
                                     NavView::Favorites,
                                     cx,
                                 )
-                                .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                    s.bg(rgb(p.tint))
-                                        .border_1()
-                                        .border_color(Hsla::from(rgb(p.accent)))
-                                })
+                                .drag_over::<DraggedTrack>(|s, _, _, _| drop_highlight(s))
                                 .on_drop(cx.listener(
                                     |this, dragged: &DraggedTrack, _, cx| {
                                         this.set_favorites(&this.dragged_paths(dragged), true, cx);
@@ -400,10 +400,8 @@ impl MusicPlayer {
                                                 cx.new(|_| TextTooltip("New playlist".into()))
                                                     .into()
                                             })
-                                            .drag_over::<DraggedTrack>(move |s, _, _, _| {
-                                                s.bg(rgb(p.tint))
-                                                    .border_1()
-                                                    .border_color(Hsla::from(rgb(p.accent)))
+                                            .drag_over::<DraggedTrack>(|s, _, _, _| {
+                                                drop_highlight(s)
                                             })
                                             .on_drop(cx.listener(
                                                 |this, dragged: &DraggedTrack, _, cx| {

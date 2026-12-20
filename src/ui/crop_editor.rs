@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
-    RenderImage, ScrollEvent, SharedString, Window, deferred, div, prelude::*, px, relative, rgb,
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
+    RenderImage, ScrollEvent, SharedString, Window, div, prelude::*, px, rgb,
 };
 
 use image::RgbaImage;
@@ -20,10 +20,10 @@ use crate::{
     files::file_title,
     library::{CropSquare, CustomCover, ImageFilter, PlaylistCoverMode},
     tags::metadata::{self, CropSource},
-    theme::{BG, CORNER, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{BG, ERROR, MUTED, TRACK_BG, scaled, with_alpha},
     ui::{
+        controls::{dialog, dialog_backdrop, dialog_card, pill, row, toggle},
         decoded_images::{large_art, passing_art, prepare_large_art, render_image},
-        settings_view::{pill, row, toggle},
         widgets::{action_btn, fraction_in, slider},
     },
 };
@@ -482,21 +482,7 @@ impl MusicPlayer {
                     .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx))),
             );
 
-        let card = div()
-            .id("crop-card")
-            .occlude()
-            .flex()
-            .flex_col()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
-            .rounded(px(CORNER))
-            .shadow_lg()
-            .text_color(rgb(TEXT))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-            )
+        let card = dialog_card("crop-card", |_, _| {}, cx)
             .child(
                 div()
                     .w(px(stage_w))
@@ -540,31 +526,10 @@ impl MusicPlayer {
             .child(controls)
             .child(footer);
 
-        Some(
-            deferred(
-                div()
-                    .id("crop-backdrop")
-                    .occlude()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size(relative(1.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(with_alpha(0x000000, 0.55))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close_crop_editor(cx)),
-                    )
-                    .child(card),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        let backdrop = dialog_backdrop("crop-backdrop", Self::close_crop_editor, cx);
+        Some(dialog(backdrop, card))
     }
 }
-
 /// The smallest copy of the image that's sharp at `shown_px`. Until that one
 /// is decoded, any that is.
 fn preview_for(

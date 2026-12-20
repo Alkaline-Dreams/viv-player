@@ -45,15 +45,12 @@ impl MusicPlayer {
         } else {
             PlayState::Stopped
         };
-        let song = self
-            .current
-            .and_then(|ix| self.tracks.get(ix))
-            .map(|t| NowPlaying {
-                title: t.title.clone(),
-                artist: t.artist.clone().unwrap_or_default(),
-                album: t.album.clone().unwrap_or_default(),
-                cover: t.thumb.clone(),
-            });
+        let song = self.current_track().map(|t| NowPlaying {
+            title: t.title.clone(),
+            artist: t.artist.clone().unwrap_or_default(),
+            album: t.album.clone().unwrap_or_default(),
+            cover: t.thumb.clone(),
+        });
         if let Some(keys) = &mut self.media_keys {
             keys.update(state, song);
         }
@@ -99,7 +96,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn sync_window_title(&mut self, window: &mut Window) {
-        let track = self.current.and_then(|ix| self.tracks.get(ix));
+        let track = self.current_track();
         let title = match track {
             Some(t) if self.active => match &t.artist {
                 Some(artist) => format!("{} - {artist}", t.title),
@@ -175,7 +172,7 @@ impl MusicPlayer {
         // A song whose file is being replaced is started again after that.
         if self.active
             && !self.swapping_file
-            && let Some(track) = self.current.and_then(|ix| self.tracks.get(ix))
+            && let Some(track) = self.current_track()
         {
             let path = track.path.clone();
             let gain = self.gain_for(&path);

@@ -26,6 +26,20 @@ use crate::{
     ui::widgets::fraction_in,
 };
 
+/// What a keyboard shortcut does, while shortcuts are `free` to be used.
+fn shortcut<A: 'static>(
+    free: bool,
+    run: fn(&mut MusicPlayer, &mut Context<MusicPlayer>),
+    cx: &mut Context<MusicPlayer>,
+) -> impl Fn(&A, &mut Window, &mut gpui::App) + 'static + use<A> {
+    let player = cx.weak_entity();
+    move |_, _, cx| {
+        if free {
+            player.update(cx, run).ok();
+        }
+    }
+}
+
 impl Render for MusicPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.decoded_images.collect(window, cx);
@@ -94,8 +108,8 @@ impl Render for MusicPlayer {
         }
         self.step_autoscroll(window);
 
-        let shortcuts_free =
-            !self.show_settings && !self.dialog_open() && self.active_input.is_none();
+        // Whether the single-key shortcuts do anything now.
+        let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
         let out = div()
             .track_focus(&self.focus_handle)
@@ -110,56 +124,28 @@ impl Render for MusicPlayer {
                 },
             )
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_action(cx.listener(move |this, _: &PlayPause, _, cx| {
-                if shortcuts_free {
-                    this.toggle_play(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &NextTrack, _, cx| {
-                if shortcuts_free {
-                    this.next(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &PrevTrack, _, cx| {
-                if shortcuts_free {
-                    this.prev(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &SeekForward, _, cx| {
-                if shortcuts_free {
-                    this.seek_relative(5, cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &SeekBackward, _, cx| {
-                if shortcuts_free {
-                    this.seek_relative(-5, cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleLyrics, _, cx| {
-                if shortcuts_free {
-                    this.toggle_lyrics(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleQueue, _, cx| {
-                if shortcuts_free {
-                    this.toggle_queue(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleFullView, _, cx| {
-                if shortcuts_free {
-                    this.toggle_full_view(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleMute, _, cx| {
-                if shortcuts_free {
-                    this.toggle_mute(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleFavorite, _, cx| {
-                if shortcuts_free {
-                    this.toggle_favorite_current(cx);
-                }
-            }))
+            .on_action(shortcut::<PlayPause>(free, Self::toggle_play, cx))
+            .on_action(shortcut::<NextTrack>(free, Self::next, cx))
+            .on_action(shortcut::<PrevTrack>(free, Self::prev, cx))
+            .on_action(shortcut::<SeekForward>(
+                free,
+                |this, cx| this.seek_relative(5, cx),
+                cx,
+            ))
+            .on_action(shortcut::<SeekBackward>(
+                free,
+                |this, cx| this.seek_relative(-5, cx),
+                cx,
+            ))
+            .on_action(shortcut::<ToggleLyrics>(free, Self::toggle_lyrics, cx))
+            .on_action(shortcut::<ToggleQueue>(free, Self::toggle_queue, cx))
+            .on_action(shortcut::<ToggleFullView>(free, Self::toggle_full_view, cx))
+            .on_action(shortcut::<ToggleMute>(free, Self::toggle_mute, cx))
+            .on_action(shortcut::<ToggleFavorite>(
+                free,
+                Self::toggle_favorite_current,
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &ToggleTrackInfo, _, cx| {
                 if !this.show_settings
                     && this.tag_editor.is_none()
@@ -174,11 +160,7 @@ impl Render for MusicPlayer {
                     this.focus_search(window, cx);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &SelectAll, _, cx| {
-                if shortcuts_free {
-                    this.select_all(cx);
-                }
-            }))
+            .on_action(shortcut::<SelectAll>(free, Self::select_all, cx))
             .on_action(cx.listener(|this, _: &CloseMenu, _, cx| {
                 if let Some(ActiveInput::PlaylistName(ix)) = this.active_input {
                     this.finish_playlist_rename(ix);
@@ -219,28 +201,24 @@ impl Render for MusicPlayer {
                     this.toggle_settings(cx);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &ToggleShuffle, _, cx| {
-                if shortcuts_free {
-                    this.toggle_shuffle(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &ToggleRepeat, _, cx| {
-                if shortcuts_free {
-                    this.toggle_repeat(cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &VolumeUp, _, cx| {
-                if shortcuts_free {
+            .on_action(shortcut::<ToggleShuffle>(free, Self::toggle_shuffle, cx))
+            .on_action(shortcut::<ToggleRepeat>(free, Self::toggle_repeat, cx))
+            .on_action(shortcut::<VolumeUp>(
+                free,
+                |this, cx| {
                     let v = this.volume();
                     this.set_volume(v + 0.05, cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &VolumeDown, _, cx| {
-                if shortcuts_free {
+                },
+                cx,
+            ))
+            .on_action(shortcut::<VolumeDown>(
+                free,
+                |this, cx| {
                     let v = this.volume();
                     this.set_volume(v - 0.05, cx);
-                }
-            }))
+                },
+                cx,
+            ))
             .on_action(cx.listener(|this, _: &NavBack, _, cx| {
                 if !this.show_settings && !this.dialog_open() {
                     this.go_back(cx);

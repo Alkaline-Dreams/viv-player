@@ -10,18 +10,20 @@ use crate::{
     lyrics::{Lyrics, sync::LyricsSync},
     settings::{Settings, palette},
     theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
-    ui::settings_view::{PACE_FACTOR, offset_label, pill},
+    ui::{
+        controls::{pill, stepper},
+        settings_view::{PACE_FACTOR, offset_label},
+    },
 };
 
 impl MusicPlayer {
     fn lyrics_song(&self) -> Option<PathBuf> {
-        Some(self.tracks.get(self.current?)?.path.clone())
+        Some(self.current_track()?.path.clone())
     }
 
     /// The playing song's own lyrics settings.
     pub(crate) fn lyrics_sync(&self) -> LyricsSync {
-        self.current
-            .and_then(|ix| self.tracks.get(ix))
+        self.current_track()
             .and_then(|t| self.library_store.lyrics_sync.get(&t.path))
             .copied()
             .unwrap_or_default()
@@ -84,7 +86,7 @@ impl MusicPlayer {
         if !self.lyrics_sync_open || !matches!(self.lyrics(), Some(Lyrics::Synced(_))) {
             return None;
         }
-        let title = self.tracks.get(self.current?)?.title.clone();
+        let title = self.current_track()?.title.clone();
         let sync = self.lyrics_sync();
         let s = &self.settings;
         let karaoke_on = sync.karaoke(s);
@@ -132,32 +134,17 @@ impl MusicPlayer {
             .child(choice("sync-wipe-on", "On", Some(true), cx))
             .child(choice("sync-wipe-off", "Off", Some(false), cx));
 
-        let speed_step =
-            |id: &'static str, label: &'static str, factor: f32, cx: &mut Context<Self>| {
-                pill(id, label, false)
-                    .w(px(scaled(44.)))
-                    .when(karaoke_on, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_lyrics_sync(|l, s| l.scale_pace(factor, s), cx);
-                        }))
-                    })
-            };
-        let speed = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(!karaoke_on, |d| d.opacity(0.4))
-            .child(speed_step("sync-slower", "\u{2212}", PACE_FACTOR, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .text_center()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(format!("{:.0} letters/s", 1. / sync.pace(s))),
-            )
-            .child(speed_step("sync-faster", "+", 1. / PACE_FACTOR, cx));
-
+        let speed = stepper(
+            ("sync-slower", |this: &mut Self, cx: &mut Context<Self>| {
+                this.change_lyrics_sync(|l, s| l.scale_pace(PACE_FACTOR, s), cx);
+            }),
+            ("sync-faster", |this: &mut Self, cx: &mut Context<Self>| {
+                this.change_lyrics_sync(|l, s| l.scale_pace(1. / PACE_FACTOR, s), cx);
+            }),
+            format!("{:.0} letters/s", 1. / sync.pace(s)),
+            karaoke_on,
+            cx,
+        );
         let reset = (sync != LyricsSync::default()).then(|| {
             pill("sync-reset", "Reset", false).on_click(cx.listener(|this, _, _, cx| {
                 this.change_lyrics_sync(|l, _| *l = LyricsSync::default(), cx);
