@@ -1,4 +1,4 @@
-# Build V.IV Player in release mode and package it as a portable zip.
+# Build V.IV Player, fully optimized, and package it as a portable zip.
 #   powershell -ExecutionPolicy Bypass -File package.ps1
 # Output: dist\V.IV-Player-<version>-windows-x64.zip
 
@@ -6,11 +6,11 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
-cargo build --release
+cargo build --profile dist
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-$exe = Join-Path $targetDir "release\viv-player.exe"
+$exe = Join-Path $targetDir "dist\viv-player.exe"
 
 $stage = "dist\V.IV Player"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }

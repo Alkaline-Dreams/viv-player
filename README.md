@@ -38,6 +38,7 @@ On first launch your Windows `Music` folder is indexed automatically; add or rem
 | Ctrl+F or / | Search library |
 | Q | Playback queue |
 | L | Lyrics view |
+| B | Next moving background, on the lyrics page or in full screen |
 | F11 | Full-screen view with the cover, song and lyrics |
 | S / R | Shuffle / repeat off, all or one song |
 | Ctrl+, | Settings |
@@ -66,7 +67,7 @@ Settings, the library, the queue and your place in it are saved to `%APPDATA%\V.
 cargo run --release
 ```
 
-To make the portable zip in `dist\`:
+That build is quick to repeat after a change. To make the portable zip in `dist\`, which is fully optimized and takes longer:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File package.ps1

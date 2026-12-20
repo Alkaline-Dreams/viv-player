@@ -44,8 +44,29 @@ todo = "warn"
 redundant_closure_for_method_calls = "warn"
 semicolon_if_nothing_returned = "warn"
 
+[profile.dev]
+# Enough for line numbers in a panic, and quicker to build and link.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
-# Smaller, faster release builds.
+# For trying things out: only what changed is built again, on every core.
+lto = "off"
+codegen-units = 256
+incremental = true
+strip = true
+
+[profile.release.package."*"]
+codegen-units = 16
+
+[profile.dist]
+# What package.ps1 gives to others: slow to build, but smaller and a bit faster.
+inherits = "release"
 lto = "thin"
 codegen-units = 1
-strip = true
+incremental = false
+
+[profile.dist.package."*"]
+codegen-units = 1
