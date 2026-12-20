@@ -49,6 +49,7 @@ use crate::{
         engine::AudioEngine,
         media_keys::MediaKeys,
         playback::{Repeat, Rng},
+        spectrum::Spectrum,
     },
     files::collect_audio_paths,
     library::{self, CustomCover, LibraryStore, LibraryTrack},
@@ -174,6 +175,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) decoded_images: DecodedImages,
     /// The moving background of the Lyrics view.
     pub(crate) lyrics_bg: LyricsBgState,
+    pub(crate) spectrum: Spectrum,
     pub(crate) liquid_pacer: FramePacer,
     pub(crate) lyrics_frame: lyrics::LyricsFrame,
     pub(crate) awaiting_lyrics_frame: bool,
@@ -405,6 +407,7 @@ impl MusicPlayer {
             rename_layout: Default::default(),
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
+            spectrum: Spectrum::default(),
             liquid_pacer: FramePacer::default(),
             lyrics_frame: lyrics::LyricsFrame::default(),
             awaiting_lyrics_frame: false,

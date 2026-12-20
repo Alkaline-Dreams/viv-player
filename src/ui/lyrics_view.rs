@@ -45,6 +45,25 @@ pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
     }
 }
 
+/// A button that lets the moving background through, as tall as the others in
+/// the bar above a page.
+pub(crate) fn lyrics_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(scaled(36.)))
+        .px_3()
+        .rounded(px(CORNER))
+        .cursor_pointer()
+        .text_sm()
+        .whitespace_nowrap()
+        .bg(with_alpha(0x000000, 0.25))
+        .hover(|s| s.bg(with_alpha(0x000000, 0.5)))
+        .child(label)
+}
+
 /// A lyric whose rows fade near the edges of the view.
 fn fading_text(text: SharedString, fade: EdgeFade) -> Div {
     div()
@@ -180,17 +199,6 @@ impl MusicPlayer {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_4()
-                            .pt_2()
-                            .text_xs()
-                            .child(self.render_lyrics_edit_button("Create lyrics", cx)),
-                    )
                     .child(self.render_now_playing(song, window))
                     .into_any_element(),
                 // Only for a moment, so a message would just flash by.
@@ -206,20 +214,6 @@ impl MusicPlayer {
             .flex_col()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
-                    .px_4()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(with_alpha(TEXT, 0.55))
-                    .child(loaded.describe())
-                    .children(self.render_lyrics_sync_button(cx))
-                    .child(self.render_lyrics_edit_button("Edit", cx)),
-            )
-            .child(
-                div()
                     .flex_1()
                     .min_h_0()
                     .child(self.render_lyric_lines(loaded, 1., cx)),
@@ -230,24 +224,39 @@ impl MusicPlayer {
         wrap(content)
     }
 
-    fn render_lyrics_edit_button(
-        &self,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        div()
-            .id("lyrics-edit-open")
-            .px_2p5()
-            .py_0p5()
-            .rounded(px(CORNER))
-            .cursor_pointer()
-            .bg(with_alpha(0x000000, 0.25))
-            .hover(|s| s.bg(with_alpha(0x000000, 0.5)))
-            .text_color(with_alpha(TEXT, 0.85))
-            .child(label)
-            .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
+    /// Where the lyrics are from and the buttons to change them, for the bar
+    /// above the page.
+    pub(crate) fn render_lyrics_actions(&self, cx: &mut Context<Self>) -> Div {
+        let edit = |label: &'static str| {
+            lyrics_button("lyrics-edit-open", label)
+                .text_color(with_alpha(TEXT, 0.85))
+                .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
+        };
+        let actions = div().flex().items_center().gap_2();
+        let loaded = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref());
+        if self.current.is_none() {
+            return actions;
+        }
+        match (loaded, &self.shown_song) {
+            (Some(loaded), _) => {
+                let edit = edit("Edit");
+                actions
+                    .child(
+                        div()
+                            .max_w(px(scaled(300.)))
+                            .mr_1()
+                            .truncate()
+                            .text_sm()
+                            .text_color(with_alpha(TEXT, 0.6))
+                            .child(loaded.describe()),
+                    )
+                    .children(self.render_lyrics_sync_button(cx))
+                    .child(edit)
+            }
+            (None, Some(song)) if !song.has_lyrics => actions.child(edit("Create lyrics")),
+            _ => actions,
+        }
     }
-
     /// The scrolling lyrics. Their text is `zoom` times the usual size.
     pub(crate) fn render_lyric_lines(
         &self,

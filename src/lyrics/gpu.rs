@@ -1,4 +1,4 @@
-//! Draws the liquid background of the Lyrics view on the graphics card.
+//! Draws the moving background of the Lyrics view on the graphics card.
 //!
 //! GPUI has no way to run a shader of our own, so this has its own small
 //! Direct3D device: it draws into an image no one sees and copies that back.
@@ -23,9 +23,10 @@ use windows::{
     core::{PCSTR, s},
 };
 
-use super::backdrop::{Lab, Motion, RIPPLES, SOFTNESS, SPOTS};
+use super::backdrop::{LIGHTS, Lab, Motion, RIPPLES, SOFTNESS, SPOTS, Scene, night};
+use crate::audio::spectrum::BANDS;
 
-const SHADER: &str = include_str!("swirl.hlsl");
+const SHADER: &str = concat!(include_str!("swirl.hlsl"), include_str!("visuals.hlsl"));
 
 /// What the shader is told for each image. Matches `Params` in swirl.hlsl.
 #[repr(C)]
@@ -34,12 +35,17 @@ struct Params {
     places: [[f32; 4]; SPOTS],
     slants: [[f32; 4]; RIPPLES],
     phases: [[f32; 4]; RIPPLES],
+    bands: [[f32; 4]; BANDS],
+    lights: [[f32; 4]; LIGHTS],
+    clocks: [[f32; 4]; BANDS],
+    night: [f32; 4],
     aspect: f32,
     softness: f32,
     sheen: f32,
-    unused: f32,
+    style_mix: f32,
     pixels: [f32; 2],
-    padding: [f32; 2],
+    style_from: i32,
+    style: i32,
 }
 
 pub struct GpuSwirl {
@@ -164,13 +170,15 @@ impl GpuSwirl {
             })
         }
     }
+
     /// Draw one image and wait for it. The pixels are blue first, for GPUI.
-    /// `sheen` is how strongly the surface catches the light, from 0.
+    /// `sheen` is how strongly the liquid catches the light, from 0.
     pub fn draw(
         &mut self,
         size: (u32, u32),
         spots: &[Lab; SPOTS],
         motion: &Motion,
+        scene: &Scene,
         sheen: f32,
     ) -> Result<RgbaImage> {
         let target = match self.target.take() {
@@ -179,17 +187,23 @@ impl GpuSwirl {
             _ => self.make_target(size)?,
         };
         let target = self.target.insert(target);
+        let dark = night(spots);
         let params = Params {
             spots: spots.map(|c| [c.l, c.a, c.b, 0.]),
             places: motion.places.map(|(x, y)| [x, y, 0., 0.]),
             slants: motion.ripples.map(|r| [r.sin, r.cos, r.tight, r.push]),
             phases: motion.ripples.map(|r| [r.across, r.down, 0., 0.]),
+            bands: scene.bands.map(|level| [level, 0., 0., 0.]),
+            lights: motion.lights,
+            clocks: motion.clocks.map(|clock| [clock, 0., 0., 0.]),
+            night: [dark.l, dark.a, dark.b, 0.],
             aspect: motion.aspect,
             softness: SOFTNESS,
             sheen,
-            unused: 0.,
+            style_mix: scene.mix,
             pixels: [target.width as f32, target.height as f32],
-            padding: [0.; 2],
+            style_from: scene.from.map_or(-1, |style| style as i32),
+            style: scene.style as i32,
         };
         let row = target.width as usize * 4;
         let mut pixels = vec![0; row * target.height as usize];
@@ -214,7 +228,7 @@ impl GpuSwirl {
     }
 }
 
-/// Compile `swirl.hlsl` once per process and reuse the bytecode whenever the
+/// Compile the shaders once per process and reuse the bytecode whenever the
 /// D3D11 device is recreated on re-entering Lyrics / Full Screen.
 fn compiled_shaders() -> Result<(&'static [u8], &'static [u8])> {
     static CACHE: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
@@ -262,6 +276,9 @@ mod tests {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 
     use super::{super::backdrop::*, *};
+    use crate::settings::BackgroundStyle;
+
+    const LIQUID: Scene = Scene::only(BackgroundStyle::Liquid, [0.; BANDS]);
 
     #[test]
     fn draws_the_same_as_without_a_graphics_card() {
@@ -270,7 +287,9 @@ mod tests {
         let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
         for (t, aspect) in [(3., 1.6), (500., 0.8), (90_000., 2.4)] {
             let motion = Motion::at(t, aspect);
-            let a = gpu.draw((FIELD_W, FIELD_H), &spots, &motion, 0.).unwrap();
+            let a = gpu
+                .draw((FIELD_W, FIELD_H), &spots, &motion, &LIQUID, 0.)
+                .unwrap();
             let b = draw_swirl(&spots, &motion);
             for (a, b) in a.as_raw().iter().zip(b.as_raw()) {
                 assert!(a.abs_diff(*b) <= 2, "{a} and {b} at {t}");
@@ -288,7 +307,13 @@ mod tests {
         let spots = LyricsBackdrop::from_image(&white, 1).spots;
         let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
         let image = gpu
-            .draw((FIELD_W, FIELD_H), &spots, &Motion::at(3., 1.6), SHEEN)
+            .draw(
+                (FIELD_W, FIELD_H),
+                &spots,
+                &Motion::at(3., 1.6),
+                &LIQUID,
+                SHEEN,
+            )
             .unwrap();
         let brightest = image.pixels().map(|p| p[1]).max().unwrap();
         assert!((90..160).contains(&brightest), "{brightest}");
@@ -299,7 +324,9 @@ mod tests {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
         let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
         for size in [(64, 40), (333, 217), (64, 40)] {
-            let image = gpu.draw(size, &spots, &Motion::at(3., 1.6), SHEEN).unwrap();
+            let image = gpu
+                .draw(size, &spots, &Motion::at(3., 1.6), &LIQUID, SHEEN)
+                .unwrap();
             assert_eq!(image.dimensions(), size);
             let corner = image.get_pixel(size.0 - 1, size.1 - 1);
             assert!(corner.0[..3].iter().any(|c| *c > 10), "{corner:?}");
@@ -320,8 +347,8 @@ mod tests {
             r.across = 1e-4;
             r.down = 1e-4;
         }
-        let a = gpu.draw((64, 40), &spots, &before, SHEEN).unwrap();
-        let b = gpu.draw((64, 40), &spots, &after, SHEEN).unwrap();
+        let a = gpu.draw((64, 40), &spots, &before, &LIQUID, SHEEN).unwrap();
+        let b = gpu.draw((64, 40), &spots, &after, &LIQUID, SHEEN).unwrap();
         let max_diff = a
             .as_raw()
             .iter()
@@ -330,5 +357,51 @@ mod tests {
             .max()
             .unwrap();
         assert!(max_diff <= 2, "phase wrap caused jump of {max_diff}");
+    }
+
+    #[test]
+    fn every_style_moves_with_the_music_and_leaves_lyrics_readable() {
+        let white = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            64,
+            image::Rgb([255; 3]),
+        ));
+        let spots = LyricsBackdrop::from_image(&white, 1).spots;
+        let motion = Motion::at(40., 1.6);
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let mut draw = |style, level| {
+            let scene = Scene::only(style, [level; BANDS]);
+            let image = gpu
+                .draw((FIELD_W, FIELD_H), &spots, &motion, &scene, SHEEN)
+                .unwrap();
+            let greens: Vec<u32> = image.pixels().map(|p| u32::from(p[1])).collect();
+            let most = greens.iter().copied().max().unwrap();
+            (greens.iter().sum::<u32>() / greens.len() as u32, most)
+        };
+        for style in BackgroundStyle::ALL.into_iter().skip(1) {
+            let (quiet, loud) = (draw(style, 0.), draw(style, 1.));
+            assert!(loud.0 > quiet.0 + 8, "{style:?}: {quiet:?} then {loud:?}");
+            assert!(loud.1 < 160, "{style:?} gets as bright as {}", loud.1);
+        }
+    }
+
+    #[test]
+    fn a_style_starts_from_one_dark_color() {
+        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
+        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let scene = Scene {
+            from: None,
+            mix: 0.,
+            ..Scene::only(BackgroundStyle::Aurora, [1.; BANDS])
+        };
+        let image = gpu
+            .draw((64, 40), &spots, &Motion::at(3., 1.6), &scene, SHEEN)
+            .unwrap();
+        let first = plain_image(night(&spots));
+        for pixel in image.pixels() {
+            for (a, b) in pixel.0.iter().zip(first.get_pixel(0, 0).0) {
+                assert!(a.abs_diff(b) <= 1, "{pixel:?}");
+            }
+        }
     }
 }

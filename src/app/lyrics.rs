@@ -6,8 +6,9 @@ use gpui::{Context, Pixels, Point, Size, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
+    audio::{engine::AudioEngine, spectrum::BANDS},
     lyrics::{Lyrics, backdrop::LyricsBackdrop, sweep},
-    settings::palette,
+    settings::{BackgroundStyle, palette},
 };
 
 pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
@@ -91,6 +92,19 @@ impl MusicPlayer {
         }
     }
 
+    /// Change to the next style of moving background, where one is on screen. If
+    /// it's turned off on the page, turn it on.
+    pub(crate) fn next_background(&mut self, cx: &mut Context<Self>) {
+        if !self.lyrics_showing() {
+            return;
+        }
+        if self.settings.liquid || self.full_view.open {
+            self.change(|s| s.background = s.background.next(), cx);
+        } else {
+            self.change(|s| s.liquid = true, cx);
+        }
+    }
+
     pub(crate) fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.nav == NavView::Queue && !self.full_view.open {
             self.navigate(NavView::Songs, cx);
@@ -159,6 +173,9 @@ impl MusicPlayer {
         if switched || self.liquid_pacer.due(now) {
             let interval = self.settings.liquid_interval();
             self.liquid_pacer.drew(now, interval);
+            let style = self.settings.background;
+            let bands = self.music_levels(liquid && style != BackgroundStyle::Liquid);
+            self.lyrics_bg.set_scene(style, bands);
             let full_size = self.full_view.open.then(|| window.scale_factor());
             if let Some(retired) = self.lyrics_bg.step(self.is_playing(), full_size) {
                 let _ = window.drop_image(retired);
@@ -188,6 +205,16 @@ impl MusicPlayer {
         } else {
             self.await_lyrics_frame(window, cx);
         }
+    }
+
+    /// How loud the playing song is from bass to treble, if that's `needed`.
+    fn music_levels(&mut self, needed: bool) -> [f32; BANDS] {
+        if !needed {
+            return [0.; BANDS];
+        }
+        let playing = self.engine.as_ref().filter(|_| self.is_playing());
+        let levels = playing.map(AudioEngine::levels);
+        self.spectrum.listen(levels.as_ref().map(|l| &l.tap))
     }
 
     /// Something on the page moves quickly enough to need every frame. The

@@ -12,6 +12,8 @@ use std::{
 
 use rodio::{ChannelCount, Sample, SampleRate, Source, source::SeekError};
 
+use crate::audio::spectrum::Tap;
+
 /// How quickly a changed loudness correction settles, in seconds.
 const GLIDE_SECS: f32 = 0.5;
 
@@ -20,6 +22,8 @@ pub struct Levels {
     gain: AtomicU32,
     /// Seconds to fade out over; 0 while the song isn't fading out.
     fade_out: AtomicU32,
+    /// What the song sounds like right now, whatever the volume is set to.
+    pub tap: Tap,
 }
 
 impl Levels {
@@ -27,6 +31,7 @@ impl Levels {
         Arc::new(Self {
             gain: AtomicU32::new(gain.to_bits()),
             fade_out: AtomicU32::new(0),
+            tap: Tap::new(),
         })
     }
 
@@ -54,6 +59,8 @@ pub struct Leveled<S> {
     amp: f32,
     /// Samples left in this frame, so every channel gets the same level.
     frame_left: u16,
+    /// The samples added up for the next one in the tap, and how many.
+    heard: (f32, u32),
 }
 
 impl<S: Source> Leveled<S> {
@@ -66,6 +73,7 @@ impl<S: Source> Leveled<S> {
             fade: if fade_in.is_zero() { 1. } else { 0. },
             amp: 0.,
             frame_left: 0,
+            heard: (0., 0),
         }
     }
 
@@ -94,6 +102,21 @@ impl<S: Source> Leveled<S> {
         self.amp = self.gain * curve;
         true
     }
+
+    /// Leave the average of every channel in the tap.
+    fn hear(&mut self, sample: Sample) {
+        self.heard.0 += sample;
+        self.heard.1 += 1;
+        if self.frame_left > 0 {
+            return;
+        }
+        let rate = self.song.sample_rate().get();
+        let thinning = Tap::thinning(rate);
+        if self.heard.1 >= thinning * u32::from(self.song.channels().get()) {
+            let (sum, count) = std::mem::take(&mut self.heard);
+            self.levels.tap.push(sum / count as f32, rate / thinning);
+        }
+    }
 }
 
 impl<S: Source> Iterator for Leveled<S> {
@@ -107,7 +130,9 @@ impl<S: Source> Iterator for Leveled<S> {
             self.frame_left = self.song.channels().get();
         }
         self.frame_left -= 1;
-        self.song.next().map(|s| s * self.amp)
+        let sample = self.song.next()? * self.amp;
+        self.hear(sample);
+        Some(sample)
     }
 }
 

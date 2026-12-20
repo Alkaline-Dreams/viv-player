@@ -275,6 +275,7 @@ impl MusicPlayer {
                     )
                 },
             ),
+            NavView::Lyrics => self.render_lyrics_actions(cx),
             _ => div().flex().items_center().gap_2(),
         };
 

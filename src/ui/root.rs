@@ -10,10 +10,10 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseMenu, FocusSearch, NavBack, NavForward, NextTrack, OpenSettings, PlayPause, PrevTrack,
-        Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite, ToggleFullView, ToggleLyrics,
-        ToggleMute, ToggleQueue, ToggleRepeat, ToggleShuffle, ToggleTrackInfo, VolumeDown,
-        VolumeUp,
+        CloseMenu, FocusSearch, NavBack, NavForward, NextBackground, NextTrack, OpenSettings,
+        PlayPause, PrevTrack, Quit, SeekBackward, SeekForward, SelectAll, ToggleFavorite,
+        ToggleFullView, ToggleLyrics, ToggleMute, ToggleQueue, ToggleRepeat, ToggleShuffle,
+        ToggleTrackInfo, VolumeDown, VolumeUp,
     },
     app::{
         MusicPlayer,
@@ -149,6 +149,7 @@ impl Render for MusicPlayer {
             .on_action(shortcut::<ToggleLyrics>(free, Self::toggle_lyrics, cx))
             .on_action(shortcut::<ToggleQueue>(free, Self::toggle_queue, cx))
             .on_action(shortcut::<ToggleFullView>(free, Self::toggle_full_view, cx))
+            .on_action(shortcut::<NextBackground>(free, Self::next_background, cx))
             .on_action(shortcut::<ToggleMute>(free, Self::toggle_mute, cx))
             .on_action(shortcut::<ToggleFavorite>(
                 free,

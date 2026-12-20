@@ -12,6 +12,7 @@ use crate::{
     theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::{
         controls::{pill, stepper},
+        lyrics_view::lyrics_button,
         settings_view::{PACE_FACTOR, offset_label},
     },
 };
@@ -57,23 +58,13 @@ impl MusicPlayer {
         let changed = self.lyrics_sync() != LyricsSync::default();
         let lit = self.lyrics_sync_open || changed;
         Some(
-            div()
-                .id("lyrics-sync-open")
-                .px_2p5()
-                .py_0p5()
-                .rounded(px(CORNER))
-                .cursor_pointer()
-                .bg(with_alpha(
-                    0x000000,
-                    if self.lyrics_sync_open { 0.45 } else { 0.25 },
-                ))
-                .hover(|s| s.bg(with_alpha(0x000000, 0.5)))
+            lyrics_button("lyrics-sync-open", "Sync")
+                .when(self.lyrics_sync_open, |d| d.bg(with_alpha(0x000000, 0.45)))
                 .text_color(if lit {
                     Hsla::from(rgb(palette().hover))
                 } else {
                     with_alpha(TEXT, 0.8)
                 })
-                .child("Sync")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.lyrics_sync_open = !this.lyrics_sync_open;
                     cx.notify();
@@ -163,7 +154,7 @@ impl MusicPlayer {
                 .id("lyrics-sync-panel")
                 .occlude()
                 .absolute()
-                .top(px(scaled(44.)))
+                .top(px(scaled(4.)))
                 .right(px(scaled(16.)))
                 .w(px(scaled(440.)))
                 .p_4()

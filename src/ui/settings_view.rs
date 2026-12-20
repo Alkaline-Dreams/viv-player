@@ -9,7 +9,7 @@ use crate::{
     format::format_count,
     library,
     settings::{
-        self, Accent, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
+        self, Accent, BackgroundStyle, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
         LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
         PACE_MIN, Settings,
     },
@@ -296,7 +296,15 @@ impl MusicPlayer {
                 )
             }));
 
-        // ---- liquid background ----
+        // ---- moving background ----
+        let styles = self.render_dropdown(
+            "background-dropdown",
+            s.background.label(),
+            BackgroundStyle::ALL.map(|style| (style.label(), style == s.background, style)),
+            |this, &style, cx| this.change(|s| s.background = style, cx),
+            |_| {},
+            cx,
+        );
         let liquid = toggle("liquid", s.liquid)
             .on_click(cx.listener(|this, _, _, cx| this.change(|s| s.liquid = !s.liquid, cx)));
         let liquid_speed = setting_stepper(
@@ -310,18 +318,18 @@ impl MusicPlayer {
             true,
             cx,
         );
-        let liquid_fps = div()
-            .flex()
-            .gap_1()
-            .children(LIQUID_FPS.into_iter().enumerate().map(|(i, fps)| {
-                let label = match fps {
-                    0 => "Unlimited".to_string(),
-                    fps => fps.to_string(),
-                };
-                pill(("liquid-fps", i), label, fps == s.liquid_fps).on_click(
-                    cx.listener(move |this, _, _, cx| this.change(|s| s.liquid_fps = fps, cx)),
-                )
-            }));
+        let fps_label = |fps: u32| match fps {
+            0 => "Unlimited".to_string(),
+            fps => format!("{fps} fps"),
+        };
+        let liquid_fps = self.render_dropdown(
+            "liquid-fps-dropdown",
+            fps_label(s.liquid_fps),
+            LIQUID_FPS.map(|fps| (fps_label(fps), fps == s.liquid_fps, fps)),
+            |this, &fps, cx| this.change(|s| s.liquid_fps = fps, cx),
+            |_| {},
+            cx,
+        );
 
         // ---- appearance ----
         let custom_selected = matches!(s.accent, Accent::Custom(_));
@@ -437,7 +445,8 @@ impl MusicPlayer {
             .child(row("Wipe speed", pace))
             .child(row("Timing offset", offset))
             .child(row("Text size", sizes))
-            .child(section("Liquid background"))
+            .child(section("Moving background"))
+            .child(row("Style", styles))
             .child(row("Show on lyrics page", liquid))
             .child(row("Speed", liquid_speed))
             .child(row("Max frame rate", liquid_fps))

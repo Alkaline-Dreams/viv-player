@@ -18,6 +18,7 @@ actions!(
         ToggleLyrics,
         ToggleQueue,
         ToggleFullView,
+        NextBackground,
         ToggleShuffle,
         ToggleRepeat,
         FocusSearch,

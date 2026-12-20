@@ -1,19 +1,27 @@
-// The liquid background of the Lyrics view. `draw_swirl` in backdrop.rs does
-// the same without a graphics card, minus the sheen; keep the two in step.
+// The liquid background of the Lyrics view, and what every background shares;
+// the rest are in visuals.hlsl. `draw_swirl` in backdrop.rs does the same without a graphics card, minus the sheen; keep the two in step.
 
 static const int SPOTS = 18;
 static const int RIPPLES = 4;
+static const int BANDS = 8;
+static const int LIGHTS = 28;
 
 cbuffer Params : register(b0) {
     float4 spots[SPOTS];     // Oklab color
     float4 places[SPOTS];    // x, y
     float4 slants[RIPPLES];  // sin, cos, tightness, push
     float4 phases[RIPPLES];  // across, down
+    float4 bands[BANDS];     // how loud, from bass to treble
+    float4 lights[LIGHTS];   // x, y, size, brightness
+    float4 clocks[BANDS];    // each from 0 to 2 pi, at its own speed
+    float4 night;            // Oklab color behind the lights
     float aspect;
     float softness;
     float sheen;
-    float unused;
+    float style_mix;         // how far from `style_from` to `style`
     float2 pixels;
+    int style_from;          // -1 is just the color behind the lights
+    int style;
 };
 
 float4 vertex(uint id : SV_VertexID) : SV_Position {
@@ -46,21 +54,25 @@ float height(float2 p) {
     return 0.42 * swell + 0.40 * sqrt(fold * fold + 0.09);
 }
 
-float3 to_srgb(float3 lab) {
+float3 to_linear(float3 lab) {
     float3 lms = float3(
         lab.x + 0.39633778 * lab.y + 0.21580376 * lab.z,
         lab.x - 0.105561346 * lab.y - 0.06385417 * lab.z,
         lab.x - 0.08948418 * lab.y - 1.2914855 * lab.z);
     lms = lms * lms * lms;
-    float3 c = saturate(float3(
+    return float3(
         4.0767417 * lms.x - 3.3077116 * lms.y + 0.23096994 * lms.z,
         -1.268438 * lms.x + 2.6097574 * lms.y - 0.3413194 * lms.z,
-        -0.0041960863 * lms.x - 0.7034186 * lms.y + 1.7076147 * lms.z));
+        -0.0041960863 * lms.x - 0.7034186 * lms.y + 1.7076147 * lms.z);
+}
+
+float3 encode(float3 light) {
+    float3 c = saturate(light);
     return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055;
 }
 
-float4 pixel(float4 at : SV_Position) : SV_Target {
-    float2 p = (at.xy / pixels - 0.5) * float2(aspect, 1);
+// The color at `p`, which is `at` in pixels.
+float3 liquid(float2 p, float2 at) {
     float2 q = stir(p);
     float3 sum = 0;
     float total = 1e-9;
@@ -95,12 +107,10 @@ float4 pixel(float4 at : SV_Position) : SV_Target {
         lab.yz *= 1 + sheen * (0.12 * saturate(-lit) - 0.14 * glint);
 
         // Gentle radial vignette to frame the lyrics with atmospheric depth.
-        float2 uv = (at.xy / pixels - 0.5) * 2.0;
+        float2 uv = (at / pixels - 0.5) * 2.0;
         float vig = smoothstep(0.45, 1.45, length(uv));
         lab.x *= 1.0 - sheen * 0.22 * vig;
     }
-
-    // Speckle by less than one step, so slow blends don't show bands.
-    float speckle = frac(52.9829189 * frac(dot(floor(at.xy), float2(0.06711056, 0.00583715))));
-    return float4(to_srgb(lab) + (speckle - 0.5) / 255, 1);
+    return lab;
 }
+

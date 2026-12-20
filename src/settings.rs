@@ -51,7 +51,8 @@ pub struct Settings {
     pub lyrics_offset_ms: i32,
     pub lyrics_size: LyricsSize,
 
-    // ---- liquid background ----
+    // ---- moving background ----
+    pub background: BackgroundStyle,
     /// Show it on the Lyrics page. Without it, that has one plain color. Full
     /// screen always shows it.
     pub liquid: bool,
@@ -113,6 +114,7 @@ impl Default for Settings {
             karaoke_pace: PACE_DEFAULT,
             lyrics_offset_ms: 0,
             lyrics_size: LyricsSize::Medium,
+            background: BackgroundStyle::Liquid,
             liquid: true,
             liquid_speed: 100,
             liquid_fps: LIQUID_FPS_DEFAULT,
@@ -135,7 +137,7 @@ pub const PACE_DEFAULT: f32 = 0.075;
 /// Lyrics offset range and step.
 pub const OFFSET_LIMIT_MS: i32 = 5000;
 pub const OFFSET_STEP_MS: i32 = 100;
-/// Speed range and step of the liquid background, in percent.
+/// Speed range and step of the moving background, in percent.
 pub const LIQUID_SPEED_MIN: u32 = 10;
 pub const LIQUID_SPEED_MAX: u32 = 300;
 pub const LIQUID_SPEED_STEP: u32 = 10;
@@ -145,7 +147,7 @@ pub const LIQUID_FPS: [u32; 5] = [15, 30, 60, 120, 0];
 const LIQUID_FPS_DEFAULT: u32 = 30;
 
 impl Settings {
-    /// The time between frames of the liquid background, if they're limited.
+    /// The time between frames of the moving background, if they're limited.
     pub fn liquid_interval(&self) -> Option<Duration> {
         Duration::from_secs(1).checked_div(self.liquid_fps)
     }
@@ -251,6 +253,40 @@ impl LyricsSize {
             LyricsSize::Small => "Small",
             LyricsSize::Medium => "Medium",
             LyricsSize::Large => "Large",
+        }
+    }
+}
+
+/// What moves behind the lyrics. All but the first follow the music. The
+/// shader knows them by number, in this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundStyle {
+    #[default]
+    Liquid,
+    Aurora,
+    Waves,
+    Lanterns,
+}
+
+impl BackgroundStyle {
+    pub const ALL: [BackgroundStyle; 4] = [
+        BackgroundStyle::Liquid,
+        BackgroundStyle::Aurora,
+        BackgroundStyle::Waves,
+        BackgroundStyle::Lanterns,
+    ];
+
+    /// The one after it, and the first after the last.
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BackgroundStyle::Liquid => "Liquid",
+            BackgroundStyle::Aurora => "Aurora",
+            BackgroundStyle::Waves => "Waves",
+            BackgroundStyle::Lanterns => "Lanterns",
         }
     }
 }
@@ -435,5 +471,15 @@ mod tests {
         let wb = small.window_bounds.unwrap();
         assert_eq!((wb.width, wb.height), (WINDOW_MIN_WIDTH, 1300.));
         assert_eq!((wb.x, wb.y), (good_wb.x, good_wb.y));
+    }
+
+    #[test]
+    fn stepping_through_the_backgrounds_shows_each_once() {
+        let mut style = BackgroundStyle::default();
+        for expected in BackgroundStyle::ALL {
+            assert_eq!(style, expected);
+            style = style.next();
+        }
+        assert_eq!(style, BackgroundStyle::default());
     }
 }

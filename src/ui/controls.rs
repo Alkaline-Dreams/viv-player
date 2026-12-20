@@ -225,7 +225,7 @@ impl MusicPlayer {
         &self,
         id: &'static str,
         current: L,
-        options: impl Iterator<Item = (L, bool, T)>,
+        options: impl IntoIterator<Item = (L, bool, T)>,
         pick: fn(&mut Self, &T, &mut Context<Self>),
         before_open: fn(&mut Self),
         cx: &mut Context<Self>,
@@ -233,37 +233,40 @@ impl MusicPlayer {
         let p = palette();
         let open = self.open_dropdown == Some(id);
         let menu = open.then(|| {
-            let rows = options.enumerate().map(|(i, (label, selected, choice))| {
-                div()
-                    .id(("option", i))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .map(|d| {
-                        if selected {
-                            d.bg(rgb(p.tint))
-                        } else {
-                            d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
-                        }
-                    })
-                    .child(div().min_w_0().truncate().child(label.into()))
-                    .when(selected, |d| {
-                        d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_dropdown = None;
-                        pick(this, &choice, cx);
-                        cx.notify();
-                    }))
-            });
+            let rows = options
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, selected, choice))| {
+                    div()
+                        .id(("option", i))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(CORNER))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(rgb(TEXT))
+                        .map(|d| {
+                            if selected {
+                                d.bg(rgb(p.tint))
+                            } else {
+                                d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
+                            }
+                        })
+                        .child(div().min_w_0().truncate().child(label.into()))
+                        .when(selected, |d| {
+                            d.child(div().flex_none().text_color(rgb(p.accent)).child("✓"))
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_dropdown = None;
+                            pick(this, &choice, cx);
+                            cx.notify();
+                        }))
+                });
             deferred(
                 div()
                     .id("menu")

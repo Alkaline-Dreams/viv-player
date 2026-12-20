@@ -303,6 +303,11 @@ impl AudioEngine {
         self.sync_volume();
     }
 
+    /// The playing song's controls, and what it sounds like right now.
+    pub fn levels(&self) -> Arc<Levels> {
+        self.playing.borrow().levels.clone()
+    }
+
     /// Glide the playing song to a new loudness correction.
     pub fn set_gain(&self, gain: f32) {
         self.playing.borrow().levels.set_gain(gain);
