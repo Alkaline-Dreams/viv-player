@@ -411,12 +411,21 @@ impl Render for MusicPlayer {
 
 impl MusicPlayer {
     /// The color at the top of a page: its cover's, or a hint of the
-    /// accent color without one.
+    /// accent color without one. A playlist's icon on a gradient gives the
+    /// gradient, from left to right, as on its tile.
     fn render_page_wash(&self) -> impl IntoElement + use<> {
         let (tint, amount, height) = match self.tints.page {
             Some(tint) => (tint, 0.85, 440.),
             None => (Tint::accent(), 0.16, 320.),
         };
+        let start = rgb(tint.over(BG, amount));
+        let end = self
+            .tints
+            .page_end
+            .filter(|_| self.tints.page.is_some())
+            .map_or(start, |end| {
+                rgb(Tint { color: end, ..tint }.over(BG, amount))
+            });
         div()
             .absolute()
             .top_0()
@@ -424,10 +433,15 @@ impl MusicPlayer {
             .w_full()
             .h(px(scaled(height)))
             .bg(linear_gradient(
-                180.,
-                linear_color_stop(rgb(tint.over(BG, amount)), 0.),
-                linear_color_stop(rgb(BG), 1.),
+                90.,
+                linear_color_stop(start, 0.),
+                linear_color_stop(end, 1.),
             ))
+            .child(div().size_full().bg(linear_gradient(
+                180.,
+                linear_color_stop(with_alpha(BG, 0.), 0.),
+                linear_color_stop(rgb(BG), 1.),
+            )))
     }
 
     /// Follow the pointer during a drag, wherever it goes. An open dialog

@@ -85,6 +85,9 @@ pub(crate) struct Tints {
     /// The color of the album, artist or playlist whose page is open, if it
     /// has a cover.
     pub(crate) page: Option<Tint>,
+    /// What the page's color turns into across the top, for a playlist whose
+    /// icon is on a gradient.
+    pub(crate) page_end: Option<u32>,
     /// The playing song's cover in the sidebar.
     pub(crate) cover: Option<Arc<Image>>,
     cover_wait: Option<Instant>,
@@ -101,6 +104,7 @@ impl Default for Tints {
             changed: None,
             song: Tint::NONE,
             page: None,
+            page_end: None,
             cover: None,
             cover_wait: None,
             cover_opened: None,
@@ -158,6 +162,7 @@ impl MusicPlayer {
             window.request_animation_frame();
         }
 
+        self.tints.page_end = None;
         self.tints.page = match &self.nav {
             NavView::AlbumDetail(key) => {
                 let album = self.view_cache.all_albums.iter().find(|a| a.key == *key);
@@ -172,8 +177,15 @@ impl MusicPlayer {
             NavView::Playlist(ix) => {
                 let playlist = self.library_store.playlists.get(*ix);
                 let cover = playlist.and_then(|pl| self.playlist_cover_image(*ix, pl));
-                let icon = playlist.map(|pl| tint_of(pl.gradient.stops(palette().accent).0));
-                cover.and_then(|c| self.tints.of(&c)).or(icon)
+                match cover.and_then(|c| self.tints.of(&c)) {
+                    Some(color) => Some(color),
+                    // The icon's tile, from one corner to the other.
+                    None => playlist.map(|pl| {
+                        let (start, end) = pl.gradient.stops(palette().accent);
+                        self.tints.page_end = Some(tint_of(end));
+                        tint_of(start)
+                    }),
+                }
             }
             _ => None,
         }
