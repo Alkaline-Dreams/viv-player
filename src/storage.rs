@@ -102,7 +102,7 @@ impl JsonFile {
         self.load_from(app_data_dir().as_deref(), false).value
     }
 
-    fn load_from<T: Default + DeserializeOwned>(
+    pub(crate) fn load_from<T: Default + DeserializeOwned>(
         &self,
         dir: Option<&Path>,
         tidy: bool,
@@ -162,7 +162,7 @@ impl JsonFile {
         }
     }
 
-    fn save_to(&self, dir: &Path, value: &impl Serialize, turn: u64) -> Result<()> {
+    pub(crate) fn save_to(&self, dir: &Path, value: &impl Serialize, turn: u64) -> Result<()> {
         let mut last_saved = self
             .last_saved
             .lock()

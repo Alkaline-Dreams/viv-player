@@ -49,17 +49,17 @@ where
 }
 
 /// What a look through the library's folders turned up.
-struct Found {
-    paths: Vec<PathBuf>,
+pub(super) struct Found {
+    pub(super) paths: Vec<PathBuf>,
     /// Songs that are new, or changed since their tags were saved.
-    changed: Vec<PathBuf>,
+    pub(super) changed: Vec<PathBuf>,
     /// Folders that couldn't be opened, say on a drive that isn't connected.
     unreachable: Vec<PathBuf>,
 }
 
 /// Blocking: list the library's songs. Those in a folder that can't be opened
 /// are taken from `saved`, so they aren't forgotten.
-fn find_songs(
+pub(super) fn find_songs(
     folders: &[PathBuf],
     standalone: &[PathBuf],
     saved: &BTreeMap<PathBuf, CachedTags>,
@@ -355,6 +355,8 @@ impl MusicPlayer {
                 }
             }
 
+            this.update(cx, |this, _| this.save_found_now()).ok();
+
             // Phase 2c: prune orphaned thumbnail files on disk.
             if let Ok(live_keys) = this.read_with(cx, |this, _| {
                 this.library_store
@@ -435,7 +437,7 @@ impl MusicPlayer {
         {
             cached.thumb_key = Some(key);
             cached.no_art = false;
-            self.library_dirty = true;
+            self.save_found_later();
         }
         for qt in this_queue_matches(&mut self.tracks, path) {
             if qt.thumb.is_none() {
@@ -453,7 +455,7 @@ impl MusicPlayer {
         {
             cached.no_art = true;
             cached.thumb_key = None;
-            self.library_dirty = true;
+            self.save_found_later();
         }
     }
 

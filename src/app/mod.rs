@@ -2,6 +2,8 @@
 //! module here adds the actions for one part of it. Drawing lives in
 //! [`crate::ui`].
 
+#[cfg(test)]
+mod big_library;
 mod input;
 mod library_ops;
 mod loudness;
@@ -91,7 +93,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) nav_back_stack: Vec<NavView>,
     pub(crate) nav_forward_stack: Vec<NavView>,
     pub(crate) library_store: LibraryStore,
+    /// Something the user did isn't saved yet.
     pub(crate) library_dirty: bool,
+    /// When background work first found something that isn't saved yet.
+    pub(crate) library_found_since: Option<Instant>,
     /// Songs are being measured in the background.
     pub(crate) measuring_loudness: bool,
     /// Songs measured since the app opened, whether or not it worked.
@@ -347,6 +352,7 @@ impl MusicPlayer {
             nav_forward_stack: Vec::new(),
             library_store,
             library_dirty: migrated || library_news.is_some(),
+            library_found_since: None,
             measuring_loudness: false,
             loudness_tried: HashSet::new(),
             loudness_backlog: Vec::new(),

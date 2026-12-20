@@ -1,5 +1,7 @@
 //! Saving settings, the queue and the library to disk.
 
+use std::time::{Duration, Instant};
+
 use gpui::Context;
 use serde::Serialize;
 
@@ -11,6 +13,10 @@ use crate::{
     settings::Settings,
     storage::{JsonFile, LIBRARY},
 };
+
+/// How long covers and loudness found in the background wait to be saved. The
+/// whole library is written each time, and they can be found again.
+const SAVE_FOUND_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// What a file holds, so it's only written when that changes.
 pub(crate) struct Saved<T: 'static> {
@@ -107,12 +113,25 @@ impl MusicPlayer {
         if let Some(err) = errors.into_iter().flatten().next() {
             self.status = Some(err.into());
         }
-        if self.library_dirty || self.saving_library {
+        if self.library_dirty || self.library_found_since.is_some() || self.saving_library {
             match LIBRARY.save(&self.library_store) {
-                Ok(()) => self.library_dirty = false,
+                Ok(()) => {
+                    self.library_dirty = false;
+                    self.library_found_since = None;
+                }
                 Err(err) => self.status = Some(format!("Couldn't save library: {err}").into()),
             }
         }
+    }
+
+    /// Save what background work found, though not right away.
+    pub(crate) fn save_found_later(&mut self) {
+        self.library_found_since.get_or_insert_with(Instant::now);
+    }
+
+    /// The background work is done, so what it found needn't wait any longer.
+    pub(crate) fn save_found_now(&mut self) {
+        self.library_dirty |= self.library_found_since.is_some();
     }
 
     /// Called every second: save what changed. Writing happens on worker
@@ -139,10 +158,12 @@ impl MusicPlayer {
             }
         }
 
-        if self.library_dirty && self.scanning_library == 0 && !self.saving_library {
+        let due = library_due(self.library_dirty, self.library_found_since, Instant::now());
+        if due && self.scanning_library == 0 && !self.saving_library {
             let snapshot = self.library_store.clone();
             let turn = JsonFile::next_turn();
             self.library_dirty = false;
+            self.library_found_since = None;
             self.saving_library = true;
             let task = cx
                 .background_executor()
@@ -162,6 +183,10 @@ impl MusicPlayer {
             .detach();
         }
     }
+}
+
+fn library_due(dirty: bool, found_since: Option<Instant>, now: Instant) -> bool {
+    dirty || found_since.is_some_and(|since| now.duration_since(since) >= SAVE_FOUND_EVERY)
 }
 
 /// Save `now` unless the file has it already. Returns what went wrong.
@@ -207,4 +232,24 @@ fn save_in_background<T: Clone + PartialEq + Serialize + Send + 'static>(
         .ok();
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_background_work_found_waits_to_be_saved() {
+        let start = Instant::now();
+        let later = start + SAVE_FOUND_EVERY;
+        assert!(!library_due(false, None, later));
+        assert!(library_due(true, None, start));
+        assert!(!library_due(
+            false,
+            Some(start),
+            start + SAVE_FOUND_EVERY / 2
+        ));
+        assert!(library_due(false, Some(start), later));
+        assert!(library_due(true, Some(start), start));
+    }
 }

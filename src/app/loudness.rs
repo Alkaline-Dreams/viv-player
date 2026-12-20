@@ -17,8 +17,6 @@ use crate::{
 /// How many songs ahead in the queue are measured before the rest of the
 /// library.
 const LOOK_AHEAD: usize = 4;
-/// Measured songs between saves, so the library isn't rewritten for each one.
-const SAVE_EVERY: usize = 10;
 
 impl MusicPlayer {
     /// The loudness correction to play `path` at.
@@ -127,7 +125,6 @@ impl MusicPlayer {
         self.measuring_loudness = true;
 
         cx.spawn(async move |this, cx| {
-            let mut unsaved = 0;
             loop {
                 // The tag editor may be about to replace a file; stay out of its way.
                 while this
@@ -151,9 +148,7 @@ impl MusicPlayer {
                             this.measuring_loudness = false;
                             this.loudness_stale.clear();
                             cx.notify();
-                            if unsaved > 0 {
-                                this.mark_library_dirty();
-                            }
+                            this.save_found_now();
                         }
                     }
                     next.map(|path| (this.library_store.loudness.get(&path).copied(), path))
@@ -180,20 +175,13 @@ impl MusicPlayer {
                     })
                     .await;
                 let Some(measured) = measured else { continue };
-                unsaved += 1;
-                let save = unsaved >= SAVE_EVERY;
-                if save {
-                    unsaved = 0;
-                }
                 this.update(cx, |this, cx| {
                     let playing = this.current_track().is_some_and(|t| t.path == path);
                     this.library_store.loudness.insert(path, measured);
                     if playing {
                         this.sync_gain();
                     }
-                    if save {
-                        this.mark_library_dirty();
-                    }
+                    this.save_found_later();
                     if this.show_settings {
                         cx.notify();
                     }
