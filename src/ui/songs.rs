@@ -15,8 +15,7 @@ use crate::{
     },
     library::SongSort,
     theme::{
-        ALBUM_WIDTH, BG, DIM, MUTED, TEXT, TITLE_MIN_WIDTH, TRACK_BG, scaled, thumb_size,
-        with_alpha,
+        ALBUM_WIDTH, DIM, LINE_ALPHA, MUTED, TEXT, TITLE_MIN_WIDTH, scaled, thumb_size, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -204,8 +203,7 @@ impl MusicPlayer {
             .h(px(scaled(36.)))
             .overflow_hidden()
             .border_b_1()
-            .border_color(with_alpha(TRACK_BG, 0.7))
-            .bg(rgb(BG))
+            .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| this.grab_table(ev.position, cx)),

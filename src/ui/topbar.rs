@@ -1,8 +1,6 @@
 //! The bar above each view: history buttons, title, actions and search.
 
-use gpui::{
-    AnyElement, Context, Hsla, MouseButton, MouseDownEvent, div, prelude::*, px, rems, rgb,
-};
+use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, prelude::*, px, rems, rgb};
 
 use crate::{
     app::{
@@ -10,7 +8,7 @@ use crate::{
         state::{ActiveInput, NavView},
     },
     settings::palette,
-    theme::{BG, BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
+    theme::{BUTTON, BUTTON_HOVER, CORNER, DIM, LINE_ALPHA, MUTED, TEXT, scaled, with_alpha},
     ui::{
         icons::{Icon, icon},
         widgets::{TextTooltip, action_btn, icon_button, name_field},
@@ -95,6 +93,7 @@ impl MusicPlayer {
             NavView::Lyrics => Some(("Lyrics", None)),
             NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
         };
+        let title_here = title.is_some() && self.nav != NavView::Lyrics;
         let left = div()
             .flex()
             .items_center()
@@ -187,13 +186,13 @@ impl MusicPlayer {
             .items_center()
             .gap_2()
             .rounded(px(CORNER))
-            .bg(rgb(BG))
+            .bg(with_alpha(0x000000, 0.22))
             .border_1()
-            .border_color(Hsla::from(rgb(if search_focused {
-                p.accent
+            .border_color(if search_focused {
+                rgb(p.accent).into()
             } else {
-                TRACK_BG
-            })))
+                with_alpha(0xffffff, 0.14)
+            })
             .cursor_text()
             .when(!search_focused, |d| {
                 d.tooltip(|_, cx| cx.new(|_| TextTooltip("Search (Ctrl+F)".into())).into())
@@ -288,9 +287,11 @@ impl MusicPlayer {
             .gap_3()
             .px_4()
             .h(px(scaled(TOPBAR_HEIGHT)))
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+            // Pages with their own header, and the lyrics, carry on up here.
+            .when(title_here, |d| {
+                d.border_b_1()
+                    .border_color(with_alpha(0xffffff, LINE_ALPHA))
+            })
             // In a narrow window the search box shrinks before the title does.
             .child(
                 div()

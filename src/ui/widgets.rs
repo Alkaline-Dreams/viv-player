@@ -236,6 +236,24 @@ pub(crate) fn eq_bar_level(t: f32, index: usize) -> f32 {
     norm * norm.sqrt()
 }
 
+/// An upright line in the accent color along the left edge of what it's in.
+pub(crate) fn accent_edge(height: f32) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w(px(3.))
+                .h(px(height))
+                .rounded(px(CORNER))
+                .bg(rgb(palette().accent)),
+        )
+}
+
 /// Play icon framed by 3 small animated equalizer bars above and below it.
 pub(crate) fn playing_marker(t: f32, color: u32) -> Div {
     const BAR_MAX_H: f32 = 10.5;

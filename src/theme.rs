@@ -126,6 +126,12 @@ pub(crate) fn icon_on(color: u32) -> u32 {
     }
 }
 
+/// How much accent color is behind the playing song and the open page.
+pub(crate) const PLAYING_ALPHA: f32 = 0.08;
+
+/// Lines between things that can have a cover's color behind them.
+pub(crate) const LINE_ALPHA: f32 = 0.09;
+
 /// A fixed size scaled with the window.
 pub(crate) fn scaled(v: f32) -> f32 {
     (v * ui_scale()).round()

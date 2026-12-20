@@ -1,0 +1,257 @@
+//! Colors taken from covers, to tint the page and the player with, and the
+//! large cover of the playing song.
+
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{Image, Window};
+
+use crate::{
+    app::{
+        MusicPlayer,
+        state::{NavView, QueueSource},
+    },
+    library::{PlaylistCoverMode, UserPlaylist},
+    lyrics::backdrop::{LyricsBackdrop, tint_of},
+    settings::palette,
+    theme::{PANEL, lerp},
+    ui::{color_picker::blend_rgb, decoded_images::prepare_large_art},
+};
+
+/// How long the player takes to change to the next song's color.
+const FADE: Duration = Duration::from_millis(450);
+/// Covers to remember the colors of.
+const MAX_KNOWN: usize = 256;
+/// Longest the previous song's large cover stays up while the next one loads.
+const LONGEST_WAIT: Duration = Duration::from_millis(500);
+
+/// A color and how much of it there is, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tint {
+    pub(crate) color: u32,
+    pub(crate) strength: f32,
+}
+
+impl Tint {
+    /// The accent color, as bright as the covers' colors.
+    pub(crate) fn accent() -> Self {
+        Self::new(Some(tint_of(palette().accent)))
+    }
+
+    const NONE: Self = Self {
+        color: PANEL,
+        strength: 0.,
+    };
+
+    fn new(color: Option<u32>) -> Self {
+        color.map_or(Self::NONE, |color| Self {
+            color,
+            strength: 1.,
+        })
+    }
+
+    fn mix(self, other: Self, t: f32) -> Self {
+        // Something without a color fades in or out in the other's.
+        let color = if self.strength == 0. {
+            other.color
+        } else if other.strength == 0. {
+            self.color
+        } else {
+            blend_rgb(self.color, other.color, t)
+        };
+        Self {
+            color,
+            strength: lerp(self.strength, other.strength, t),
+        }
+    }
+
+    /// `base` with at most `amount` of the color in it.
+    pub(crate) fn over(self, base: u32, amount: f32) -> u32 {
+        blend_rgb(base, self.color, self.strength * amount)
+    }
+}
+
+pub(crate) struct Tints {
+    /// By image id. `None` if it can't be read.
+    known: HashMap<u64, Option<u32>>,
+    from: Tint,
+    to: Tint,
+    changed: Option<Instant>,
+    /// The playing song's color.
+    pub(crate) song: Tint,
+    /// The color of the album, artist or playlist whose page is open, if it
+    /// has a cover.
+    pub(crate) page: Option<Tint>,
+    /// The playing song's cover in the sidebar.
+    pub(crate) cover: Option<Arc<Image>>,
+    cover_wait: Option<Instant>,
+}
+
+impl Default for Tints {
+    fn default() -> Self {
+        Self {
+            known: HashMap::new(),
+            from: Tint::NONE,
+            to: Tint::NONE,
+            changed: None,
+            song: Tint::NONE,
+            page: None,
+            cover: None,
+            cover_wait: None,
+        }
+    }
+}
+
+impl Tints {
+    fn of(&mut self, cover: &Image) -> Option<u32> {
+        if self.known.len() >= MAX_KNOWN {
+            self.known.clear();
+        }
+        *self.known.entry(cover.id).or_insert_with(|| {
+            let decoded = image::load_from_memory(&cover.bytes).ok()?;
+            Some(LyricsBackdrop::from_image(&decoded, cover.id).tint())
+        })
+    }
+
+    /// Head for the playing song's color. Returns whether it's still changing.
+    fn step_song(&mut self, to: Tint, now: Instant) -> bool {
+        if to != self.to {
+            self.from = self.song;
+            // There's nothing to change from when the app has just opened.
+            self.changed = (self.to != Tint::NONE).then_some(now);
+            self.to = to;
+        }
+        let t = self.changed.map_or(1., |at| {
+            now.saturating_duration_since(at).as_secs_f32() / FADE.as_secs_f32()
+        });
+        if t >= 1. {
+            self.changed = None;
+            self.song = self.to;
+        } else {
+            self.song = self.from.mix(self.to, t * t * (3. - 2. * t));
+        }
+        self.changed.is_some()
+    }
+}
+
+impl MusicPlayer {
+    /// Bring the colors and the sidebar's cover up to date before drawing.
+    pub(crate) fn step_tints(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let cover = self
+            .current_track()
+            .and_then(|t| t.thumb.clone())
+            .or_else(|| self.meta.as_ref()?.art.clone());
+        let song = cover.and_then(|cover| self.tints.of(&cover));
+        if self.tints.step_song(Tint::new(song), Instant::now()) {
+            window.request_animation_frame();
+        }
+
+        self.tints.page = match &self.nav {
+            NavView::AlbumDetail(key) => {
+                let album = self.view_cache.all_albums.iter().find(|a| a.key == *key);
+                let cover = album.and_then(|a| a.thumb.clone());
+                cover.and_then(|c| self.tints.of(&c))
+            }
+            NavView::ArtistDetail(key) => {
+                let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
+                let cover = artist.and_then(|a| a.thumb.clone());
+                cover.and_then(|c| self.tints.of(&c))
+            }
+            NavView::Playlist(ix) => {
+                let playlist = self.library_store.playlists.get(*ix);
+                let cover = playlist.and_then(|pl| self.playlist_cover_image(*ix, pl));
+                let icon = playlist.map(|pl| tint_of(pl.gradient.stops(palette().accent).0));
+                cover.and_then(|c| self.tints.of(&c)).or(icon)
+            }
+            _ => None,
+        }
+        .map(|color| Tint::new(Some(color)));
+        self.step_sidebar_cover(window, cx);
+    }
+
+    /// The image that a playlist's cover is, or starts with.
+    fn playlist_cover_image(&self, ix: usize, playlist: &UserPlaylist) -> Option<Arc<Image>> {
+        match playlist.cover_mode {
+            PlaylistCoverMode::Image(_) => {
+                let cover = playlist.custom_cover()?;
+                self.playlist_custom_covers.get(&cover).cloned()
+            }
+            PlaylistCoverMode::Grid => {
+                let thumbs = self.view_cache.playlist_grid_thumbs.get(ix)?;
+                thumbs.first().cloned()
+            }
+            PlaylistCoverMode::Icon => None,
+        }
+    }
+
+    /// Change the sidebar's cover once the next one can be drawn, so that it
+    /// never blinks.
+    fn step_sidebar_cover(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let Some(track) = self.current_track().filter(|_| self.large_cover_fits()) else {
+            self.tints.cover = None;
+            self.tints.cover_wait = None;
+            return;
+        };
+        let small = track.thumb.clone();
+        let next = match &self.meta {
+            Some(meta) => Some(meta.large_art.clone()),
+            // Nothing is going to be read: the file is gone, for one.
+            None if self.meta_loading.is_none() => Some(small.clone()),
+            None => None,
+        };
+        let shown = self.tints.cover.as_ref().map(|c| c.id);
+        let ready = next.filter(|next| match next {
+            Some(cover) if shown != Some(cover.id) => prepare_large_art(cover, window, cx),
+            _ => true,
+        });
+        match ready {
+            Some(cover) => {
+                self.tints.cover = cover;
+                self.tints.cover_wait = None;
+            }
+            None => {
+                let since = self.tints.cover_wait.get_or_insert_with(Instant::now);
+                if since.elapsed() >= LONGEST_WAIT {
+                    self.tints.cover = small;
+                }
+            }
+        }
+    }
+
+    /// The queue was started from this playlist.
+    pub(crate) fn playing_from_playlist(&self, ix: usize) -> bool {
+        self.current.is_some() && self.active && self.queue_source == QueueSource::Playlist(ix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_song_color_fades_to_the_next() {
+        let start = Instant::now();
+        let mut tints = Tints::default();
+        // At once when the app opens.
+        let red = Tint::new(Some(0x80_0000));
+        assert!(!tints.step_song(red, start));
+        assert_eq!(tints.song, red);
+
+        let blue = Tint::new(Some(0x00_0080));
+        assert!(tints.step_song(blue, start));
+        assert_eq!(tints.song, red);
+        assert!(tints.step_song(blue, start + FADE / 2));
+        assert_eq!(tints.song.color, 0x40_0040);
+        assert!(!tints.step_song(blue, start + FADE));
+        assert_eq!(tints.song, blue);
+
+        // Without a cover the color goes, rather than turning gray.
+        assert!(tints.step_song(Tint::NONE, start + FADE));
+        assert!(tints.step_song(Tint::NONE, start + FADE + FADE / 2));
+        assert_eq!(tints.song.color, blue.color);
+        assert!((tints.song.strength - 0.5).abs() < 0.01);
+    }
+}

@@ -4,7 +4,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use gpui::{
     Context, DispatchPhase, DragMoveEvent, ExternalPaths, Hsla, MouseButton, MouseMoveEvent,
-    NavigationDirection, Window, WindowBounds, canvas, div, prelude::*, px, rgb,
+    NavigationDirection, Window, WindowBounds, canvas, div, linear_color_stop, linear_gradient,
+    prelude::*, px, rgb,
 };
 
 use crate::{
@@ -17,13 +18,14 @@ use crate::{
     app::{
         MusicPlayer,
         state::{ActiveInput, NavView, SliderKind},
+        tints::Tint,
     },
     settings::{self, palette},
     theme::{
         BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, scaled, ui_scale,
         ui_scale_for_width, with_alpha,
     },
-    ui::{topbar::TOPBAR_HEIGHT, widgets::fraction_in},
+    ui::widgets::fraction_in,
 };
 
 /// What a keyboard shortcut does, while shortcuts are `free` to be used.
@@ -55,6 +57,7 @@ impl Render for MusicPlayer {
             window.set_rem_size(px(BASE_REM * scale));
         }
         self.window_width = f32::from(window.viewport_size().width);
+        self.window_height = f32::from(window.viewport_size().height);
         self.table_slide.offset = self.table_slide.offset.min(self.table_overhang());
         if self.full_view.open != self.full_view.window_is_full {
             self.full_view.window_is_full = self.full_view.open;
@@ -84,6 +87,7 @@ impl Render for MusicPlayer {
         }
         self.ensure_view_cache();
         self.sync_selection();
+        self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_lyrics(window, cx);
         self.step_lyrics_editor(window);
@@ -342,8 +346,13 @@ impl Render for MusicPlayer {
                                 .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .when(self.nav != NavView::Lyrics, |d| {
-                                    d.child(self.lyrics_bg.measure(scaled(TOPBAR_HEIGHT)))
+                                .map(|d| {
+                                    if self.nav == NavView::Lyrics {
+                                        d.child(self.lyrics_bg.render())
+                                    } else {
+                                        d.child(self.lyrics_bg.measure())
+                                            .child(self.render_page_wash())
+                                    }
                                 })
                                 .child(self.render_topbar(cx))
                                 .child(self.render_main_view(window, cx)),
@@ -400,6 +409,26 @@ impl Render for MusicPlayer {
 }
 
 impl MusicPlayer {
+    /// The color at the top of a page: its cover's, or a hint of the
+    /// accent color without one.
+    fn render_page_wash(&self) -> impl IntoElement + use<> {
+        let (tint, amount, height) = match self.tints.page {
+            Some(tint) => (tint, 0.85, 440.),
+            None => (Tint::accent(), 0.16, 320.),
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(scaled(height)))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(rgb(tint.over(BG, amount)), 0.),
+                linear_color_stop(rgb(BG), 1.),
+            ))
+    }
+
     /// Follow the pointer during a drag, wherever it goes. An open dialog
     /// keeps the pointer from everything under it, so this listens to the
     /// window itself.

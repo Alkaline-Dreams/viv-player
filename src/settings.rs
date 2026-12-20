@@ -67,6 +67,9 @@ pub struct Settings {
     /// Sidebar width set by dragging its edge, in unscaled logical pixels
     /// (the window-size UI scale is applied on top).
     pub sidebar_width: f32,
+    /// Show the playing song's cover large in the sidebar when there's room,
+    /// instead of small in the player bar.
+    pub large_cover: bool,
     /// Remembered window position, size, and maximized state.
     pub window_bounds: Option<SavedWindowBounds>,
 }
@@ -116,6 +119,7 @@ impl Default for Settings {
             accent: Accent::Blue,
             custom_accent: 0x5b8cff,
             sidebar_width: SIDEBAR_DEFAULT,
+            large_cover: true,
             window_bounds: None,
         }
     }

@@ -14,10 +14,11 @@ use crate::{
         sweep::{self, EdgeFade},
     },
     tags::metadata::LARGE_COVER_PX,
-    theme::{CORNER, TEXT, lerp, ui_scale, with_alpha},
+    theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
     ui::{
         decoded_images::{large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
+        topbar::TOPBAR_HEIGHT,
     },
 };
 
@@ -147,7 +148,6 @@ impl MusicPlayer {
     }
 
     pub(crate) fn render_lyrics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let backdrop = self.lyrics_bg.render();
         let wrap = |content: AnyElement| {
             div()
                 .relative()
@@ -156,7 +156,6 @@ impl MusicPlayer {
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(backdrop)
                 .child(content)
                 .into_any_element()
         };
@@ -391,7 +390,10 @@ impl MusicPlayer {
         let margin = (40. * scale).round();
         let gap = (36. * scale).round();
 
-        let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
+        let (view_w, view_h) = (
+            f32::from(view.width),
+            f32::from(view.height) - scaled(TOPBAR_HEIGHT),
+        );
         let stacked = view_h > view_w * STACK_NAMES_AT;
         // Never drawn with more pixels than it has been loaded with.
         let max_side = LARGE_COVER_PX as f32 / window.scale_factor();

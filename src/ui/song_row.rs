@@ -18,12 +18,12 @@ use crate::{
     library::{self, LibraryTrack, UNKNOWN_ALBUM},
     settings::palette,
     theme::{
-        ALBUM_WIDTH, BUTTON, CORNER, DIM, MUTED, ROW_HOVER, SELECTED, TEXT, TITLE_MIN_WIDTH,
-        row_height, scaled, thumb_size,
+        ALBUM_WIDTH, BUTTON, CORNER, DIM, MUTED, PLAYING_ALPHA, ROW_HOVER, TEXT, TITLE_MIN_WIDTH,
+        row_height, scaled, thumb_size, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
-        widgets::{DraggedTrack, playing_marker, thumbnail},
+        widgets::{DraggedTrack, accent_edge, playing_marker, thumbnail},
     },
 };
 
@@ -249,7 +249,10 @@ impl MusicPlayer {
             .pl_3()
             .pr_7()
             .cursor_pointer()
-            .when(is_current, |d| d.bg(rgb(SELECTED)))
+            .when(is_current, |d| {
+                d.bg(with_alpha(p.accent, PLAYING_ALPHA))
+                    .child(accent_edge(scaled(36.)))
+            })
             .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
             .when(!is_current && !is_selected, |d| {
                 d.hover(|s| s.bg(rgb(ROW_HOVER)))

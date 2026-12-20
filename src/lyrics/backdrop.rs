@@ -143,6 +143,20 @@ impl Lab {
         }
     }
 
+    /// The same brightness for every color, so that none glares.
+    fn tint(self) -> u32 {
+        const LIGHT: f32 = 0.44;
+        const MOST_CHROMA: f32 = 0.13;
+        let scale = (MOST_CHROMA / self.chroma().max(MOST_CHROMA)).min(1.);
+        let color = Self {
+            l: LIGHT,
+            a: self.a * scale,
+            b: self.b * scale,
+        };
+        let [r, g, b] = color.to_rgb().map(|c| (c * 255.).round() as u32);
+        (r << 16) | (g << 8) | b
+    }
+
     /// Dark enough to read white lyrics on, with velvet darks and jewel-toned color.
     fn graded(self) -> Self {
         let l = 0.15 + 0.37 * self.l.clamp(0., 1.);
@@ -312,9 +326,29 @@ impl LyricsBackdrop {
         }
     }
 
+    /// The color to tint the rest of the app with: one that there's a lot of,
+    /// but a lively one over a bigger dull one.
+    pub fn tint(&self) -> u32 {
+        let weight = |spot: &Lab| {
+            let share = self.spots.iter().filter(|other| *other == spot).count();
+            (share as f32).sqrt() * (0.01 + spot.chroma())
+        };
+        let best = self
+            .spots
+            .iter()
+            .max_by(|a, b| weight(a).total_cmp(&weight(b)));
+        best.copied().unwrap_or_default().tint()
+    }
+
     fn is_accent_fallback(&self) -> bool {
         (self.key & (1_u64 << 63)) != 0
     }
+}
+
+/// `color` as bright as the tints that covers give.
+pub fn tint_of(color: u32) -> u32 {
+    let c = rgb(color);
+    Lab::from_rgb([c.r, c.g, c.b]).tint()
 }
 
 /// Pushes everything sideways along a wave, in two directions.
@@ -685,21 +719,14 @@ impl LyricsBgState {
         self.view.get()
     }
 
-    /// Invisible, to fill the area of the page and the `above` pixels over it
-    /// while another page is open. Tells how big the view is going to be, so
+    /// Invisible, to fill the area of the page while another one is open. Tells how big the view is going to be, so
     /// that its first frame is laid out right.
-    pub fn measure(&self, above: f32) -> AnyElement {
+    pub fn measure(&self) -> AnyElement {
         let view = self.view.clone();
-        canvas(
-            move |bounds, _, _| {
-                let height = (bounds.size.height - px(above)).max(px(0.));
-                view.set(size(bounds.size.width, height));
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full()
-        .into_any_element()
+        canvas(move |bounds, _, _| view.set(bounds.size), |_, (), _, _| {})
+            .absolute()
+            .size_full()
+            .into_any_element()
     }
 
     /// The background, to place behind the lyrics: the capped HLSL liquid/sheen
@@ -946,6 +973,21 @@ mod tests {
         for spot in LyricsBackdrop::from_image(&cover, 1).spots {
             assert!(spot.chroma() < 0.01, "{spot:?}");
         }
+    }
+
+    #[test]
+    fn tints_are_equally_bright_and_keep_their_hue() {
+        for color in [0xffffff, 0x000000, 0xffe000, 0x0000ff, 0xf06292] {
+            let tint = tint_of(color);
+            let c = rgb(tint);
+            let lab = Lab::from_rgb([c.r, c.g, c.b]);
+            assert!((lab.l - 0.44).abs() < 0.05, "{color:06x} gives {lab:?}");
+        }
+        let gray = tint_of(0xffffff);
+        assert!((gray >> 16).abs_diff(gray & 0xff) < 4);
+        let cover = LyricsBackdrop::from_image(&striped(&[([200, 30, 40], 64)]), 1);
+        let red = rgb(cover.tint());
+        assert!(red.r > red.g * 2. && red.r > red.b * 1.5);
     }
 
     #[test]

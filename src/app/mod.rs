@@ -17,6 +17,7 @@ pub mod scrolling;
 pub mod selection;
 mod session;
 pub mod state;
+pub(crate) mod tints;
 mod transport;
 mod view_cache;
 mod watcher;
@@ -159,9 +160,11 @@ pub(crate) struct MusicPlayer {
     pub(crate) crop_editor: Option<CropEditor>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
-    /// Width of the window's content, as of the last frame.
+    /// Size of the window's content, as of the last frame.
     pub(crate) window_width: f32,
+    pub(crate) window_height: f32,
     pub(crate) table_slide: TableSlide,
+    pub(crate) tints: tints::Tints,
     /// The playlist name being typed while `active_input` is `PlaylistName`.
     /// The playlist keeps its old name until the edit is committed.
     pub(crate) rename_edit: Option<text_edit::TextEdit>,
@@ -395,6 +398,8 @@ impl MusicPlayer {
             crop_editor: None,
             scrollbar_grab: 0.,
             window_width: 0.,
+            window_height: 0.,
+            tints: tints::Tints::default(),
             table_slide: TableSlide::default(),
             rename_edit: None,
             rename_layout: Default::default(),

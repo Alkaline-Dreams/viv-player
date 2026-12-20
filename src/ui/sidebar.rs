@@ -1,8 +1,8 @@
 //! The sidebar: library views, playlists and the buttons below them.
 
 use gpui::{
-    Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, StyleRefinement, div, prelude::*, px,
-    rgb,
+    Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, StyleRefinement, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -13,13 +13,14 @@ use crate::{
     format::format_count,
     settings::{self, palette},
     theme::{
-        BUTTON, CORNER, MUTED, PAGE_MIN_WIDTH, PANEL, ROW_HOVER, SELECTED, TEXT, TRACK_BG, scaled,
-        ui_scale, with_alpha,
+        BUTTON, CORNER, LINE_ALPHA, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT,
+        scaled, ui_scale, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
+        player_bar::SONG_TINT,
         playlist_cover::render_playlist_cover_box,
-        widgets::{DraggedTrack, TextTooltip, icon_button, name_field},
+        widgets::{DraggedTrack, TextTooltip, accent_edge, icon_button, name_field},
     },
 };
 
@@ -65,6 +66,7 @@ impl MusicPlayer {
                         cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .relative()
                 .flex()
                 .items_center()
                 .gap_2p5()
@@ -75,12 +77,13 @@ impl MusicPlayer {
                 .text_sm()
                 .map(|d| {
                     if selected {
-                        d.bg(rgb(SELECTED))
+                        d.bg(with_alpha(p.accent, PLAYING_ALPHA))
+                            .child(accent_edge(scaled(20.)))
                     } else {
                         d.hover(|s| s.bg(rgb(ROW_HOVER)))
                     }
                 })
-                .child(icon(glyph, 18., if selected { TEXT } else { MUTED }))
+                .child(icon(glyph, 18., if selected { p.accent } else { MUTED }))
                 .child(div().min_w_0().truncate().child(label))
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
         };
@@ -128,6 +131,7 @@ impl MusicPlayer {
                         .enumerate()
                         .map(|(ix, pl)| {
                             let selected = self.nav == NavView::Playlist(ix);
+                            let playing = self.playing_from_playlist(ix);
                             let editing = self.active_input == Some(ActiveInput::PlaylistName(ix));
                             let menu_here = self
                                 .context_menu
@@ -160,6 +164,7 @@ impl MusicPlayer {
                             };
                             div()
                                 .id(("nav-playlist", ix))
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .gap_3()
@@ -168,7 +173,10 @@ impl MusicPlayer {
                                 .rounded(px(CORNER))
                                 .cursor_pointer()
                                 .text_base()
-                                .when(selected, |d| d.bg(rgb(SELECTED)))
+                                .when(selected, |d| {
+                                    d.bg(with_alpha(p.accent, PLAYING_ALPHA))
+                                        .child(accent_edge(scaled(40.)))
+                                })
                                 .when(!selected && menu_here, |d| d.bg(rgb(ROW_HOVER)))
                                 .when(!selected, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
                                 .when(editing, |d| {
@@ -219,6 +227,7 @@ impl MusicPlayer {
                                             .into_any_element(),
                                             None => div()
                                                 .truncate()
+                                                .when(playing, |d| d.text_color(rgb(p.hover)))
                                                 .child(display_name)
                                                 .into_any_element(),
                                         })
@@ -230,6 +239,7 @@ impl MusicPlayer {
                                                 .child(subtitle),
                                         ),
                                 )
+                                .when(playing, |d| d.child(icon(Icon::VolumeHigh, 16., p.accent)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.navigate(NavView::Playlist(ix), cx);
                                 }))
@@ -285,9 +295,14 @@ impl MusicPlayer {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL))
+            // Rises from the player bar, around the cover.
+            .bg(linear_gradient(
+                0.,
+                linear_color_stop(rgb(self.tints.song.over(PANEL, SONG_TINT)), 0.),
+                linear_color_stop(rgb(PANEL), 0.6),
+            ))
             .border_r_1()
-            .border_color(Hsla::from(rgb(TRACK_BG)))
+            .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .p_3()
             .gap_1()
             // Brand header
@@ -445,6 +460,7 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     ),
             )
+            .children(self.render_large_cover(cx))
             .child(resize_handle)
     }
 }
