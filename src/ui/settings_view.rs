@@ -20,6 +20,7 @@ use crate::{
             dialog, dialog_backdrop, dialog_card, pill, progress_bar, row, row_with_note, section,
             stepper, toggle,
         },
+        credits::credit_count,
     },
 };
 
@@ -60,6 +61,7 @@ impl MusicPlayer {
         }
         if self.show_settings {
             self.open_dropdown = None;
+            self.show_credits = false;
             self.show_settings = false;
             cx.notify();
         }
@@ -454,6 +456,13 @@ impl MusicPlayer {
             .child(row("Accent color", swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))
             .child(row("Waveform seek bar", waveform_bar))
+            .child(section("Credits"))
+            .child(row_with_note(
+                "Third-party licenses",
+                Some(format!("{} libraries", credit_count())),
+                pill("open-credits", "View", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_credits(cx))),
+            ))
             .children(cant_save);
 
         let backdrop = dialog_backdrop("settings-backdrop", Self::close_settings, cx);

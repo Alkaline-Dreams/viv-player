@@ -113,6 +113,8 @@ pub(crate) enum ScrollTarget {
     Grid,
     /// The playback queue (`playlist_scroll`).
     Queue,
+    /// The list of third-party licenses (`credits_smooth`).
+    Credits,
 }
 
 /// Which text field is capturing typed keystrokes.

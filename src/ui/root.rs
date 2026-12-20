@@ -163,6 +163,10 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                if this.show_credits {
+                    this.close_credits(cx);
+                    return;
+                }
                 if this.crop_editor.is_some() {
                     this.close_crop_editor(cx);
                     return;
@@ -388,7 +392,8 @@ impl Render for MusicPlayer {
             .children(self.render_tag_editor(cx))
             .children(self.render_crop_editor(window, cx))
             .children(self.render_lyrics_editor(cx))
-            .children(self.render_settings(cx));
+            .children(self.render_settings(cx))
+            .children(self.render_credits(cx));
         self.decoded_images.dispatch_pending(cx);
         out
     }

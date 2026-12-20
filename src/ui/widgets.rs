@@ -529,6 +529,7 @@ impl MusicPlayer {
             ScrollTarget::Library => "scrollbar-library".into(),
             ScrollTarget::Grid => "scrollbar-grid".into(),
             ScrollTarget::Queue => "scrollbar-queue".into(),
+            ScrollTarget::Credits => "scrollbar-credits".into(),
         };
 
         let bar = geom.map(|g| {
@@ -538,6 +539,7 @@ impl MusicPlayer {
                     ScrollTarget::Library => "scrollbar-library-track",
                     ScrollTarget::Grid => "scrollbar-grid-track",
                     ScrollTarget::Queue => "scrollbar-queue-track",
+                    ScrollTarget::Credits => "scrollbar-credits-track",
                 })
                 .absolute()
                 .right(px(2.))

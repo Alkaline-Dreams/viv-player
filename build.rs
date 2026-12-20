@@ -1,4 +1,5 @@
 fn main() {
+    credits::write();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -92,5 +93,93 @@ mod shaders {
     fn bytes(blob: &ID3DBlob) -> &[u8] {
         // SAFETY: the blob owns this many bytes for as long as it is borrowed.
         unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
+    }
+}
+
+/// The list of what the app is built from, with licenses, for the Credits in
+/// Settings. Only the crates that end up in the app are listed: not ones used
+/// just to build it or test it.
+mod credits {
+    use std::{
+        collections::{BTreeMap, HashMap},
+        env, fs,
+        path::Path,
+        process::Command,
+    };
+
+    use serde_json::Value;
+
+    pub fn write() {
+        println!("cargo:rerun-if-changed=Cargo.lock");
+        println!("cargo:rerun-if-changed=Cargo.toml");
+        let cargo = env::var("CARGO").unwrap();
+        let target = env::var("TARGET").unwrap();
+        let out = Command::new(cargo)
+            .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+            .args(["--filter-platform", &target])
+            .current_dir(env::var("CARGO_MANIFEST_DIR").unwrap())
+            .output()
+            .expect("cargo metadata didn't run");
+        assert!(
+            out.status.success(),
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
+
+        let packages: HashMap<&str, &Value> = meta["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["id"].as_str().unwrap(), p))
+            .collect();
+        let nodes: HashMap<&str, &Value> = meta["resolve"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["id"].as_str().unwrap(), n))
+            .collect();
+        let root = meta["resolve"]["root"].as_str().unwrap();
+
+        // Follow normal dependencies only, from the app down.
+        let mut seen = vec![root];
+        let mut next = vec![root];
+        while let Some(id) = next.pop() {
+            for dep in nodes[id]["deps"].as_array().unwrap() {
+                let normal = dep["dep_kinds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|k| k["kind"].is_null());
+                let dep_id = dep["pkg"].as_str().unwrap();
+                if normal && !seen.contains(&dep_id) {
+                    seen.push(dep_id);
+                    next.push(dep_id);
+                }
+            }
+        }
+
+        let mut lines = BTreeMap::new();
+        for id in seen.into_iter().filter(|&id| id != root) {
+            let p = packages[id];
+            let text = |key: &str| p[key].as_str().unwrap_or_default().to_string();
+            let name = text("name");
+            let version = text("version");
+            let license = match text("license") {
+                l if l.is_empty() => "See its files".to_string(),
+                l => l.replace(" OR ", " or ").replace('/', " or "),
+            };
+            let url = [text("repository"), text("homepage")]
+                .into_iter()
+                .find(|u| !u.is_empty())
+                .unwrap_or_else(|| format!("https://crates.io/crates/{name}"));
+            lines.insert(
+                (name.to_lowercase(), version.clone()),
+                format!("{name}\t{version}\t{license}\t{url}"),
+            );
+        }
+        let list: Vec<String> = lines.into_values().collect();
+        let path = Path::new(&env::var("OUT_DIR").unwrap()).join("credits.tsv");
+        fs::write(path, list.join("\n")).unwrap();
     }
 }

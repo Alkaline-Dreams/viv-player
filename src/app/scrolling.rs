@@ -98,6 +98,9 @@ impl MusicPlayer {
         if self.show_settings {
             moving |= self.settings_smooth.step();
         }
+        if self.show_credits {
+            moving |= self.credits_smooth.step();
+        }
         if self.info_modal.is_some() {
             moving |= self.info_smooth.step();
         }
@@ -315,6 +318,7 @@ impl MusicPlayer {
             ScrollTarget::Library => &self.library_scroll,
             ScrollTarget::Grid => &self.grid_scroll,
             ScrollTarget::Queue => &self.playlist_scroll,
+            ScrollTarget::Credits => return self.credits_smooth.handle.clone(),
         };
         list.0.borrow().base_handle.clone()
     }
@@ -324,6 +328,7 @@ impl MusicPlayer {
             ScrollTarget::Library => &mut self.library_smooth,
             ScrollTarget::Grid => &mut self.grid_smooth,
             ScrollTarget::Queue => &mut self.playlist_smooth,
+            ScrollTarget::Credits => &mut self.credits_smooth,
         }
     }
 
