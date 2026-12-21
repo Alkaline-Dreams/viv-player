@@ -1,5 +1,5 @@
-//! The window for choosing which part of an image a playlist shows. The image
-//! file stays as it is; the playlist remembers the part.
+//! The window for choosing which part of an image a playlist or artist shows.
+//! The image file stays as it is; the library remembers the part.
 
 use std::{
     cell::{Cell, RefCell},
@@ -37,8 +37,16 @@ const WHEEL_ZOOM: f32 = 0.0025;
 /// How tall each of the rows under the image is.
 const CONTROL_ROW: f32 = 36.;
 
+/// Whose picture an image is for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PictureOf {
+    Playlist(usize),
+    /// By [`crate::library::artist_key_for`].
+    Artist(String),
+}
+
 pub(crate) struct CropEditor {
-    pl_ix: usize,
+    of: PictureOf,
     path: PathBuf,
     source: CropSource,
     part: Part,
@@ -170,23 +178,26 @@ impl CropEditor {
 }
 
 impl MusicPlayer {
-    fn playlist_image(&self, pl_ix: usize) -> Option<CustomCover> {
-        self.library_store.playlists.get(pl_ix)?.custom_cover()
-    }
-
-    /// Open the window with the image a playlist has, or ask for one.
-    pub(crate) fn edit_playlist_image(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
-        match self.playlist_image(pl_ix) {
-            Some(cover) => self.open_crop_editor(pl_ix, cover, cx),
-            None => self.prompt_playlist_cover_image(pl_ix, cx),
+    fn saved_picture(&self, of: &PictureOf) -> Option<CustomCover> {
+        match of {
+            PictureOf::Playlist(ix) => self.library_store.playlists.get(*ix)?.custom_cover(),
+            PictureOf::Artist(key) => self.library_store.artist_pictures.get(key).cloned(),
         }
     }
 
-    /// Load an image and show the window. The playlist only changes when the
+    /// Open the window with the image already chosen, or ask for one.
+    pub(crate) fn edit_picture(&mut self, of: PictureOf, cx: &mut Context<Self>) {
+        match self.saved_picture(&of) {
+            Some(cover) => self.open_crop_editor(of, cover, cx),
+            None => self.prompt_picture(of, cx),
+        }
+    }
+
+    /// Load an image and show the window. The picture only changes when the
     /// user saves.
     pub(crate) fn open_crop_editor(
         &mut self,
-        pl_ix: usize,
+        of: PictureOf,
         cover: CustomCover,
         cx: &mut Context<Self>,
     ) {
@@ -209,9 +220,9 @@ impl MusicPlayer {
                         return;
                     }
                     this.status = Some(problem);
-                    // The playlist's own image is gone, so ask for another.
-                    if this.playlist_image(pl_ix).is_some_and(|c| c.path == path) {
-                        this.prompt_playlist_cover_image(pl_ix, cx);
+                    // The image chosen before is gone, so ask for another.
+                    if this.saved_picture(&of).is_some_and(|c| c.path == path) {
+                        this.prompt_picture(of, cx);
                     }
                     return;
                 };
@@ -219,7 +230,7 @@ impl MusicPlayer {
                     this.status = None;
                 }
                 this.crop_editor = Some(CropEditor {
-                    pl_ix,
+                    of,
                     path,
                     part: Part::new(source.size, crop),
                     source,
@@ -248,7 +259,7 @@ impl MusicPlayer {
             return;
         };
         ed.saving = true;
-        let pl_ix = ed.pl_ix;
+        let of = ed.of.clone();
         let chosen = CustomCover {
             path: ed.path.clone(),
             crop: ed.part.crop(),
@@ -270,12 +281,20 @@ impl MusicPlayer {
                     return;
                 };
                 this.crop_editor = None;
-                if let Some(pl) = this.library_store.playlists.get_mut(pl_ix) {
-                    pl.image_crop = chosen.crop;
-                    pl.image_filter = chosen.filter;
-                    let mode = PlaylistCoverMode::Image(chosen.path.clone());
-                    this.playlist_custom_covers.insert(chosen, cover);
-                    this.set_playlist_cover_mode(pl_ix, mode, cx);
+                match of {
+                    PictureOf::Playlist(pl_ix) => {
+                        if let Some(pl) = this.library_store.playlists.get_mut(pl_ix) {
+                            pl.image_crop = chosen.crop;
+                            pl.image_filter = chosen.filter;
+                            let mode = PlaylistCoverMode::Image(chosen.path.clone());
+                            this.custom_covers.insert(chosen, cover);
+                            this.set_playlist_cover_mode(pl_ix, mode, cx);
+                        }
+                    }
+                    PictureOf::Artist(key) => {
+                        this.custom_covers.insert(chosen.clone(), cover);
+                        this.set_artist_picture(&key, Some(chosen), cx);
+                    }
                 }
             })
             .ok();
@@ -482,6 +501,21 @@ impl MusicPlayer {
                     .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx))),
             );
 
+        // A playlist's goes away by picking another kind of cover.
+        let remove = match &ed.of {
+            PictureOf::Artist(key) if self.library_store.artist_pictures.contains_key(key) => {
+                let key = key.clone();
+                Some(pill("crop-remove", "Remove", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.crop_editor.take_if(|ed| !ed.saving).is_some() {
+                            this.set_artist_picture(&key, None, cx);
+                        }
+                    },
+                )))
+            }
+            _ => None,
+        };
+
         let card = dialog_card("crop-card", |_, _| {}, cx)
             .child(
                 div()
@@ -511,12 +545,13 @@ impl MusicPlayer {
                                     .child(file_title(&ed.path)),
                             ),
                     )
+                    .children(remove)
                     .child(
                         pill("crop-new-image", "New image…", false).on_click(cx.listener(
                             |this, _, _, cx| {
                                 if let Some(ed) = this.crop_editor.as_ref().filter(|ed| !ed.saving)
                                 {
-                                    this.prompt_playlist_cover_image(ed.pl_ix, cx);
+                                    this.prompt_picture(ed.of.clone(), cx);
                                 }
                             },
                         )),

@@ -24,8 +24,10 @@ use crate::{
         BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, scaled, with_alpha,
     },
     ui::{
+        albums::edit_badge,
         color_picker::{self, ColorPickerTarget},
         controls::pill,
+        crop_editor::PictureOf,
         icons::{Icon, icon},
         playlist_cover::{render_playlist_cover_box, with_gradient},
         song_row::{Credit, SongRow},
@@ -216,7 +218,7 @@ impl MusicPlayer {
             .unwrap_or(&[]);
         let custom_img = playlist
             .custom_cover()
-            .and_then(|cover| self.playlist_custom_covers.get(&cover).cloned());
+            .and_then(|cover| self.custom_covers.get(&cover).cloned());
 
         let cover_tile = div()
             .id("pl-hero-icon-tile")
@@ -245,29 +247,7 @@ impl MusicPlayer {
                         custom_img,
                         scaled(PLAYLIST_HERO_ART),
                     ))
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(scaled(10.)))
-                            .right(px(scaled(10.)))
-                            .size(px(scaled(40.)))
-                            .rounded(px(CORNER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(rgb(PANEL))
-                            .opacity(if picking_cover { 1. } else { 0. })
-                            .group_hover("pl-cover", |s| s.opacity(1.))
-                            .child(icon(
-                                if picking_cover {
-                                    Icon::Close
-                                } else {
-                                    Icon::Edit
-                                },
-                                18.,
-                                TEXT,
-                            )),
-                    ),
+                    .child(edit_badge("pl-cover", picking_cover)),
             );
 
         let cover_picker_panel =
@@ -483,7 +463,7 @@ impl MusicPlayer {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        this.edit_playlist_image(pl_ix, cx);
+                                        this.edit_picture(PictureOf::Playlist(pl_ix), cx);
                                     },
                                 )),
                             ),

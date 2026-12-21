@@ -39,7 +39,7 @@ impl MusicPlayer {
     pub(crate) fn invalidate_playlist_cache(&mut self) {
         self.view_cache.playlist_dirty = true;
         self.view_cache.playlist_grids_dirty = true;
-        self.prune_playlist_custom_covers();
+        self.prune_custom_covers();
     }
 
     pub(crate) fn ensure_songs_cache(&mut self) {

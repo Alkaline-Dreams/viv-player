@@ -170,8 +170,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_sync_open: bool,
     pub(crate) lyrics_editor: Option<crate::ui::lyrics_editor::LyricsEditor>,
     pub(crate) picking_playlist_icon: Option<usize>,
-    /// Custom playlist covers, loaded and cropped.
-    pub(crate) playlist_custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
+    /// Images chosen for playlists and artists, loaded and cropped.
+    pub(crate) custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
     pub(crate) crop_editor: Option<CropEditor>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
@@ -418,7 +418,7 @@ impl MusicPlayer {
             lyrics_sync_open: false,
             lyrics_editor: None,
             picking_playlist_icon: None,
-            playlist_custom_covers: HashMap::new(),
+            custom_covers: HashMap::new(),
             crop_editor: None,
             scrollbar_grab: 0.,
             window_width: 0.,
@@ -482,7 +482,7 @@ impl MusicPlayer {
         // Show what the last scan found, then look for changes in the background.
         player.show_saved_library(cx);
         player.rescan_library(cx);
-        player.preload_playlist_custom_covers(cx);
+        player.preload_custom_covers(cx);
 
         if paths.is_empty() && settings.restore_playlist {
             // Asking a slow drive about each song would hold up the window.

@@ -1,36 +1,46 @@
-//! Playlist icons, gradients and cover images.
+//! Playlist icons, gradients and cover images, and artists' pictures.
 
-use gpui::{Context, PathPromptOptions, Point, Window};
+use std::sync::Arc;
+
+use gpui::{Context, Image, PathPromptOptions, Point, Window};
 
 use crate::{
     app::{MusicPlayer, state::ActiveInput},
     library::{
-        CustomCover, ImageFilter, PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UserPlaylist,
+        ArtistSummary, CustomCover, ImageFilter, PlaylistCoverMode, PlaylistGradient, PlaylistIcon,
+        UserPlaylist,
     },
     settings::{self, palette},
     tags::metadata,
-    ui::color_picker::{ColorPickerState, ColorPickerTarget},
+    ui::{
+        color_picker::{ColorPickerState, ColorPickerTarget},
+        crop_editor::PictureOf,
+    },
 };
 
 impl MusicPlayer {
-    /// Drop cached custom playlist cover images no longer referenced by any playlist.
-    pub(crate) fn prune_playlist_custom_covers(&mut self) {
-        if self.playlist_custom_covers.is_empty() {
-            return;
-        }
+    /// Every image chosen for a playlist or an artist.
+    fn chosen_covers(&self) -> impl Iterator<Item = CustomCover> {
         let playlists = self.library_store.playlists.iter();
-        let live: Vec<CustomCover> = playlists.filter_map(UserPlaylist::custom_cover).collect();
-        self.playlist_custom_covers
-            .retain(|cover, _| live.contains(cover));
+        let artists = self.library_store.artist_pictures.values().cloned();
+        playlists
+            .filter_map(UserPlaylist::custom_cover)
+            .chain(artists)
     }
 
-    pub(crate) fn preload_playlist_custom_covers(&mut self, cx: &mut Context<Self>) {
+    /// Drop cached images that no playlist or artist has any more.
+    pub(crate) fn prune_custom_covers(&mut self) {
+        if self.custom_covers.is_empty() {
+            return;
+        }
+        let live: Vec<CustomCover> = self.chosen_covers().collect();
+        self.custom_covers.retain(|cover, _| live.contains(cover));
+    }
+
+    pub(crate) fn preload_custom_covers(&mut self, cx: &mut Context<Self>) {
         let covers: Vec<CustomCover> = self
-            .library_store
-            .playlists
-            .iter()
-            .filter_map(UserPlaylist::custom_cover)
-            .filter(|cover| !self.playlist_custom_covers.contains_key(cover))
+            .chosen_covers()
+            .filter(|cover| !self.custom_covers.contains_key(cover))
             .collect();
         if covers.is_empty() {
             return;
@@ -50,7 +60,7 @@ impl MusicPlayer {
                 return;
             }
             this.update(cx, |this, cx| {
-                this.playlist_custom_covers.extend(loaded);
+                this.custom_covers.extend(loaded);
                 cx.notify();
             })
             .ok();
@@ -260,15 +270,39 @@ impl MusicPlayer {
         }
     }
 
-    pub(crate) fn prompt_playlist_cover_image(&mut self, pl_ix: usize, cx: &mut Context<Self>) {
-        if pl_ix >= self.library_store.playlists.len() {
-            return;
-        }
+    /// What an artist is shown with: the picture chosen for them, or else an
+    /// album's cover.
+    pub(crate) fn artist_picture(&self, artist: &ArtistSummary) -> Option<Arc<Image>> {
+        let chosen = self.library_store.artist_pictures.get(&artist.key);
+        chosen
+            .and_then(|cover| self.custom_covers.get(cover).cloned())
+            .or_else(|| artist.thumb.clone())
+    }
+
+    /// Give an artist a picture, or with `None` go back to an album's cover.
+    pub(crate) fn set_artist_picture(
+        &mut self,
+        key: &str,
+        picture: Option<CustomCover>,
+        cx: &mut Context<Self>,
+    ) {
+        let pictures = &mut self.library_store.artist_pictures;
+        match picture {
+            Some(picture) => pictures.insert(key.to_string(), picture),
+            None => pictures.remove(key),
+        };
+        self.library_dirty = true;
+        self.prune_custom_covers();
+        cx.notify();
+    }
+
+    /// Ask for an image file, and open the crop window with it.
+    pub(crate) fn prompt_picture(&mut self, of: PictureOf, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose playlist cover image".into()),
+            prompt: Some("Choose image".into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
@@ -288,7 +322,7 @@ impl MusicPlayer {
                     crop: None,
                     filter,
                 };
-                this.open_crop_editor(pl_ix, cover, cx);
+                this.open_crop_editor(of, cover, cx);
             })
             .ok();
         })

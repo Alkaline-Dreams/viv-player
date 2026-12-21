@@ -59,6 +59,24 @@ pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Ic
     }
 }
 
+/// The pencil on a picture that can be changed, which shows while the mouse is
+/// over `group`. While the picture is being changed it's a cross, and stays.
+pub(super) fn edit_badge(group: &'static str, open: bool) -> Div {
+    div()
+        .absolute()
+        .bottom(px(scaled(10.)))
+        .right(px(scaled(10.)))
+        .size(px(scaled(40.)))
+        .rounded(px(CORNER))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(PANEL))
+        .opacity(if open { 1. } else { 0. })
+        .group_hover(group, |s| s.opacity(1.))
+        .child(icon(if open { Icon::Close } else { Icon::Edit }, 18., TEXT))
+}
+
 /// Top of an album's or artist's page: cover, title, facts and buttons.
 pub(super) fn page_header(
     cover: impl IntoElement,

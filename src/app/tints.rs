@@ -172,7 +172,7 @@ impl MusicPlayer {
             }
             NavView::ArtistDetail(key) => {
                 let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
-                let cover = artist.and_then(|a| a.thumb.clone());
+                let cover = artist.and_then(|a| self.artist_picture(a));
                 cover.and_then(|c| self.tints.of(&c))
             }
             NavView::Playlist(ix) => {
@@ -199,7 +199,7 @@ impl MusicPlayer {
         match playlist.cover_mode {
             PlaylistCoverMode::Image(_) => {
                 let cover = playlist.custom_cover()?;
-                self.playlist_custom_covers.get(&cover).cloned()
+                self.custom_covers.get(&cover).cloned()
             }
             PlaylistCoverMode::Grid => {
                 let thumbs = self.view_cache.playlist_grid_thumbs.get(ix)?;

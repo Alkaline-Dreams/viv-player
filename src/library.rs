@@ -350,11 +350,13 @@ pub struct UserPlaylist {
 }
 
 /// An image file, and how to show it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CustomCover {
     pub path: PathBuf,
     /// The part to show, if not its middle.
+    #[serde(default)]
     pub crop: Option<CropSquare>,
+    #[serde(default)]
     pub filter: ImageFilter,
 }
 
@@ -389,6 +391,8 @@ pub struct LibraryStore {
     pub lyrics_sync: BTreeMap<PathBuf, LyricsSync>,
     /// Songs given a cover of their own, so they don't share their album's.
     pub own_art: BTreeSet<PathBuf>,
+    /// Pictures chosen for artists, by [`artist_key_for`].
+    pub artist_pictures: BTreeMap<String, CustomCover>,
     /// How loud each song is, for playing them all at the same level.
     pub loudness: BTreeMap<PathBuf, Loudness>,
 }

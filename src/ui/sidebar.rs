@@ -154,7 +154,7 @@ impl MusicPlayer {
                                 .unwrap_or(&[]);
                             let custom_img = pl
                                 .custom_cover()
-                                .and_then(|cover| self.playlist_custom_covers.get(&cover).cloned());
+                                .and_then(|cover| self.custom_covers.get(&cover).cloned());
                             let cover_px = scaled(58.);
                             let badge =
                                 render_playlist_cover_box(pl, grid_thumbs, custom_img, cover_px);

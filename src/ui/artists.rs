@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, ScrollEvent, SharedString, Stateful, Window, div, prelude::*, px,
-    relative, rgb, uniform_list,
+    AnyElement, Context, Div, Image, ScrollEvent, SharedString, Stateful, Window, div, prelude::*,
+    px, relative, rgb, uniform_list,
 };
 
 use crate::{
@@ -16,7 +16,8 @@ use crate::{
     library::{self, AlbumSummary, ArtistSummary},
     theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, scaled, with_alpha},
     ui::{
-        albums::{cover_tile, grid_columns, page_header, playable_cover},
+        albums::{cover_tile, edit_badge, grid_columns, page_header, playable_cover},
+        crop_editor::PictureOf,
         icons::Icon,
         songs::{SongTable, play_buttons},
         widgets::{action_btn, empty_placeholder},
@@ -29,6 +30,7 @@ const MIN_ARTIST_W: f32 = 280.;
 fn render_artist(
     ix: usize,
     artist: &ArtistSummary,
+    picture: Option<Arc<Image>>,
     width: f32,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
@@ -44,7 +46,7 @@ fn render_artist(
         .flex()
         .items_center()
         .gap_3()
-        .child(cover_tile(artist.thumb.clone(), scaled(72.), Icon::Users))
+        .child(cover_tile(picture, scaled(72.), Icon::Users))
         .child(
             div()
                 .flex_1()
@@ -148,9 +150,10 @@ impl MusicPlayer {
                             .flex()
                             .items_center()
                             .gap(px(gap))
-                            .children(
-                                (start..end).map(|ix| render_artist(ix, &artists[ix], width, cx)),
-                            )
+                            .children((start..end).map(|ix| {
+                                let artist = &artists[ix];
+                                render_artist(ix, artist, this.artist_picture(artist), width, cx)
+                            }))
                     })
                     .collect()
             }),
@@ -225,6 +228,15 @@ impl MusicPlayer {
                 )
             });
 
+        let picture = cover_tile(self.artist_picture(&artist), scaled(184.), Icon::Users)
+            .id("artist-picture")
+            .group("artist-picture")
+            .cursor_pointer()
+            .child(edit_badge("artist-picture", false))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.edit_picture(PictureOf::Artist(key.clone()), cx);
+            }));
+
         // One row, side to side, so the songs keep the room below.
         let albums = (show_albums && !artist_albums.is_empty()).then(|| {
             div()
@@ -254,12 +266,7 @@ impl MusicPlayer {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(page_header(
-                cover_tile(artist.thumb, scaled(184.), Icon::Users),
-                artist.name,
-                facts,
-                buttons,
-            ))
+            .child(page_header(picture, artist.name, facts, buttons))
             .when_some(albums, |page, albums| {
                 let line = || {
                     div()
