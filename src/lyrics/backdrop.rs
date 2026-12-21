@@ -37,10 +37,12 @@ use super::gpu::GpuSwirl;
 /// Size of the swirl image when the processor draws it.
 pub(super) const FIELD_W: u32 = 128;
 pub(super) const FIELD_H: u32 = 80;
-/// Bounds for the long edge of the one that the graphics card draws. How much
+/// The least long edge of the one that the graphics card draws, and the most
+/// pixels it has: a 1080p screen's worth. Every one drawn is copied a few
+/// times on its way to the screen, so this is what keeps memory down. How much
 /// of the screen's own size it is depends on the style.
 const GPU_MIN_SIDE: u32 = 512;
-const GPU_MAX_SIDE: u32 = 2560;
+const GPU_MAX_PIXELS: u32 = 1920 * 1080;
 /// How strongly the liquid catches the light. Only the graphics card draws it.
 #[cfg(windows)]
 pub(super) const SHEEN: f32 = 1.;
@@ -49,11 +51,13 @@ const IDLE: Duration = Duration::from_secs(10);
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
 /// How softly one color gives way to the next.
-pub(super) const SOFTNESS: f32 = 0.019;
+pub(super) const SOFTNESS: f32 = 0.015;
 /// Layers of ripples that push the colors about.
 pub(super) const RIPPLES: usize = 4;
 /// Lights that drift upward in the Lanterns style.
-pub(super) const LIGHTS: usize = 28;
+pub(super) const LIGHTS: usize = 56;
+/// How many lanterns a 16:9 view has. Wider ones have more, up to [`LIGHTS`].
+const LANTERNS: f32 = 28.;
 /// The most colors to pick from a cover.
 const MAX_COLORS: usize = 6;
 /// Covers are shrunk to this many pixels square to pick colors from.
@@ -417,6 +421,8 @@ pub(super) struct Scene {
     pub(super) mix: f32,
     /// How loud the music is, from bass to treble.
     pub(super) bands: [f32; BANDS],
+    /// How many times bigger it's shown than drawn, across and down.
+    pub(super) stretch: [f32; 2],
 }
 
 impl Scene {
@@ -426,6 +432,7 @@ impl Scene {
             style,
             mix: 1.,
             bands,
+            stretch: [1.; 2],
         }
     }
 
@@ -521,6 +528,9 @@ impl Motion {
             // It fades in at the bottom and out again at the top.
             let seen = (risen * std::f64::consts::PI).sin().powf(0.7);
             let bright = 0.55 + 0.45 * spread(0.438);
+            // Wider views have more, as far apart.
+            let shown = (i as f32) < (LANTERNS * aspect / (16. / 9.)).max(LANTERNS);
+            let bright = if shown { bright } else { 0. };
             [
                 across,
                 (0.66 - 1.32 * risen) as f32,
@@ -827,14 +837,21 @@ impl LyricsBgState {
         // While one style changes into another, both get the size that the more
         // detailed one needs.
         let from = self.scene.from.filter(|_| self.scene.mix < 1.);
-        let detail = from.map_or(0., BackgroundStyle::detail);
-        let size = pixel_size(view, scale, detail.max(self.scene.style.detail()));
-        self.request_image(aspect, size);
+        let (was, is) = (
+            from.map_or((0., 0.), BackgroundStyle::detail),
+            self.scene.style.detail(),
+        );
+        let size = pixel_size(view, scale, (was.0.max(is.0), was.1.max(is.1)));
+        let stretch = [
+            f32::from(view.width) * scale / size.0 as f32,
+            f32::from(view.height) * scale / size.1 as f32,
+        ];
+        self.request_image(aspect, size, stretch);
         self.show(drawn?)
     }
 
     /// Have the next image drawn, if the last one is done.
-    fn request_image(&mut self, aspect: f32, size: (u32, u32)) {
+    fn request_image(&mut self, aspect: f32, size: (u32, u32), stretch: [f32; 2]) {
         if self.painter.as_ref().is_some_and(|p| p.busy) {
             return;
         }
@@ -842,6 +859,7 @@ impl LyricsBgState {
             spots: self.spots(),
             scene: Scene {
                 mix: smoothstep(self.scene.mix),
+                stretch,
                 ..self.scene
             },
             phase: self.phase,
@@ -1131,19 +1149,19 @@ fn paint_stars(
     }
 }
 
-/// How big an image to draw for the view: `detail` of its size on screen, with
-/// the long edge from [`GPU_MIN_SIDE`] to [`GPU_MAX_SIDE`].
-fn pixel_size(view: Size<Pixels>, scale: f32, detail: f32) -> (u32, u32) {
+/// How big an image to draw for the view: `detail` of its size on screen across
+/// and down, with a long edge of at least [`GPU_MIN_SIDE`], at most
+/// [`GPU_MAX_PIXELS`], and never bigger than the view.
+fn pixel_size(view: Size<Pixels>, scale: f32, (across, down): (f32, f32)) -> (u32, u32) {
     let w = (f32::from(view.width) * scale).max(1.);
     let h = (f32::from(view.height) * scale).max(1.);
-    let long = w.max(h);
-    let target_long = (long * detail)
-        .clamp(GPU_MIN_SIDE as f32, GPU_MAX_SIDE as f32)
-        .min(long);
-    let ratio = target_long / long;
+    let (dw, dh) = (w * across, h * down);
+    let ratio = (GPU_MIN_SIDE as f32 / dw.max(dh))
+        .max(1.)
+        .min((GPU_MAX_PIXELS as f32 / (dw * dh)).sqrt());
     (
-        (w * ratio).round().max(1.) as u32,
-        (h * ratio).round().max(1.) as u32,
+        (dw * ratio).min(w).round().max(1.) as u32,
+        (dh * ratio).min(h).round().max(1.) as u32,
     )
 }
 fn smoothstep(t: f32) -> f32 {
@@ -1361,14 +1379,28 @@ mod tests {
     fn image_size_follows_the_screen_and_the_style() {
         // 4K, upright and on its side.
         let wide = size(px(1920.), px(1080.));
-        assert_eq!(pixel_size(wide, 2., 0.25), (960, 540));
-        assert_eq!(pixel_size(size(px(1080.), px(1920.)), 2., 0.25), (540, 960));
+        assert_eq!(pixel_size(wide, 2., (0.25, 0.25)), (960, 540));
+        assert_eq!(
+            pixel_size(size(px(1080.), px(1920.)), 2., (0.25, 0.25)),
+            (540, 960)
+        );
         // 1080p would be 480 wide, which is below the minimum.
-        assert_eq!(pixel_size(wide, 1., 0.25), (512, 288));
-        assert_eq!(pixel_size(wide, 1., 0.75), (1440, 810));
+        assert_eq!(pixel_size(wide, 1., (0.25, 0.25)), (512, 288));
+        assert_eq!(pixel_size(wide, 1., (0.75, 0.75)), (1440, 810));
         // Never too big, nor bigger than the view.
-        assert_eq!(pixel_size(wide, 2., 1.), (2560, 1440));
-        assert_eq!(pixel_size(size(px(400.), px(300.)), 1., 0.75), (400, 300));
+        assert_eq!(pixel_size(wide, 2., (1., 1.)), (1920, 1080));
+        assert_eq!(
+            pixel_size(size(px(400.), px(300.)), 1., (0.75, 0.75)),
+            (400, 300)
+        );
+        // Ribbons on an ultrawide screen: half across, all the way down.
+        let ultrawide = size(px(3440.), px(1440.));
+        assert_eq!(pixel_size(ultrawide, 1., (0.5, 1.)), (1574, 1318));
+        assert_eq!(pixel_size(ultrawide, 1., (0.25, 0.25)), (860, 360));
+        assert_eq!(
+            pixel_size(size(px(1920.), px(1080.)), 1., (0.5, 1.)),
+            (960, 1080)
+        );
     }
     #[test]
     fn styles_fade_into_each_other_one_at_a_time() {

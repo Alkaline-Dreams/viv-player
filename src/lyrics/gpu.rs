@@ -13,16 +13,20 @@ use windows::Win32::{
             D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
         },
         Direct3D11::*,
-        Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+        Dxgi::Common::{
+            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_SAMPLE_DESC,
+        },
     },
 };
 
 use super::backdrop::{LIGHTS, Lab, Motion, RIPPLES, SOFTNESS, SPOTS, Scene, night};
 use crate::audio::spectrum::BANDS;
 
-/// swirl.hlsl and visuals.hlsl, compiled.
+/// swirl.hlsl and visuals.hlsl, compiled. `PIXEL` draws the background, and
+/// `FINISH` sharpens it into the image that is copied back.
 const VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vertex.cso"));
 const PIXEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixel.cso"));
+const FINISH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/finish.cso"));
 
 /// What the shader is told for each image. Matches `Params` in swirl.hlsl.
 #[repr(C)]
@@ -42,17 +46,26 @@ struct Params {
     pixels: [f32; 2],
     style_from: i32,
     style: i32,
+    stretch: [f32; 2],
+    unused: [f32; 2],
 }
 
 pub struct GpuSwirl {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     params: ID3D11Buffer,
+    pixel: ID3D11PixelShader,
+    finish: ID3D11PixelShader,
     target: Option<Target>,
 }
 
-/// What the shader draws into, and a copy the processor can read.
+/// What the shaders draw into, and a copy the processor can read.
 struct Target {
+    /// The background, before it is sharpened. Finer than 8 bits, so that
+    /// sharpening doesn't bring out steps, yet no bigger.
+    first: ID3D11RenderTargetView,
+    first_read: ID3D11ShaderResourceView,
+    last: ID3D11RenderTargetView,
     drawn: ID3D11Texture2D,
     readable: ID3D11Texture2D,
     width: u32,
@@ -84,9 +97,10 @@ impl GpuSwirl {
             let device: ID3D11Device = device.context("no graphics device")?;
             let context: ID3D11DeviceContext = context.context("no graphics device")?;
 
-            let (mut vertex, mut pixel) = (None, None);
+            let (mut vertex, mut pixel, mut finish) = (None, None, None);
             device.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
             device.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
+            device.CreatePixelShader(FINISH, None, Some(&mut finish))?;
 
             let mut params = None;
             let desc = D3D11_BUFFER_DESC {
@@ -101,13 +115,14 @@ impl GpuSwirl {
             // Nothing else uses this device, so it can all stay set.
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(vertex.as_ref(), None);
-            context.PSSetShader(pixel.as_ref(), None);
             context.PSSetConstantBuffers(0, Some(&[Some(params.clone())]));
 
             Ok(Self {
                 device,
                 context,
                 params,
+                pixel: pixel.context("no shader")?,
+                finish: finish.context("no shader")?,
                 target: None,
             })
         }
@@ -152,10 +167,26 @@ impl GpuSwirl {
                 .CreateTexture2D(&desc, None, Some(&mut readable))?;
             let readable = readable.context("no image")?;
 
-            let mut view = None;
+            let mut last = None;
             self.device
-                .CreateRenderTargetView(&drawn, None, Some(&mut view))?;
-            self.context.OMSetRenderTargets(Some(&[view]), None);
+                .CreateRenderTargetView(&drawn, None, Some(&mut last))?;
+
+            let desc = D3D11_TEXTURE2D_DESC {
+                Format: DXGI_FORMAT_R10G10B10A2_UNORM,
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                CPUAccessFlags: 0,
+                ..desc
+            };
+            let mut first = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut first))?;
+            let first: ID3D11Texture2D = first.context("no image")?;
+            let (mut first_view, mut first_read) = (None, None);
+            self.device
+                .CreateRenderTargetView(&first, None, Some(&mut first_view))?;
+            self.device
+                .CreateShaderResourceView(&first, None, Some(&mut first_read))?;
+
             self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: width as f32,
                 Height: height as f32,
@@ -163,6 +194,9 @@ impl GpuSwirl {
                 ..Default::default()
             }]));
             Ok(Target {
+                first: first_view.context("no image")?,
+                first_read: first_read.context("no image")?,
+                last: last.context("no image")?,
                 drawn,
                 readable,
                 width,
@@ -204,6 +238,8 @@ impl GpuSwirl {
             pixels: [target.width as f32, target.height as f32],
             style_from: scene.from.map_or(-1, |style| style as i32),
             style: scene.style as i32,
+            stretch: scene.stretch,
+            unused: [0.; 2],
         };
         let row = target.width as usize * 4;
         let mut pixels = vec![0; row * target.height as usize];
@@ -213,7 +249,17 @@ impl GpuSwirl {
             let source = (&raw const params).cast();
             self.context
                 .UpdateSubresource(&self.params, 0, None, source, 0, 0);
-            self.context.Draw(3, 0);
+            // Draw the background, then sharpen it into the image to copy.
+            let context = &self.context;
+            context.OMSetRenderTargets(Some(&[Some(target.first.clone())]), None);
+            context.PSSetShader(&self.pixel, None);
+            context.Draw(3, 0);
+            context.OMSetRenderTargets(Some(&[Some(target.last.clone())]), None);
+            context.PSSetShaderResources(0, Some(&[Some(target.first_read.clone())]));
+            context.PSSetShader(&self.finish, None);
+            context.Draw(3, 0);
+            // It can't be read from while it's drawn into next time.
+            context.PSSetShaderResources(0, Some(&[None]));
             self.context.CopyResource(&target.readable, &target.drawn);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context

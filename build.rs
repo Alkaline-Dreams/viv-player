@@ -54,6 +54,7 @@ mod shaders {
         for (entry, target, file) in [
             (s!("vertex"), s!("vs_4_0"), "vertex.cso"),
             (s!("pixel"), s!("ps_4_0"), "pixel.cso"),
+            (s!("finish"), s!("ps_4_0"), "finish.cso"),
         ] {
             let code = one(&source, entry, target);
             fs::write(Path::new(&out).join(file), bytes(&code)).unwrap();

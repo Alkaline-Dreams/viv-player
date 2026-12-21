@@ -4,7 +4,7 @@
 static const int SPOTS = 18;
 static const int RIPPLES = 4;
 static const int BANDS = 8;
-static const int LIGHTS = 28;
+static const int LIGHTS = 56;
 
 cbuffer Params : register(b0) {
     float4 spots[SPOTS];     // Oklab color
@@ -22,6 +22,8 @@ cbuffer Params : register(b0) {
     float2 pixels;
     int style_from;          // -1 is just the color behind the lights
     int style;
+    float2 stretch;          // how many times bigger it's shown than drawn
+    float2 unused;
 };
 
 float4 vertex(uint id : SV_VertexID) : SV_Position {

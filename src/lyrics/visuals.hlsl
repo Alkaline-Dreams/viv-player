@@ -97,13 +97,13 @@ float3 aurora(float2 p) {
                 + 0.24 * sin(x * (1.6 - 0.3 * k) + clock(k + 1) + k * 2.4)
                 + 0.12 * sin(x * (3.7 - 0.7 * k) - clock(k + 3) + k)
                 + 0.035 * sin(x * 8.3 + clock(k + 2) + k * 4.0);
-            float off = (far - line_at) / (0.034 + 0.010 * k);
+            float off = (far - line_at) / (0.028 + 0.009 * k);
             float lit = exp(-off * off);
             float patch = noise(float2(x * 1.3 + hand(k).x * 0.5, k * 9 + hand(k).y * 0.5));
             float loud = level(patch);
-            float fine = noise(float2(x * 11 + 0.8 * sin(clock(k + 4)), k * 5 + 3 + hand(5).y * 0.6));
+            float fine = noise(float2(x * 15 + 0.8 * sin(clock(k + 4)), k * 5 + 3 + hand(5).y * 0.6));
             // Parts of the line are hardly there at all.
-            float rays = (0.12 + 0.88 * smoothstep(0.22, 0.62, patch)) * (0.45 + 0.9 * fine * fine);
+            float rays = (0.12 + 0.88 * smoothstep(0.28, 0.56, patch)) * (0.45 + 0.9 * fine * fine);
             // Bright along the hem, then fading, slower where it's loud.
             float fade = smoothstep(0, 0.04, rise) * exp(-rise * (9.0 - 4.2 * loud - 2.6 * fine))
                 * (1 - smoothstep(0.7, 1, rise));
@@ -130,7 +130,7 @@ float3 waves(float2 p) {
         float crest = exp(-max(under, 0) * (9 - 3 * loud));
         float sheen = 0.8 + 0.2 * sin(p.x * 3.1 + under * 9 - clock(k + 1) + k);
         float3 sheet = color * (0.05 + (0.20 + 0.42 * loud) * crest * sheen);
-        light = lerp(light, sheet, 0.9 * smoothstep(0, 0.02 + 0.004 * (5 - k), under));
+        light = lerp(light, sheet, 0.9 * smoothstep(0, 0.012 + 0.003 * (5 - k), under));
         light += color * (0.03 + 0.10 * loud) * exp(-abs(under) * 17);
         light += color * (0.06 + 0.34 * loud) * exp(-abs(under - 0.012) * 75);
     }
@@ -144,11 +144,15 @@ float3 lanterns(float2 p) {
     light += around(0.12 * p.x + clock(0) / TAU) * 0.30 * (0.35 + level(0.1))
         * exp(-max(0.56 - p.y, 0) * 4.2);
     for (int i = 0; i < LIGHTS; i++) {
+        // Wider screens have more of them.
+        if (lights[i].w <= 0) {
+            continue;
+        }
         float loud = bands[i % BANDS].x;
         float size = lights[i].z * (0.9 + 0.28 * loud);
         float far = length(p - lights[i].xy) / size;
         // Big ones are nearer, so softer at the edge.
-        float soft = 0.34 + 3.2 * lights[i].z;
+        float soft = 0.22 + 2.4 * lights[i].z;
         float disc = 1 - smoothstep(1 - soft, 1 + soft, far);
         disc *= 0.78 + 0.22 * smoothstep(0.2, 0.9, far);
         float halo = exp(-far * far * 0.42);
@@ -167,7 +171,7 @@ float3 nebula(float2 p) {
     float dust = clouds(r * 1.25 + hand(2) * 0.2);
     float shade = clouds(r * 2.1 + 9.7 + hand(3) * 0.2);
     float loud = level(saturate(bend.x * 2.2 - 0.6));
-    float thick = smoothstep(0.36, 0.78, dust);
+    float thick = smoothstep(0.39, 0.72, dust);
     float3 color = around(bend.y * 1.3 + 0.25 * dust + clock(4) / TAU);
     float3 light = to_linear(night.xyz) * 0.8;
     light += color * thick * (0.16 + 0.75 * loud) * (0.35 + 1.1 * shade);
@@ -209,7 +213,7 @@ float3 blossom(
         float wide = lerp(0.26, 0.47, smoothstep(0, 0.55, along)) * pow(saturate(1 - pow(tip, 1.8)), 0.66);
         float across = abs(side) / max(wide, 1e-3);
         // It casts a soft shadow on what is under it.
-        float shade = (1 - smoothstep(0.75, 1.55, across)) * smoothstep(1.02, 0.85, along);
+        float shade = (1 - smoothstep(0.8, 1.35, across)) * smoothstep(1.02, 0.85, along);
         float shown = smoothstep(0, 0.1, grown);
         light *= 1 - 0.60 * shade * shown;
 
@@ -220,7 +224,7 @@ float3 blossom(
         // It arches, so it's lightest along the middle and at the very rim.
         bright *= 1 - 0.42 * across * across;
         bright += 0.16 * smoothstep(0.55, 0.95, across) * along;
-        float there = (1 - smoothstep(0.76, 1.0, across)) * smoothstep(0.01, 0.06, wide) * shown;
+        float there = (1 - smoothstep(0.85, 1.0, across)) * smoothstep(0.01, 0.06, wide) * shown;
         light = lerp(light, color * bright * (0.16 + 0.85 * loud), there);
     }
     return light;
@@ -266,24 +270,35 @@ float3 ribbons(float2 p) {
     return light;
 }
 // Rows of stage lights swinging through haze, each with its part of the music.
+// Thirteen of them across a 16:9 screen, as far apart on a wider one, which
+// has more.
 float3 spotlights(float2 p) {
-    static const int LAMPS = 13;
+    static const float WIDE = 16.0 / 9;
+    static const int MOST = 31;
+    float gap = 1.2 * min(aspect, WIDE) / 13;
+    int lamps = min(MOST, 2 * (int)round(0.6 * max(aspect, WIDE) * 13 / (1.2 * WIDE) - 0.5) + 1);
     float3 light = to_linear(night.xyz) * (0.9 + 0.7 * (p.y + 0.5));
     float haze = 0.55 + 0.9 * clouds(p * float2(1.8, 2.4) + hand(0) * 0.4 + 6);
-    for (int i = 0; i < LAMPS; i++) {
+    for (int n = 0; n < MOST; n++) {
+        if (n >= lamps) {
+            break;
+        }
+        // Counted so the middle thirteen are 0 to 12 on any screen.
+        int i = n - lamps / 2 + 6;
+        int at = i + 8 * 4;
         // Every other one hangs further back: thinner and dimmer.
-        bool back = i % 2 == 1;
-        float loud = bands[(i * 5) % BANDS].x;
-        float side = (i + 0.5) / LAMPS * 2 - 1;
-        float2 lamp = float2(side * 0.60 * aspect, back ? -0.58 : -0.66);
-        // Neighbors swing apart and cross over again.
-        float lean = -0.30 * side + 0.46 * sin(clock(i % BANDS) + i * 2.4);
+        bool back = at % 2 == 1;
+        float loud = bands[(at * 5) % BANDS].x;
+        float side = (i + 0.5) / 13 * 2 - 1;
+        float2 lamp = float2((i - 6) * gap, back ? -0.58 : -0.66);
+        // Neighbors swing apart and cross over again; the outer ones lean in.
+        float lean = -0.30 * clamp(side, -1, 1) + 0.46 * sin(clock(at % BANDS) + i * 2.4);
         float2 aim = normalize(float2(lean, 1));
         float2 to = p - lamp;
         float along = max(dot(to, aim), 0);
         float aside = abs(to.x * aim.y - to.y * aim.x);
         float wide = (0.012 + along * (0.070 + 0.035 * loud)) * (back ? 0.6 : 1);
-        float beam = exp(-pow(aside / wide, 2) * 1.6) * 0.75 + exp(-aside / wide * 2.2) * 0.25;
+        float beam = exp(-pow(aside / wide, 2) * 1.8) * 0.82 + exp(-aside / wide * 2.6) * 0.2;
         float dim = smoothstep(0, 0.1, along) / (0.45 + 2.0 * along * along);
         float3 color = around(i / 13.0 * 2);
         light += color * beam * dim * haze * (0.05 + 0.72 * loud) * (back ? 0.6 : 1);
@@ -323,6 +338,24 @@ float4 pixel(float4 at : SV_Position) : SV_Target {
     if (style_mix < 1) {
         color = lerp(look(style_from, at.xy), color, style_mix);
     }
+    return float4(color, 1);
+}
+
+// What `pixel` drew, for `finish`.
+Texture2D<float4> drawn : register(t0);
+
+// The image is shown stretched, which blurs it. Sharpen it first by about as
+// much, so it looks drawn at full size, minus the finest detail.
+float4 finish(float4 at : SV_Position) : SV_Target {
+    int2 i = int2(at.xy);
+    int2 last = int2(pixels) - 1;
+    float3 color = drawn.Load(int3(i, 0)).rgb;
+    float3 across = drawn.Load(int3(max(i - int2(1, 0), 0), 0)).rgb
+        + drawn.Load(int3(min(i + int2(1, 0), last), 0)).rgb;
+    float3 down = drawn.Load(int3(max(i - int2(0, 1), 0), 0)).rgb
+        + drawn.Load(int3(min(i + int2(0, 1), last), 0)).rgb;
+    float2 amount = clamp(0.11 * (stretch - 1), 0, 0.3);
+    color = saturate(color + amount.x * (2 * color - across) + amount.y * (2 * color - down));
     // Speckle by less than one step, so slow blends don't show bands.
     float speckle = frac(52.9829189 * frac(dot(floor(at.xy), float2(0.06711056, 0.00583715))));
     return float4(color + (speckle - 0.5) / 255, 1);

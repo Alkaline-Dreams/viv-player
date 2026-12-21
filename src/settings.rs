@@ -284,13 +284,14 @@ impl BackgroundStyle {
         BackgroundStyle::Spotlights,
     ];
 
-    /// How much of the screen's resolution it needs, both ways. Soft ones look
-    /// the same stretched from a small image.
-    pub fn detail(self) -> f32 {
+    /// How much of the screen's resolution it needs, across and down. Soft ones
+    /// look the same stretched from a small image. Ribbons' threads run across,
+    /// so only need it all downward.
+    pub fn detail(self) -> (f32, f32) {
         match self {
-            BackgroundStyle::Ribbons => 1.,
-            BackgroundStyle::Bloom => 0.5,
-            _ => 0.25,
+            BackgroundStyle::Ribbons => (0.5, 1.),
+            BackgroundStyle::Bloom => (0.5, 0.5),
+            _ => (0.25, 0.25),
         }
     }
 
