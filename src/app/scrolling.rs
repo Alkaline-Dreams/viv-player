@@ -10,7 +10,7 @@ use crate::{
         state::{NavView, ScrollTarget, SliderKind},
     },
     settings,
-    theme::{TABLE_MIN_WIDTH, row_height, scaled, ui_scale},
+    theme::{ALBUM_WIDTH, TABLE_MIN_WIDTH, row_height, scaled, ui_scale},
     ui::{
         smooth_scroll::SmoothScroll,
         widgets::{fraction_in, fraction_y_in},
@@ -286,6 +286,22 @@ impl MusicPlayer {
             }
             None => {}
         }
+    }
+
+    /// Rows are `ratio` times as tall as they were: keep the same songs in view.
+    pub(crate) fn keep_rows_in_view(&self, ratio: f32) {
+        for list in [&self.library_scroll, &self.playlist_scroll] {
+            let handle = list.0.borrow().base_handle.clone();
+            let at = handle.offset();
+            handle.set_offset(point(at.x, at.y * ratio));
+        }
+    }
+
+    /// How wide the album column is. It gets a share of what a wide table has
+    /// to spare, so that it isn't far from the titles.
+    pub(crate) fn album_column_width(&self) -> f32 {
+        let spare = self.table_width() - scaled(TABLE_MIN_WIDTH);
+        (scaled(ALBUM_WIDTH) + spare * 0.45).round()
     }
 
     /// How wide the open song table is: the page, unless that's too narrow.

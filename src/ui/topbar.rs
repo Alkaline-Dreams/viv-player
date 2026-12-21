@@ -308,7 +308,12 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(right_actions.flex_none())
+                    // The name of a lyrics file gives way before its buttons do.
+                    .child(if self.nav == NavView::Lyrics {
+                        right_actions.min_w_0()
+                    } else {
+                        right_actions.flex_none()
+                    })
                     .when(show_search, |d| d.child(search_box)),
             )
     }

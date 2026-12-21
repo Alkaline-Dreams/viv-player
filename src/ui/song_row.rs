@@ -18,8 +18,8 @@ use crate::{
     library::{self, LibraryTrack, UNKNOWN_ALBUM},
     settings::palette,
     theme::{
-        ALBUM_WIDTH, BUTTON, CORNER, DIM, MUTED, PLAYING_ALPHA, ROW_HOVER, TEXT, TITLE_MIN_WIDTH,
-        row_height, scaled, thumb_size, with_alpha,
+        BUTTON, CORNER, DIM, MUTED, PLAYING_ALPHA, ROW_HOVER, TEXT, TITLE_MIN_WIDTH, row_height,
+        scaled, thumb_size, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -220,7 +220,7 @@ impl MusicPlayer {
             );
         let album = row.album.map(|album| {
             credit("album", album, &row.key, cx)
-                .w(px(scaled(ALBUM_WIDTH)))
+                .w(px(self.album_column_width()))
                 .min_w_0()
         });
 

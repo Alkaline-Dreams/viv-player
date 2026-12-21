@@ -16,7 +16,9 @@ use crate::{
     library::{self, AlbumSummary, ArtistSummary},
     theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, scaled, with_alpha},
     ui::{
-        albums::{cover_tile, edit_badge, grid_columns, page_header, playable_cover},
+        albums::{
+            card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
+        },
         crop_editor::PictureOf,
         icons::Icon,
         songs::{SongTable, play_buttons},
@@ -68,6 +70,66 @@ fn render_artist(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::ArtistDetail(key.clone()), cx);
+        }))
+}
+
+/// The picture on an artist's page.
+const PICTURE: f32 = 184.;
+/// How tall the row of albums under it is.
+const ALBUMS_HEIGHT: f32 = 233.;
+/// The same with small covers, for a window too short for the large ones.
+const SMALL_ALBUMS_HEIGHT: f32 = 88.;
+/// With less room for the picture than this, the albums get small. It's no
+/// larger with those either, so that it only ever shrinks with the window.
+const SMALL_PICTURE: f32 = 120.;
+
+/// One of the albums on an artist's page, in a short window: the title and year
+/// are beside a small cover.
+fn render_small_artist_album(
+    ix: usize,
+    album: &AlbumSummary,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = album.key.clone();
+    let group: SharedString = format!("artist-album-{ix}").into();
+    div()
+        .id(("artist-album", ix))
+        .group(group.clone())
+        .w(px(scaled(210.)))
+        .flex_none()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .child(playable_cover(
+            ix,
+            album,
+            scaled(56.),
+            scaled(28.),
+            group,
+            cx,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .line_height(relative(1.3))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(album.title.clone()),
+                )
+                .children(
+                    album
+                        .year
+                        .map(|y| div().text_color(rgb(MUTED)).child(y.to_string())),
+                ),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }))
 }
 
@@ -129,7 +191,7 @@ impl MusicPlayer {
         let pad_x = scaled(16.);
         let usable =
             (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
-        let (cols, width) = grid_columns(usable, scaled(MIN_ARTIST_W), gap);
+        let (cols, width) = grid_columns(usable, card_min_width(usable, MIN_ARTIST_W, gap), gap);
         let row_h = scaled(100.);
         let row_count = total.div_ceil(cols);
 
@@ -228,17 +290,30 @@ impl MusicPlayer {
                 )
             });
 
-        let picture = cover_tile(self.artist_picture(&artist), scaled(184.), Icon::Users)
-            .id("artist-picture")
-            .group("artist-picture")
-            .cursor_pointer()
-            .child(edit_badge("artist-picture", false))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.edit_picture(PictureOf::Artist(key.clone()), cx);
-            }));
+        let show_albums = show_albums && !artist_albums.is_empty();
+        let below = if show_albums { ALBUMS_HEIGHT } else { 0. };
+        let beside_large = self.header_cover(PICTURE, below);
+        let small_albums = show_albums && beside_large < SMALL_PICTURE;
+        let picture_px = if small_albums {
+            self.header_cover(SMALL_PICTURE, SMALL_ALBUMS_HEIGHT)
+        } else {
+            beside_large
+        };
+        let picture = cover_tile(
+            self.artist_picture(&artist),
+            scaled(picture_px),
+            Icon::Users,
+        )
+        .id("artist-picture")
+        .group("artist-picture")
+        .cursor_pointer()
+        .child(edit_badge("artist-picture", false))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.edit_picture(PictureOf::Artist(key.clone()), cx);
+        }));
 
         // One row, side to side, so the songs keep the room below.
-        let albums = (show_albums && !artist_albums.is_empty()).then(|| {
+        let albums = show_albums.then(|| {
             div()
                 .id("artist-albums-strip")
                 .flex_none()
@@ -249,16 +324,17 @@ impl MusicPlayer {
                     cx.notify();
                 }))
                 .px_6()
-                .py_4()
+                .map(|d| if small_albums { d.py_3() } else { d.py_4() })
                 .flex()
                 .items_start()
                 .gap(px(scaled(20.)))
-                .children(
-                    artist_albums
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, album)| render_artist_album(i, album, cx)),
-                )
+                .children(artist_albums.into_iter().enumerate().map(|(i, album)| {
+                    if small_albums {
+                        render_small_artist_album(i, album, cx)
+                    } else {
+                        render_artist_album(i, album, cx)
+                    }
+                }))
         });
 
         div()

@@ -375,7 +375,7 @@ impl MusicPlayer {
         .detach();
     }
 
-    /// Load covers saved by earlier scans (`thumbs-192/<hash>.jpg`), without
+    /// Load covers saved by earlier scans (`thumbs-320/<hash>.jpg`), without
     /// opening any audio files or resizing cover images.
     async fn load_saved_thumbs(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
         let groups: Vec<(u64, Vec<PathBuf>)> = this

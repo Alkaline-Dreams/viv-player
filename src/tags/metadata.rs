@@ -37,15 +37,15 @@ use crate::{
     lyrics::{self, LoadedLyrics, backdrop::LyricsBackdrop},
 };
 
-/// Playlist/library thumbnails are this many pixels square. Big enough for the
-/// 2x2 playlist cover quadrants and album cards to stay sharp at 125–150%
-/// display scaling; GPUI keeps decoded images resident, so don't go higher.
-pub const THUMB_PX: u32 = 192;
+/// Playlist/library thumbnails are this many pixels square: as large as album
+/// cards get on an ultrawide screen. Decoded copies take memory with the square
+/// of this, so don't go higher without need.
+pub const THUMB_PX: u32 = 320;
 /// Bump when thumbnail size or encoding changes so stale disk thumbnails are
 /// regenerated instead of reused (the disk cache is keyed by source hash only).
-const THUMB_CACHE_DIR: &str = "thumbs-192";
+const THUMB_CACHE_DIR: &str = "thumbs-320";
 /// Earlier thumbnail cache folders, deleted on the next prune.
-const LEGACY_THUMB_DIRS: &[&str] = &["thumbs"];
+const LEGACY_THUMB_DIRS: &[&str] = &["thumbs", "thumbs-192"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
 /// size) so multi-megapixel embedded covers don't consume 30–60 MB of RAM each.
 const COVER_PX: u32 = 256;
@@ -506,7 +506,7 @@ fn cached(
     thumb
 }
 
-/// Directory holding persisted thumbnails (`%APPDATA%\V.IV Player\thumbs-192\`).
+/// Directory holding persisted thumbnails (`%APPDATA%\V.IV Player\thumbs-320\`).
 fn thumbs_dir() -> Option<PathBuf> {
     Some(crate::storage::app_data_dir()?.join(THUMB_CACHE_DIR))
 }
@@ -532,11 +532,15 @@ fn read_disk_thumb(hash: u64) -> Option<Arc<Image>> {
 /// Load a previously saved thumbnail straight from the disk cache without
 /// touching the original audio file or decoding/resizing pixels.
 pub fn load_disk_thumb(hash: u64) -> Option<Arc<Image>> {
-    cached(ThumbKey::Picture(hash), || {
-        let img = read_disk_thumb(hash)?;
-        Some((hash, img))
-    })
-    .map(|(_, img)| img)
+    let key = ThumbKey::Picture(hash);
+    let made = THUMBS.lock().unwrap().get(&key).flatten();
+    if let Some((_, img)) = made {
+        return Some(img);
+    }
+    // One that's missing isn't remembered as such: it can still be made from
+    // the song's own picture.
+    let img = read_disk_thumb(hash)?;
+    cached(key, || Some((hash, img))).map(|(_, img)| img)
 }
 
 fn save_disk_thumb(hash: u64, img: &Image) {
@@ -975,15 +979,17 @@ mod tests {
 
     #[test]
     fn thumbnails_are_small_squares_shared_between_tracks() {
-        // A wide 300x200 picture, as a cover file would hold it.
+        // A wide 900x600 picture, as a cover file would hold it.
         let mut bytes = Vec::new();
-        image::RgbImage::from_pixel(300, 200, image::Rgb([200, 40, 40]))
+        image::RgbImage::from_pixel(900, 600, image::Rgb([200, 40, 40]))
             .write_to(
                 &mut std::io::Cursor::new(&mut bytes),
                 image::ImageFormat::Png,
             )
             .unwrap();
 
+        // Looking for a saved one first doesn't keep it from being made.
+        load_disk_thumb(hash_bytes(&bytes));
         let thumb = thumbnail(&bytes).expect("thumbnail");
         let decoded = image::load_from_memory(&thumb.bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (THUMB_PX, THUMB_PX));

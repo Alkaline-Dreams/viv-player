@@ -28,7 +28,7 @@ use crate::{
 
 const ART_SIZE: f32 = 64.;
 /// About how tall the bar is.
-const PLAYER_BAR_HEIGHT: f32 = 98.;
+pub(crate) const PLAYER_BAR_HEIGHT: f32 = 98.;
 /// What the sidebar keeps for its lists and buttons when the cover is in it.
 const SIDEBAR_LIST_ROOM: f32 = 440.;
 /// How much of the song's color is where the bar and the sidebar meet.
@@ -334,7 +334,7 @@ impl MusicPlayer {
         };
         div()
             .flex_1()
-            .max_w(px(600.))
+            .max_w(px(scaled(600.).max(self.window_width * 0.3)))
             .min_w(px(scaled(280.)))
             .px_3()
             .flex()

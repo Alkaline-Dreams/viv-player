@@ -15,17 +15,34 @@ use crate::{
     format::{format_count, format_duration_long},
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled},
+    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale},
     ui::{
         decoded_images::art_at,
         icons::{Icon, icon},
+        player_bar::PLAYER_BAR_HEIGHT,
         songs::play_buttons,
+        topbar::TOPBAR_HEIGHT,
         widgets::{TextTooltip, empty_placeholder},
     },
 };
 
 /// Narrowest a cover in the grid gets before a column is dropped.
 const MIN_COVER: f32 = 180.;
+/// Most covers or pictures a grid has side by side. More room makes them larger.
+const MAX_COLUMNS: f32 = 9.;
+
+/// Narrowest a card gets in a grid `usable` wide: `min_w`, or more in a wide one.
+pub(super) fn card_min_width(usable: f32, min_w: f32, gap: f32) -> f32 {
+    scaled(min_w).max((usable + gap) / MAX_COLUMNS - gap)
+}
+
+/// What a page keeps for its songs, and the names of their columns, when there
+/// are covers above them.
+const SONGS_ROOM: f32 = 254.;
+/// Space above and below the cover at the top of a page.
+const HEADER_PADDING: f32 = 50.;
+/// Smallest the cover at the top of a page gets: as tall as what's beside it.
+const MIN_HEADER_COVER: f32 = 104.;
 
 /// How many columns of at least `min_w` fit in `usable`, and how wide each is
 /// when they share the space evenly.
@@ -187,6 +204,14 @@ fn render_album_card(
 }
 
 impl MusicPlayer {
+    /// How large (unscaled) the cover at the top of a page is: `full`, or less
+    /// in a short window, so that there's room for songs. `below` is how tall
+    /// what's between it and the songs is.
+    pub(super) fn header_cover(&self, full: f32, below: f32) -> f32 {
+        let page = self.window_height / ui_scale() - PLAYER_BAR_HEIGHT - TOPBAR_HEIGHT;
+        (page - SONGS_ROOM - HEADER_PADDING - below).clamp(MIN_HEADER_COVER, full)
+    }
+
     pub(crate) fn render_albums_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
@@ -200,7 +225,7 @@ impl MusicPlayer {
         let pad_x = scaled(24.);
         let usable =
             (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
-        let (cols, cover_px) = grid_columns(usable, scaled(MIN_COVER), gap);
+        let (cols, cover_px) = grid_columns(usable, card_min_width(usable, MIN_COVER, gap), gap);
         // The cover, two lines of text under it, and the space between rows.
         let row_h = cover_px + scaled(88.);
         let row_count = total.div_ceil(cols);
@@ -295,7 +320,7 @@ impl MusicPlayer {
         let buttons = play_buttons(Arc::new(album.track_indices), cx);
 
         // Like a playlist's: point at the cover to change it.
-        let cover = cover_tile(album.thumb, scaled(176.), Icon::Disc)
+        let cover = cover_tile(album.thumb, scaled(self.header_cover(176., 0.)), Icon::Disc)
             .id("album-cover-edit")
             .group("album-cover")
             .cursor_pointer()

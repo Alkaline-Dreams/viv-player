@@ -22,8 +22,8 @@ use crate::{
     },
     settings::{self, palette},
     theme::{
-        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, scaled, ui_scale,
-        ui_scale_for_width, with_alpha,
+        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled, ui_scale,
+        ui_scale_for, with_alpha,
     },
     ui::widgets::fraction_in,
 };
@@ -51,13 +51,15 @@ impl Render for MusicPlayer {
         if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }
-        let scale = ui_scale_for_width(f32::from(window.viewport_size().width));
-        if (scale - ui_scale()).abs() > 0.005 {
-            UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
-            window.set_rem_size(px(BASE_REM * scale));
-        }
         self.window_width = f32::from(window.viewport_size().width);
         self.window_height = f32::from(window.viewport_size().height);
+        let scale = ui_scale_for(self.window_width, self.window_height);
+        if (scale - ui_scale()).abs() > 0.005 {
+            let row_before = row_height();
+            UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
+            window.set_rem_size(px(BASE_REM * scale));
+            self.keep_rows_in_view(row_height() / row_before);
+        }
         self.table_slide.offset = self.table_slide.offset.min(self.table_overhang());
         if self.full_view.open != self.full_view.window_is_full {
             self.full_view.window_is_full = self.full_view.open;

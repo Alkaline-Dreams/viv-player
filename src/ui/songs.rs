@@ -14,9 +14,7 @@ use crate::{
         state::{ContextTarget, NavView, ScrollTarget},
     },
     library::SongSort,
-    theme::{
-        ALBUM_WIDTH, DIM, LINE_ALPHA, MUTED, TEXT, TITLE_MIN_WIDTH, scaled, thumb_size, with_alpha,
-    },
+    theme::{DIM, LINE_ALPHA, MUTED, TEXT, TITLE_MIN_WIDTH, scaled, thumb_size, with_alpha},
     ui::{
         icons::{Icon, icon},
         song_row::{Credit, SongRow},
@@ -196,7 +194,7 @@ impl MusicPlayer {
             )
             .child(
                 div()
-                    .w(px(scaled(ALBUM_WIDTH)))
+                    .w(px(self.album_column_width()))
                     .min_w_0()
                     .flex()
                     .child(col_btn("sort-album", "Album", SongSort::Album, cx)),

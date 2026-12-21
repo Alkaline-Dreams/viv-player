@@ -9,32 +9,36 @@ pub(crate) const ROW_HEIGHT: f32 = 68.;
 
 /// Album-art thumbnails in track rows.
 pub(crate) const THUMB_SIZE: f32 = 52.;
-/// Album column in song lists. It gives way before the title does.
+/// Narrowest the album column in song lists is, unless there's no room for the
+/// title.
 pub(crate) const ALBUM_WIDTH: f32 = 210.;
 /// Narrowest the title column gets (unscaled).
 pub(crate) const TITLE_MIN_WIDTH: f32 = 190.;
 /// Narrowest a song table gets with all its columns. With less room than this
 /// it slides sideways.
-pub(crate) const TABLE_MIN_WIDTH: f32 = 720.;
+pub(crate) const TABLE_MIN_WIDTH: f32 = 700.;
 /// Room the sidebar always leaves for the page beside it.
 pub(crate) const PAGE_MIN_WIDTH: f32 = 560.;
 
 /// Base rem (all text and rem-based spacing) at the reference window width.
 pub(crate) const BASE_REM: f32 = 20.;
 
-/// Window width the fixed sizes above were tuned for.
+/// Window size the fixed sizes above were tuned for.
 const REFERENCE_WIDTH: f32 = 1320.;
+const REFERENCE_HEIGHT: f32 = 880.;
 
-/// `f32::to_bits` of the current UI scale (1.0 at `REFERENCE_WIDTH`).
+/// `f32::to_bits` of the current UI scale (1.0 at the reference size).
 pub(crate) static UI_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
-/// Gentle UI scale for a window width: grows half as fast as the width and is
-/// clamped so small windows stay usable and very wide ones don't get cartoonish.
-pub(crate) fn ui_scale_for_width(width: f32) -> f32 {
-    (1. + (width / REFERENCE_WIDTH - 1.) * 0.5).clamp(0.92, 1.15)
+/// Gentle UI scale for a window: grows half as fast as whichever side has less
+/// room, so that a wide but short window doesn't get large text and few rows.
+/// Clamped to stay readable in small windows and not cartoonish in huge ones.
+pub(crate) fn ui_scale_for(width: f32, height: f32) -> f32 {
+    let room = (width / REFERENCE_WIDTH).min(height / REFERENCE_HEIGHT);
+    (1. + (room - 1.) * 0.5).clamp(0.8, 1.35)
 }
 
-/// Current UI scale, updated from the window width at the start of each render.
+/// Current UI scale, updated from the window size at the start of each render.
 pub(crate) fn ui_scale() -> f32 {
     f32::from_bits(UI_SCALE_BITS.load(AtomicOrdering::Relaxed))
 }
@@ -151,14 +155,15 @@ mod tests {
     }
 
     #[test]
-    fn ui_scale_follows_width_gently_and_is_clamped() {
-        assert!((ui_scale_for_width(1320.) - 1.0).abs() < 1e-6);
-        // 20% wider window -> 10% bigger UI.
-        assert!((ui_scale_for_width(1584.) - 1.1).abs() < 1e-4);
+    fn ui_scale_follows_the_side_with_less_room() {
+        assert!((ui_scale_for(1320., 880.) - 1.0).abs() < 1e-6);
+        // 20% larger window -> 10% bigger UI.
+        assert!((ui_scale_for(1584., 1056.) - 1.1).abs() < 1e-4);
+        // More room on one side alone changes nothing.
+        assert_eq!(ui_scale_for(3440., 880.), 1.);
+        assert_eq!(ui_scale_for(1320., 2000.), 1.);
         // Huge and tiny windows hit the clamps.
-        assert_eq!(ui_scale_for_width(3840.), 1.15);
-        assert_eq!(ui_scale_for_width(600.), 0.92);
-        // Monotonic in between.
-        assert!(ui_scale_for_width(1200.) < ui_scale_for_width(1400.));
+        assert_eq!(ui_scale_for(3840., 2160.), 1.35);
+        assert_eq!(ui_scale_for(600., 400.), 0.8);
     }
 }

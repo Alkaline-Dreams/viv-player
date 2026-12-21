@@ -258,6 +258,7 @@ impl MusicPlayer {
                 actions
                     .child(
                         div()
+                            .min_w_0()
                             .max_w(px(scaled(300.)))
                             .mr_1()
                             .truncate()

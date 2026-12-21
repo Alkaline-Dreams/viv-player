@@ -220,6 +220,7 @@ impl MusicPlayer {
             .custom_cover()
             .and_then(|cover| self.custom_covers.get(&cover).cloned());
 
+        let cover_px = scaled(self.header_cover(PLAYLIST_HERO_ART, 0.));
         let cover_tile = div()
             .id("pl-hero-icon-tile")
             .group("pl-cover")
@@ -238,14 +239,14 @@ impl MusicPlayer {
             .child(
                 div()
                     .relative()
-                    .size(px(scaled(PLAYLIST_HERO_ART)))
+                    .size(px(cover_px))
                     .rounded(px(CORNER))
                     .overflow_hidden()
                     .child(render_playlist_cover_box(
                         playlist,
                         grid_thumbs,
                         custom_img,
-                        scaled(PLAYLIST_HERO_ART),
+                        cover_px,
                     ))
                     .child(edit_badge("pl-cover", picking_cover)),
             );

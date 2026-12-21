@@ -22,7 +22,7 @@ use image::{Frame, ImageReader, RgbaImage, imageops::FilterType};
 use crate::{library::ImageFilter, tags::metadata::LARGE_COVER_PX};
 
 /// How many decoded covers to keep. Comfortably more than fit on screen at
-/// once (so nothing visible is ever dropped), ~25 MB at 192px.
+/// once (so nothing visible is ever dropped), ~70 MB at 320px.
 pub const MAX_DECODED: usize = 180;
 
 /// An image, how many pixels wide it's drawn, and with which filter.
