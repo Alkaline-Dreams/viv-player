@@ -80,7 +80,7 @@ impl MusicPlayer {
         let Some(engine) = &self.engine else {
             return;
         };
-        if !self.active || self.swapping_file {
+        if !self.active || self.swapping_files > 0 {
             return;
         }
         if let Some(transition) = engine.take_gapless_started() {
@@ -222,7 +222,7 @@ impl MusicPlayer {
         }
         // A song whose file is being replaced is started again after that.
         if self.active
-            && !self.swapping_file
+            && self.swapping_files == 0
             && let Some(track) = self.current_track()
         {
             let path = track.path.clone();

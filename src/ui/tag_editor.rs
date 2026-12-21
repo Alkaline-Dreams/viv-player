@@ -134,6 +134,10 @@ impl TagEditor {
     }
 }
 
+/// How many songs of an album are written at the same time. More than this keeps
+/// the drive busier without finishing sooner.
+const SAVES_AT_ONCE: usize = 4;
+
 /// One file to write.
 struct Job {
     path: PathBuf,
@@ -512,20 +516,19 @@ impl MusicPlayer {
 
         cx.spawn(async move |this, cx| {
             let edited = jobs[0].path.clone();
-            let mut failed: Vec<(PathBuf, String)> = Vec::new();
-            for (n, job) in jobs.into_iter().enumerate() {
-                let path = job.path.clone();
-                if let Err(err) = save_one(&this, job, cx).await {
-                    failed.push((path, format!("{err:#}")));
-                }
-                this.update(cx, |this, cx| {
-                    if let Some(ed) = this.tag_editor.as_mut().filter(|ed| ed.id == id) {
-                        ed.stage = Stage::Saving { done: n + 1, total };
-                    }
-                    cx.notify();
+            let waiting = Rc::new(RefCell::new(jobs.into_iter().enumerate()));
+            let savers: Vec<_> = (0..SAVES_AT_ONCE.min(total))
+                .map(|_| {
+                    let (this, waiting) = (this.clone(), waiting.clone());
+                    cx.spawn(async move |cx| save_waiting(&this, id, &waiting, cx).await)
                 })
-                .ok();
+                .collect();
+            let mut failed = Vec::new();
+            for saver in savers {
+                failed.extend(saver.await);
             }
+            // In the album's order, whichever finished first.
+            failed.sort_by_key(|(n, ..)| *n);
             this.update(cx, |this, cx| {
                 this.invalidate_view_cache();
                 this.follow_album(old_album, &edited);
@@ -533,7 +536,7 @@ impl MusicPlayer {
                     this.close_tag_editor();
                 } else if let Some(ed) = this.tag_editor.as_mut().filter(|ed| ed.id == id) {
                     ed.stage = Stage::Ready;
-                    let (path, why) = &failed[0];
+                    let (_, path, why) = &failed[0];
                     ed.problem = Some(
                         if total == 1 {
                             format!("Not saved. {why}")
@@ -588,13 +591,13 @@ impl MusicPlayer {
             paused: engine.is_paused(),
         };
         engine.stop();
-        self.swapping_file = true;
+        self.swapping_files += 1;
         Some(held)
     }
 
     /// Pick playback up where [`Self::release_playing`] left it.
     fn resume_playing(&mut self, held: Paused, path: &Path) {
-        self.swapping_file = false;
+        self.swapping_files -= 1;
         let still = self.current_track().is_some_and(|t| t.id == held.track_id);
         let Some(engine) = self.engine.as_ref().filter(|_| self.active && still) else {
             return;
@@ -698,6 +701,35 @@ impl TagEditor {
     fn edited(&mut self) {
         self.problem = None;
         self.confirm_discard = false;
+    }
+}
+
+/// Save songs from `waiting` until there are none left. Returns those that
+/// weren't saved, by place in the list, and why.
+async fn save_waiting(
+    this: &WeakEntity<MusicPlayer>,
+    id: u64,
+    waiting: &RefCell<impl Iterator<Item = (usize, Job)>>,
+    cx: &mut AsyncApp,
+) -> Vec<(usize, PathBuf, String)> {
+    let mut failed = Vec::new();
+    loop {
+        let Some((n, job)) = waiting.borrow_mut().next() else {
+            return failed;
+        };
+        let path = job.path.clone();
+        if let Err(err) = save_one(this, job, cx).await {
+            failed.push((n, path, format!("{err:#}")));
+        }
+        this.update(cx, |this, cx| {
+            if let Some(ed) = this.tag_editor.as_mut().filter(|ed| ed.id == id)
+                && let Stage::Saving { done, .. } = &mut ed.stage
+            {
+                *done += 1;
+            }
+            cx.notify();
+        })
+        .ok();
     }
 }
 
@@ -840,7 +872,7 @@ impl MusicPlayer {
             let text = if total == 1 {
                 "Saving…".into()
             } else {
-                format!("Saving song {} of {total}…", (done + 1).min(total)).into()
+                format!("Saved {done} of {total} songs…").into()
             };
             (text, MUTED)
         } else if ed.confirm_discard {

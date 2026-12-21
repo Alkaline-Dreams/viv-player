@@ -165,7 +165,7 @@ pub(crate) struct MusicPlayer {
     /// The top of a playlist's page, while its cover is being picked.
     pub(crate) cover_smooth: SmoothScroll,
     /// The playing file is closed for a moment while a save replaces it.
-    pub(crate) swapping_file: bool,
+    pub(crate) swapping_files: usize,
     /// The per-song lyrics timing panel is open on the Lyrics page.
     pub(crate) lyrics_sync_open: bool,
     pub(crate) lyrics_editor: Option<crate::ui::lyrics_editor::LyricsEditor>,
@@ -414,7 +414,7 @@ impl MusicPlayer {
             tag_editor_id: 0,
             editor_smooth: SmoothScroll::new(ScrollHandle::new()),
             cover_smooth: SmoothScroll::new(ScrollHandle::new()),
-            swapping_file: false,
+            swapping_files: 0,
             lyrics_sync_open: false,
             lyrics_editor: None,
             picking_playlist_icon: None,

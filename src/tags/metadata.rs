@@ -497,10 +497,12 @@ fn cached(
         return hit;
     }
     let thumb = make();
-    THUMBS
-        .lock()
-        .unwrap()
-        .insert(key, thumb.clone(), MAX_THUMBS);
+    let mut thumbs = THUMBS.lock().unwrap();
+    // Another thread may have made the same one meanwhile: share that.
+    if let Some(hit) = thumbs.get(&key).filter(Option::is_some) {
+        return hit;
+    }
+    thumbs.insert(key, thumb.clone(), MAX_THUMBS);
     thumb
 }
 
