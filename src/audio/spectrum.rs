@@ -265,9 +265,7 @@ mod tests {
             }
             spectrum.levels[3]
         };
-        assert!(
-            (after_a_second(&tone(500., 1.)) - after_a_second(&tone(500., 0.05))).abs() < 0.01
-        );
+        assert!((after_a_second(&tone(500., 1.)) - after_a_second(&tone(500., 0.05))).abs() < 0.01);
         assert!(after_a_second(&tone(500., 0.)) < 0.01);
         assert!(loudness(&Tap::new()).is_none());
     }

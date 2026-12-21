@@ -77,12 +77,19 @@ impl Tint {
 #[derive(Clone, Copy)]
 enum TintSlot {
     Pending,
+    /// `None` if the cover can't be read.
     Ready(Option<u32>),
 }
 
+fn color_of(cover: &Image) -> Option<u32> {
+    let decoded = image::load_from_memory(&cover.bytes).ok()?;
+    Some(LyricsBackdrop::from_image(&decoded, cover.id).tint())
+}
+
 pub(crate) struct Tints {
-    /// By image id. Computed off-thread on miss so `render()` never decodes JPEGs.
+    /// By image id.
     known: HashMap<u64, TintSlot>,
+    /// Those ids, oldest first.
     order: VecDeque<u64>,
     from: Tint,
     to: Tint,
@@ -137,32 +144,45 @@ impl Tints {
         self.known.insert(id, slot);
     }
 
-    /// Look up a cover's tint without blocking the UI thread; on a miss, queues
-    /// decode + Oklab clustering on `background_executor` and notifies when done.
-    fn of(&mut self, cover: &Arc<Image>, cx: &mut Context<MusicPlayer>) -> Option<u32> {
+    /// A cover's color, or `None` while it's being worked out on another thread.
+    fn soon(&mut self, cover: &Arc<Image>, cx: &mut Context<MusicPlayer>) -> Option<Option<u32>> {
         let id = cover.id;
-        match self.known.get(&id).copied() {
-            Some(TintSlot::Ready(color)) => color,
-            Some(TintSlot::Pending) => None,
-            None => {
-                self.insert_slot(id, TintSlot::Pending);
-                let cover = cover.clone();
-                let task = cx.background_executor().spawn(async move {
-                    let decoded = image::load_from_memory(&cover.bytes).ok()?;
-                    Some(LyricsBackdrop::from_image(&decoded, id).tint())
-                });
-                cx.spawn(async move |this, cx| {
-                    let color = task.await;
-                    this.update(cx, |this, cx| {
-                        this.tints.insert_slot(id, TintSlot::Ready(color));
-                        cx.notify();
-                    })
-                    .ok();
-                })
-                .detach();
-                None
-            }
+        match self.known.get(&id) {
+            Some(TintSlot::Ready(color)) => return Some(*color),
+            Some(TintSlot::Pending) => return None,
+            None => self.insert_slot(id, TintSlot::Pending),
         }
+        let cover = cover.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { color_of(&cover) });
+        cx.spawn(async move |this, cx| {
+            let color = task.await;
+            this.update(cx, |this, cx| {
+                this.tints.insert_slot(id, TintSlot::Ready(color));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        None
+    }
+
+    /// A cover's color, worked out right here if it has to be. That takes a few
+    /// milliseconds, once, and a page that opens without it would flash.
+    fn now(&mut self, cover: &Image) -> Option<u32> {
+        if let Some(TintSlot::Ready(color)) = self.known.get(&cover.id) {
+            return *color;
+        }
+        let color = color_of(cover);
+        self.insert_slot(cover.id, TintSlot::Ready(color));
+        color
+    }
+
+    /// What to head for: the song's color, or while that isn't known yet, the
+    /// one from before, so that it fades from one to the other.
+    fn target(&self, song: Option<Option<u32>>) -> Tint {
+        song.map_or(self.to, Tint::new)
     }
 
     /// The sidebar's cover has only been on screen for a moment.
@@ -195,21 +215,13 @@ impl Tints {
 impl MusicPlayer {
     /// Bring the colors and the sidebar's cover up to date before drawing.
     pub(crate) fn step_tints(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Reuse the already-computed backdrop tint for the playing song when
-        // available so we don't re-decode `track.thumb` on every track change.
-        let song = self
-            .meta
-            .as_ref()
-            .and_then(|m| m.backdrop.as_ref())
-            .map(LyricsBackdrop::tint)
-            .or_else(|| {
-                let cover = self
-                    .current_track()
-                    .and_then(|t| t.thumb.clone())
-                    .or_else(|| self.meta.as_ref()?.art.clone())?;
-                self.tints.of(&cover, cx)
-            });
-        if self.tints.step_song(Tint::new(song), Instant::now()) {
+        let cover = self
+            .current_track()
+            .and_then(|t| t.thumb.clone())
+            .or_else(|| self.meta.as_ref()?.art.clone());
+        let song = cover.map_or(Some(None), |cover| self.tints.soon(&cover, cx));
+        let target = self.tints.target(song);
+        if self.tints.step_song(target, Instant::now()) {
             window.request_animation_frame();
         }
 
@@ -218,17 +230,17 @@ impl MusicPlayer {
             NavView::AlbumDetail(key) => {
                 let album = self.view_cache.all_albums.iter().find(|a| a.key == *key);
                 let cover = album.and_then(|a| a.thumb.clone());
-                cover.and_then(|c| self.tints.of(&c, cx))
+                cover.and_then(|c| self.tints.now(&c))
             }
             NavView::ArtistDetail(key) => {
                 let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
                 let cover = artist.and_then(|a| self.artist_picture(a));
-                cover.and_then(|c| self.tints.of(&c, cx))
+                cover.and_then(|c| self.tints.now(&c))
             }
             NavView::Playlist(ix) => {
                 let playlist = self.library_store.playlists.get(*ix);
                 let cover = playlist.and_then(|pl| self.playlist_cover_image(*ix, pl));
-                match cover.and_then(|c| self.tints.of(&c, cx)) {
+                match cover.and_then(|c| self.tints.now(&c)) {
                     Some(color) => Some(color),
                     // The icon's tile, from one corner to the other.
                     None => playlist.map(|pl| {
@@ -326,6 +338,11 @@ mod tests {
         assert_eq!(tints.song.color, 0x40_0040);
         assert!(!tints.step_song(blue, start + FADE));
         assert_eq!(tints.song, blue);
+
+        // Until the next one is known, it stays as it is.
+        assert_eq!(tints.target(None), blue);
+        assert_eq!(tints.target(Some(Some(0x80_0000))), red);
+        assert_eq!(tints.target(Some(None)), Tint::NONE);
 
         // Without a cover the color goes, rather than turning gray.
         assert!(tints.step_song(Tint::NONE, start + FADE));

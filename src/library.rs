@@ -527,8 +527,8 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             ra = &ra[1..];
             rb = &rb[1..];
         } else {
-            let sa = std::str::from_utf8(ra).unwrap_or("");
-            let sb = std::str::from_utf8(rb).unwrap_or("");
+            // Both are always at the start of a character here.
+            let (sa, sb) = (&a[a.len() - ra.len()..], &b[b.len() - rb.len()..]);
             let (Some(ac), Some(bc)) = (sa.chars().next(), sb.chars().next()) else {
                 break;
             };

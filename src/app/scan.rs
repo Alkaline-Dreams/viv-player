@@ -70,7 +70,15 @@ pub(super) fn find_songs(
         if std::fs::read_dir(folder).is_ok() {
             collect_audio_paths(folder, &mut paths, 0);
         } else {
-            paths.extend(saved_stamps.keys().filter(|p| p.starts_with(folder)).cloned());
+            let from = paths.len();
+            paths.extend(
+                saved_stamps
+                    .keys()
+                    .filter(|p| p.starts_with(folder))
+                    .cloned(),
+            );
+            // The map gives them in a different order every time.
+            paths[from..].sort_unstable();
             unreachable.push(folder.clone());
         }
     }
@@ -511,17 +519,19 @@ mod tests {
         for path in [&same, &edited, &new] {
             std::fs::write(path, "x").unwrap();
         }
-        let (gone, offline) = (here.join("d.mp3"), away.join("e.mp3"));
+        let gone = here.join("d.mp3");
+        let offline: Vec<PathBuf> = (10..40).map(|n| away.join(format!("{n}.mp3"))).collect();
         let stamp = library::file_stamp(&same).unwrap();
-        let saved = HashMap::from([
+        let mut saved = HashMap::from([
             (same.clone(), stamp),
             (edited.clone(), (1, 1)),
             (gone, stamp),
-            (offline.clone(), stamp),
         ]);
+        saved.extend(offline.iter().map(|path| (path.clone(), stamp)));
         let found = find_songs(&[here, away.clone()], std::slice::from_ref(&same), &saved);
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(found.paths, [same, edited.clone(), new.clone(), offline]);
+        let here = [same, edited.clone(), new.clone()];
+        assert_eq!(found.paths, [&here[..], &offline].concat());
         assert_eq!(found.changed, [edited, new]);
         assert_eq!(found.unreachable, [away]);
     }

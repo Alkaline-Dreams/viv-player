@@ -262,7 +262,10 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     let mut shares = vec![0.; picked.len()];
     for p in &pixels {
         let nearest = (0..picked.len())
-            .min_by(|&a, &b| p.distance_sq(picked[a]).total_cmp(&p.distance_sq(picked[b])))
+            .min_by(|&a, &b| {
+                p.distance_sq(picked[a])
+                    .total_cmp(&p.distance_sq(picked[b]))
+            })
             .unwrap_or(0);
         shares[nearest] += 1. / total;
     }

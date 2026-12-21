@@ -275,19 +275,19 @@ impl MusicPlayer {
 
         let show_albums = self.settings.artist_albums;
         let buttons = play_buttons(songs, cx).when(!artist_albums.is_empty(), |buttons| {
-                let label = if show_albums {
-                    "Hide albums"
-                } else {
-                    "Show albums"
-                };
-                buttons.child(
-                    action_btn("toggle-artist-albums", Some(Icon::Disc), label, false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.change(|s| s.artist_albums = !s.artist_albums, cx);
-                        }),
-                    ),
-                )
-            });
+            let label = if show_albums {
+                "Hide albums"
+            } else {
+                "Show albums"
+            };
+            buttons.child(
+                action_btn("toggle-artist-albums", Some(Icon::Disc), label, false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.change(|s| s.artist_albums = !s.artist_albums, cx);
+                    }),
+                ),
+            )
+        });
 
         let show_albums = show_albums && !artist_albums.is_empty();
         let below = if show_albums { ALBUMS_HEIGHT } else { 0. };

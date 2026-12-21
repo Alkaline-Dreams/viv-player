@@ -779,6 +779,7 @@ impl MusicPlayer {
             return;
         };
         track.by_hand = true;
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         let gap = self.current.map_or(0, |c| c + 1);
         self.move_track(ix, gap, cx);
         cx.notify();
