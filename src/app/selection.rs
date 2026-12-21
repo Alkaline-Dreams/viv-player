@@ -160,13 +160,7 @@ impl MusicPlayer {
                 .find(|a| a.key == *key)
                 .map(|a| matching(&a.track_indices))
                 .unwrap_or_default(),
-            NavView::ArtistDetail(key) => self
-                .view_cache
-                .all_artists
-                .iter()
-                .find(|a| a.key == *key)
-                .map(|a| matching(&a.track_indices))
-                .unwrap_or_default(),
+            NavView::ArtistDetail(key) => matching(self.view_cache.songs_of_artist(key)),
             NavView::Playlist(pl_ix) => self
                 .view_cache
                 .playlist

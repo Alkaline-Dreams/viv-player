@@ -568,14 +568,8 @@ impl MusicPlayer {
                     }
                 }
                 NavView::ArtistDetail(key) => {
-                    if let Some(indices) = self
-                        .view_cache
-                        .all_artists
-                        .iter()
-                        .find(|a| a.key == key)
-                        .map(|a| a.track_indices.clone())
-                        .filter(|v| !v.is_empty())
-                    {
+                    let indices = self.view_cache.songs_of_artist(&key).to_vec();
+                    if !indices.is_empty() {
                         if self.shuffle {
                             self.shuffle_library_list(&indices, cx);
                         } else {

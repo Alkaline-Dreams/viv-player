@@ -100,6 +100,7 @@ impl MusicPlayer {
             if self.view_cache.artists_dirty {
                 self.view_cache.all_artists = library::group_artists(&self.library_tracks, "");
                 self.view_cache.artists_dirty = false;
+                self.view_cache.artist_songs = None;
                 self.view_cache.artists_filter_dirty = true;
             }
             if self.view_cache.artists_filter_dirty {
@@ -137,6 +138,17 @@ impl MusicPlayer {
                     aa.year.cmp(&ab.year).then_with(|| aa.title.cmp(&ab.title))
                 });
                 self.view_cache.artist_albums = Some((key.clone(), indices));
+            }
+
+            let sorted = self.view_cache.artist_songs.as_ref();
+            if sorted.is_none_or(|(k, _)| k != key) {
+                let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
+                let mut songs = artist.map(|a| a.track_indices.clone()).unwrap_or_default();
+                if let Some(sort) = self.settings.artist_sort {
+                    let asc = self.settings.artist_sort_asc;
+                    library::sort_track_indices(&self.library_tracks, &mut songs, sort, asc);
+                }
+                self.view_cache.artist_songs = Some((key.clone(), songs));
             }
         }
 
@@ -241,6 +253,20 @@ impl MusicPlayer {
         }
         self.invalidate_songs_cache();
         self.reset_library_scroll();
+        cx.notify();
+    }
+
+    /// Sort the songs on artists' pages by a column, or the other way round if
+    /// they already are. `None` goes back to album by album, oldest first.
+    pub(crate) fn set_artist_sort(&mut self, sort: Option<SongSort>, cx: &mut Context<Self>) {
+        let s = &mut self.settings;
+        s.artist_sort_asc = sort.is_none() || s.artist_sort != sort || !s.artist_sort_asc;
+        s.artist_sort = sort;
+        self.view_cache.artist_songs = None;
+        self.library_smooth
+            .handle
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        self.library_smooth.sync();
         cx.notify();
     }
 }

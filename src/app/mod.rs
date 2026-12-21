@@ -155,6 +155,8 @@ pub(crate) struct MusicPlayer {
     /// The list of third-party licenses, opened from Settings.
     pub(crate) show_credits: bool,
     pub(crate) credits_smooth: SmoothScroll,
+    /// The row of albums on an artist's page.
+    pub(crate) artist_albums_smooth: SmoothScroll,
     pub(crate) sidebar_smooth: SmoothScroll,
     pub(crate) info_modal: Option<InfoModalState>,
     pub(crate) tag_editor: Option<tag_editor::TagEditor>,
@@ -405,6 +407,7 @@ impl MusicPlayer {
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
             show_credits: false,
             credits_smooth: SmoothScroll::new(ScrollHandle::new()),
+            artist_albums_smooth: SmoothScroll::across(ScrollHandle::new()),
             sidebar_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_modal: None,
             tag_editor: None,

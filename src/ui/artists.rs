@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, ScrollEvent, Stateful, Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, Div, ScrollEvent, SharedString, Stateful, Window, div, prelude::*, px,
+    relative, rgb, uniform_list,
 };
 
 use crate::{
@@ -12,13 +13,13 @@ use crate::{
         state::{NavView, ScrollTarget},
     },
     format::{format_count, format_duration_long},
-    library::{self, ArtistSummary},
-    theme::{CORNER, MUTED, ROW_HOVER, scaled},
+    library::{self, AlbumSummary, ArtistSummary},
+    theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, scaled, with_alpha},
     ui::{
-        albums::{cover_tile, grid_columns, page_header},
+        albums::{cover_tile, grid_columns, page_header, playable_cover},
         icons::Icon,
-        songs::play_buttons,
-        widgets::{empty_placeholder, thumbnail},
+        songs::{SongTable, play_buttons},
+        widgets::{action_btn, empty_placeholder},
     },
 };
 
@@ -65,6 +66,46 @@ fn render_artist(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::ArtistDetail(key.clone()), cx);
+        }))
+}
+
+/// One of the albums on an artist's page. The title gets two lines, so that
+/// most can be read in full.
+fn render_artist_album(
+    ix: usize,
+    album: &AlbumSummary,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = album.key.clone();
+    let group: SharedString = format!("artist-album-{ix}").into();
+    let cover = scaled(120.);
+    div()
+        .id(("artist-album", ix))
+        .group(group.clone())
+        .w(px(cover))
+        .flex_none()
+        .cursor_pointer()
+        .child(playable_cover(ix, album, cover, scaled(34.), group, cx))
+        .child(
+            div()
+                .mt_2()
+                .text_xs()
+                .line_height(relative(1.3))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(album.title.clone()),
+        )
+        .children(album.year.map(|y| {
+            div()
+                .mt_0p5()
+                .text_xs()
+                .line_height(relative(1.3))
+                .text_color(rgb(MUTED))
+                .child(y.to_string())
+        }))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }))
 }
 
@@ -126,7 +167,7 @@ impl MusicPlayer {
     pub(crate) fn render_artist_detail(
         &self,
         key: String,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(artist) = self
@@ -139,8 +180,8 @@ impl MusicPlayer {
             return empty_placeholder("That artist isn't in your library any more", "");
         };
 
-        let filtered: Vec<usize> = artist
-            .track_indices
+        let songs = self.view_cache.songs_of_artist(&key).to_vec();
+        let filtered: Vec<usize> = songs
             .iter()
             .copied()
             .filter(|&ix| library::matches_query(&self.library_tracks[ix], &self.search_query))
@@ -167,46 +208,46 @@ impl MusicPlayer {
             format_duration_long(artist.total_duration)
         ));
 
-        let buttons = play_buttons(Arc::new(artist.track_indices), cx);
+        let show_albums = self.settings.artist_albums;
+        let buttons =
+            play_buttons(Arc::new(songs), cx).when(!artist_albums.is_empty(), |buttons| {
+                let label = if show_albums {
+                    "Hide albums"
+                } else {
+                    "Show albums"
+                };
+                buttons.child(
+                    action_btn("toggle-artist-albums", Some(Icon::Disc), label, false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.change(|s| s.artist_albums = !s.artist_albums, cx);
+                        }),
+                    ),
+                )
+            });
 
-        let albums = div()
-            .id("artist-albums-strip")
-            .flex_none()
-            // However many albums there are, leave room for the songs.
-            .max_h(window.viewport_size().height * 0.24)
-            .overflow_y_scroll()
-            .px_4()
-            .mb_3()
-            .flex()
-            .flex_wrap()
-            .children(artist_albums.into_iter().enumerate().map(|(i, alb)| {
-                let ak = alb.key.clone();
-                div()
-                    .id(("artist-album", i))
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .w(px(scaled(224.)))
-                    .p_2()
-                    .rounded(px(CORNER))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(ROW_HOVER)))
-                    .child(thumbnail(alb.thumb.clone(), scaled(44.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .child(div().truncate().child(alb.title.clone()))
-                            .children(
-                                alb.year
-                                    .map(|y| div().text_color(rgb(MUTED)).child(y.to_string())),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.navigate(NavView::AlbumDetail(ak.clone()), cx);
-                    }))
-            }));
+        // One row, side to side, so the songs keep the room below.
+        let albums = (show_albums && !artist_albums.is_empty()).then(|| {
+            div()
+                .id("artist-albums-strip")
+                .flex_none()
+                .overflow_x_scroll()
+                .track_scroll(&self.artist_albums_smooth.handle)
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    this.artist_albums_smooth.on_scroll(ev.delta.precise());
+                    cx.notify();
+                }))
+                .px_6()
+                .py_4()
+                .flex()
+                .items_start()
+                .gap(px(scaled(20.)))
+                .children(
+                    artist_albums
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, album)| render_artist_album(i, album, cx)),
+                )
+        });
 
         div()
             .flex_1()
@@ -214,12 +255,21 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(page_header(
-                cover_tile(artist.thumb, scaled(148.), Icon::Users),
+                cover_tile(artist.thumb, scaled(184.), Icon::Users),
                 artist.name,
                 facts,
                 buttons,
             ))
-            .child(albums)
+            .when_some(albums, |page, albums| {
+                let line = || {
+                    div()
+                        .flex_none()
+                        .h(px(1.))
+                        .bg(with_alpha(0xffffff, LINE_ALPHA))
+                };
+                page.child(line()).child(albums).child(line())
+            })
+            .child(self.render_sort_header(filtered.len(), SongTable::Artist, cx))
             .child(self.render_library_track_list(Arc::from(filtered), false, false, cx))
             .into_any_element()
     }

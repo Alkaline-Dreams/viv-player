@@ -20,7 +20,7 @@ use crate::{
     ui::{
         icons::{Icon, icon},
         song_row::{Credit, SongRow},
-        widgets::{TextTooltip, action_btn, empty_placeholder, text_btn},
+        widgets::{TextTooltip, action_btn, empty_placeholder},
     },
 };
 
@@ -30,7 +30,16 @@ pub(crate) fn number_width(count: usize) -> f32 {
     (digits as f32 * 10.).max(28.)
 }
 
-/// Play, Shuffle and Add to queue for an album or artist.
+/// The song table a sort bar belongs to. Each keeps its own sorting.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SongTable {
+    /// Songs and Favorites.
+    Library,
+    Playlist(usize),
+    Artist,
+}
+
+/// Play, Shuffle and Queue for an album or artist.
 pub(crate) fn play_buttons(songs: Arc<Vec<usize>>, cx: &mut Context<MusicPlayer>) -> Div {
     let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
     div()
@@ -44,9 +53,11 @@ pub(crate) fn play_buttons(songs: Arc<Vec<usize>>, cx: &mut Context<MusicPlayer>
                 cx.listener(move |this, _, _, cx| this.shuffle_library_list(&to_shuffle, cx)),
             ),
         )
-        .child(text_btn("enqueue-all", "Add to queue").on_click(
-            cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
-        ))
+        .child(
+            action_btn("enqueue-all", Some(Icon::Queue), "Queue", false).on_click(
+                cx.listener(move |this, _, _, cx| this.enqueue_library_indices(&to_queue, cx)),
+            ),
+        )
 }
 
 impl MusicPlayer {
@@ -70,7 +81,7 @@ impl MusicPlayer {
             };
         }
 
-        let sort_bar = self.render_sort_header(indices.len(), None, cx);
+        let sort_bar = self.render_sort_header(indices.len(), SongTable::Library, cx);
         let list = self.render_library_track_list(indices, false, favorites_only, cx);
 
         div()
@@ -83,18 +94,27 @@ impl MusicPlayer {
             .into_any_element()
     }
 
-    /// The column names over a song table; click one to sort by it. `playlist`
-    /// is the open playlist, which keeps its own order and sorting.
+    /// The column names over a song table; click one to sort by it.
     pub(crate) fn render_sort_header(
         &self,
         count: usize,
-        playlist: Option<usize>,
+        table: SongTable,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (current_sort, asc) = match playlist.and_then(|ix| self.library_store.playlists.get(ix))
-        {
-            Some(pl) => (pl.sort, !pl.sort_descending),
-            None => (Some(self.settings.song_sort), self.settings.song_sort_asc),
+        let s = &self.settings;
+        let (current_sort, asc) = match table {
+            SongTable::Library => (Some(s.song_sort), s.song_sort_asc),
+            SongTable::Playlist(ix) => match self.library_store.playlists.get(ix) {
+                Some(pl) => (pl.sort, !pl.sort_descending),
+                None => (None, true),
+            },
+            SongTable::Artist => (s.artist_sort, s.artist_sort_asc),
+        };
+        // What clicking the "#" goes back to.
+        let own_order = match table {
+            SongTable::Library => None,
+            SongTable::Playlist(_) => Some("Playlist order"),
+            SongTable::Artist => Some("Album order"),
         };
 
         let col_btn =
@@ -117,9 +137,10 @@ impl MusicPlayer {
                         if this.table_slide.dragged {
                             return;
                         }
-                        match playlist {
-                            Some(pl_ix) => this.sort_playlist(pl_ix, Some(sort), cx),
-                            None => this.set_song_sort(sort, cx),
+                        match table {
+                            SongTable::Library => this.set_song_sort(sort, cx),
+                            SongTable::Playlist(ix) => this.sort_playlist(ix, Some(sort), cx),
+                            SongTable::Artist => this.set_artist_sort(Some(sort), cx),
                         }
                     }))
             };
@@ -132,13 +153,18 @@ impl MusicPlayer {
             .text_xs()
             .text_color(rgb(if current_sort.is_none() { TEXT } else { DIM }))
             .child("#")
-            .when_some(playlist, |d, pl_ix| {
+            .when_some(own_order, |d, name| {
                 d.cursor_pointer()
                     .hover(|s| s.text_color(rgb(TEXT)))
-                    .tooltip(|_, cx| cx.new(|_| TextTooltip("Playlist order".into())).into())
+                    .tooltip(move |_, cx| cx.new(|_| TextTooltip(name.into())).into())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.table_slide.dragged {
-                            this.sort_playlist(pl_ix, None, cx);
+                        if this.table_slide.dragged {
+                            return;
+                        }
+                        match table {
+                            SongTable::Library => {}
+                            SongTable::Playlist(ix) => this.sort_playlist(ix, None, cx),
+                            SongTable::Artist => this.set_artist_sort(None, cx),
                         }
                     }))
             });
@@ -163,7 +189,10 @@ impl MusicPlayer {
                     .items_center()
                     .gap_5()
                     .child(col_btn("sort-title", "Title", SongSort::Title, cx))
-                    .child(col_btn("sort-artist", "Artist", SongSort::Artist, cx)),
+                    // Every song on an artist's page is by the same one.
+                    .when(table != SongTable::Artist, |d| {
+                        d.child(col_btn("sort-artist", "Artist", SongSort::Artist, cx))
+                    }),
             )
             .child(
                 div()
@@ -261,7 +290,10 @@ impl MusicPlayer {
             discs.len() > 1
         };
         let num_width = if multi_disc { 44. } else { number_width(count) };
-        let slides = matches!(self.nav, NavView::Songs | NavView::Favorites);
+        let slides = matches!(
+            self.nav,
+            NavView::Songs | NavView::Favorites | NavView::ArtistDetail(_)
+        );
         let show_album = !use_album_track_numbers && (slides || self.table_overhang() == 0.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();

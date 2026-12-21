@@ -91,32 +91,33 @@ pub(super) fn page_header(
         )
 }
 
-fn render_album_card(
+/// An album's cover, with a button of `button` pixels to play it that shows
+/// while the mouse is over `group`.
+pub(super) fn playable_cover(
     ix: usize,
     album: &AlbumSummary,
     cover_px: f32,
+    button: f32,
+    group: SharedString,
     cx: &mut Context<MusicPlayer>,
-) -> Stateful<Div> {
-    let key = album.key.clone();
+) -> Div {
     let play_indices = album.track_indices.clone();
     let p = palette();
-    let group: SharedString = format!("album-{ix}").into();
-
     let play = div()
         .id(("album-quick-play", ix))
         .absolute()
         .bottom(px(scaled(8.)))
         .right(px(scaled(8.)))
-        .size(px(scaled(40.)))
+        .size(px(button))
         .rounded(px(CORNER))
         .bg(rgb(p.accent))
         .hover(move |s| s.bg(rgb(p.hover)))
         .opacity(0.)
-        .group_hover(group.clone(), |s| s.opacity(1.))
+        .group_hover(group, |s| s.opacity(1.))
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(Icon::Play, scaled(18.), p.on_accent))
+        .child(icon(Icon::Play, button * 0.45, p.on_accent))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -125,16 +126,26 @@ fn render_album_card(
             cx.stop_propagation();
             this.play_library_list(&play_indices, 0, cx);
         }));
+    cover_tile(album.thumb.clone(), cover_px, Icon::Disc).child(play)
+}
 
+fn render_album_card(
+    ix: usize,
+    album: &AlbumSummary,
+    cover_px: f32,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = album.key.clone();
+    let group: SharedString = format!("album-{ix}").into();
     div()
         .id(("album-card", ix))
-        .group(group)
+        .group(group.clone())
         .w(px(cover_px))
         .flex_none()
         .cursor_pointer()
         .flex()
         .flex_col()
-        .child(cover_tile(album.thumb.clone(), cover_px, Icon::Disc).child(play))
+        .child(playable_cover(ix, album, cover_px, scaled(40.), group, cx))
         .child(
             div()
                 .pt_1p5()

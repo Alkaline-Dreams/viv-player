@@ -37,6 +37,10 @@ pub struct Settings {
     pub output_device: Option<String>,
     pub song_sort: SongSort,
     pub song_sort_asc: bool,
+    /// How the songs on an artist's page are sorted. `None` is by album,
+    /// oldest first.
+    pub artist_sort: Option<SongSort>,
+    pub artist_sort_asc: bool,
     pub show_remaining_time: bool,
     /// True once first-run migration / Music-folder check has completed.
     pub library_initialized: bool,
@@ -71,6 +75,8 @@ pub struct Settings {
     /// Show the playing song's cover large in the sidebar when there's room,
     /// instead of small in the player bar. Next to lyrics it always is.
     pub large_cover: bool,
+    /// Show the row of albums on an artist's page.
+    pub artist_albums: bool,
     /// Remembered window position, size, and maximized state.
     pub window_bounds: Option<SavedWindowBounds>,
 }
@@ -108,6 +114,8 @@ impl Default for Settings {
             output_device: None,
             song_sort: SongSort::Title,
             song_sort_asc: true,
+            artist_sort: None,
+            artist_sort_asc: true,
             show_remaining_time: false,
             library_initialized: false,
             karaoke: true,
@@ -122,6 +130,7 @@ impl Default for Settings {
             custom_accent: 0x5b8cff,
             sidebar_width: SIDEBAR_DEFAULT,
             large_cover: true,
+            artist_albums: false,
             window_bounds: None,
         }
     }

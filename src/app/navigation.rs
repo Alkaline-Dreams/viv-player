@@ -168,6 +168,10 @@ impl MusicPlayer {
             .base_handle
             .set_offset(point(px(0.), px(0.)));
         self.grid_smooth.sync();
+        self.artist_albums_smooth
+            .handle
+            .set_offset(point(px(0.), px(0.)));
+        self.artist_albums_smooth.sync();
     }
 
     pub(crate) fn open_context_menu(

@@ -35,10 +35,12 @@ pub fn settled(pos: f32, vel: f32, target: f32) -> bool {
     (pos - target).abs() < 0.25 && vel.abs() < 4.
 }
 
-/// Smooth wheel scrolling for one vertical scroll container.
+/// Smooth wheel scrolling for one scroll container, up and down or, made with
+/// [`SmoothScroll::across`], side to side.
 pub struct SmoothScroll {
     pub handle: ScrollHandle,
-    /// Scroll distance currently shown (positive = scrolled down).
+    sideways: bool,
+    /// Scroll distance currently shown (positive = scrolled down or right).
     shown: f32,
     velocity: f32,
     target: Option<f32>,
@@ -49,6 +51,7 @@ impl SmoothScroll {
     pub fn new(handle: ScrollHandle) -> Self {
         Self {
             handle,
+            sideways: false,
             shown: 0.,
             velocity: 0.,
             target: None,
@@ -56,13 +59,29 @@ impl SmoothScroll {
         }
     }
 
-    fn actual(&self) -> f32 {
-        -f32::from(self.handle.offset().y)
+    /// For a container that scrolls side to side.
+    pub fn across(handle: ScrollHandle) -> Self {
+        Self {
+            sideways: true,
+            ..Self::new(handle)
+        }
     }
 
-    fn show(&self, y: f32) {
-        let x = self.handle.offset().x;
-        self.handle.set_offset(point(x, px(-y)));
+    fn along(&self, at: gpui::Point<gpui::Pixels>) -> f32 {
+        f32::from(if self.sideways { at.x } else { at.y })
+    }
+
+    fn actual(&self) -> f32 {
+        -self.along(self.handle.offset())
+    }
+
+    fn show(&self, to: f32) {
+        let at = self.handle.offset();
+        self.handle.set_offset(if self.sideways {
+            point(px(-to), at.y)
+        } else {
+            point(at.x, px(-to))
+        });
     }
 
     /// Adopt the container's current offset and drop any wheel glide in
@@ -87,7 +106,7 @@ impl SmoothScroll {
             return false;
         }
         let step = actual - self.shown;
-        let max = f32::from(self.handle.max_offset().y).max(0.);
+        let max = self.along(self.handle.max_offset()).max(0.);
         let target = (self.target.unwrap_or(self.shown) + step).clamp(0., max);
         self.target = Some(target);
         // Undo GPUI's jump; `step` animates the rest of the way.

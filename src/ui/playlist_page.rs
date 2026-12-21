@@ -29,7 +29,7 @@ use crate::{
         icons::{Icon, icon},
         playlist_cover::{render_playlist_cover_box, with_gradient},
         song_row::{Credit, SongRow},
-        songs::number_width,
+        songs::{SongTable, number_width},
         widgets::{DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field},
     },
 };
@@ -167,11 +167,11 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(hero)
-            .child(
-                div()
-                    .flex_none()
-                    .child(self.render_sort_header(count, Some(pl_ix), cx)),
-            )
+            .child(div().flex_none().child(self.render_sort_header(
+                count,
+                SongTable::Playlist(pl_ix),
+                cx,
+            )))
             .child(self.with_scrollbar(
                 self.sliding_table(list.into_any_element(), cx),
                 ScrollTarget::Library,

@@ -206,6 +206,8 @@ pub(crate) struct ViewCache {
     pub(crate) all_artists: Vec<library::ArtistSummary>,
     /// Cached indices into `all_albums` (sorted oldest-first) for the open ArtistDetail page.
     pub(crate) artist_albums: Option<(String, Vec<usize>)>,
+    /// The songs of the open artist, by key, in the order they're shown.
+    pub(crate) artist_songs: Option<(String, Vec<usize>)>,
     pub(crate) playlist: Option<PlaylistViewCache>,
     /// Up to 4 distinct album-art thumbnails per playlist (indexed by `pl_ix`)
     /// for O(1) rendering of 2x2 collage covers in the sidebar and header.
@@ -229,6 +231,7 @@ impl Default for ViewCache {
             filtered_artists: None,
             all_artists: Vec::new(),
             artist_albums: None,
+            artist_songs: None,
             playlist: None,
             playlist_grid_thumbs: Vec::new(),
         }
@@ -236,6 +239,14 @@ impl Default for ViewCache {
 }
 
 impl ViewCache {
+    /// Every song of the open artist, in the order they're shown and played.
+    pub(crate) fn songs_of_artist(&self, key: &str) -> &[usize] {
+        match &self.artist_songs {
+            Some((k, songs)) if k == key => songs,
+            _ => &[],
+        }
+    }
+
     pub(crate) fn visible_albums(&self) -> &[library::AlbumSummary] {
         self.filtered_albums.as_deref().unwrap_or(&self.all_albums)
     }
