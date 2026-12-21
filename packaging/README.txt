@@ -47,7 +47,7 @@ Where things are stored
   library.json    Music folders, playlists, favorites and saved tags
   queue.json      The queue
   position.json   The playing song and where you were in it
-  thumbs-192\     Small cover images
+  thumbs-320\     Small cover images
 
 settings.json and library.json keep a backup copy next to them, used if
 the file is ever damaged. To start fresh, close the player and delete the

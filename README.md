@@ -30,6 +30,7 @@
 - Full-screen lyrics view
 - Eight GPU-drawn backgrounds colored from the album cover
 - Tag and cover art editing
+- Your own pictures for artists
 - Media keys and Windows media controls
 - MP3, FLAC, AAC/M4A, Ogg Vorbis and WAV
 
