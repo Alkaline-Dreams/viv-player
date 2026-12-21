@@ -32,6 +32,7 @@ const FINISH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/finish.cso"));
 #[repr(C)]
 struct Params {
     spots: [[f32; 4]; SPOTS],
+    glows: [[f32; 4]; SPOTS],
     places: [[f32; 4]; SPOTS],
     slants: [[f32; 4]; RIPPLES],
     phases: [[f32; 4]; RIPPLES],
@@ -229,6 +230,7 @@ impl GpuSwirl {
         let dark = night(spots);
         let params = Params {
             spots: spots.map(|c| [c.l, c.a, c.b, 0.]),
+            glows: spots.map(glow_linear),
             places: motion.places.map(|(x, y)| [x, y, 0., 0.]),
             slants: motion.ripples.map(|r| [r.sin, r.cos, r.tight, r.push]),
             phases: motion.ripples.map(|r| [r.across, r.down, 0., 0.]),
@@ -247,7 +249,8 @@ impl GpuSwirl {
             unused: [0.; 2],
         };
         let row = target.width as usize * 4;
-        let mut pixels = vec![0; row * target.height as usize];
+        let total = row * target.height as usize;
+        let mut pixels = Vec::with_capacity(total);
         // SAFETY: `params` is as big as the buffer it fills. While mapped, the
         // image has `height` rows, `RowPitch` apart, of at least `row` bytes.
         unsafe {
@@ -271,14 +274,43 @@ impl GpuSwirl {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context
                 .Map(&target.readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            for (y, out) in pixels.chunks_exact_mut(row).enumerate() {
-                let from = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
-                out.copy_from_slice(std::slice::from_raw_parts(from, row));
+            if mapped.RowPitch as usize == row {
+                pixels.extend_from_slice(std::slice::from_raw_parts(
+                    mapped.pData.cast::<u8>(),
+                    total,
+                ));
+            } else {
+                for y in 0..target.height as usize {
+                    let from = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+                    pixels.extend_from_slice(std::slice::from_raw_parts(from, row));
+                }
             }
             self.context.Unmap(&target.readable, 0);
         }
         RgbaImage::from_raw(target.width, target.height, pixels).context("wrong image size")
     }
+}
+
+/// Precompute a cover spot's linear RGB light color (matches `glow()` in HLSL)
+/// once per frame on CPU instead of hundreds of times per pixel in the shader.
+fn glow_linear(lab: Lab) -> [f32; 4] {
+    let l = 0.56 + 0.24 * lab.l;
+    let scale = (l / lab.l.max(0.1)).min(1.7);
+    let mut a = lab.a * scale;
+    let mut b = lab.b * scale;
+    let clamp = (0.17 / a.hypot(b).max(1e-4)).min(1.0);
+    a *= clamp;
+    b *= clamp;
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    [
+        (4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3).max(0.0),
+        (-1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_4 * s3).max(0.0),
+        (-0.004_196_086_3 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3).max(0.0),
+        0.0,
+    ]
 }
 
 #[cfg(test)]

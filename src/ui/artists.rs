@@ -245,7 +245,7 @@ impl MusicPlayer {
             return empty_placeholder("That artist isn't in your library any more", "");
         };
 
-        let songs = self.view_cache.songs_of_artist(&key).to_vec();
+        let songs = self.view_cache.songs_of_artist_arc(&key);
         let filtered: Vec<usize> = songs
             .iter()
             .copied()
@@ -274,8 +274,7 @@ impl MusicPlayer {
         ));
 
         let show_albums = self.settings.artist_albums;
-        let buttons =
-            play_buttons(Arc::new(songs), cx).when(!artist_albums.is_empty(), |buttons| {
+        let buttons = play_buttons(songs, cx).when(!artist_albums.is_empty(), |buttons| {
                 let label = if show_albums {
                     "Hide albums"
                 } else {

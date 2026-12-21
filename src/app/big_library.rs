@@ -232,8 +232,13 @@ fn measure(songs: usize) {
         std::fs::write(path, "").unwrap();
         (tags.mtime_secs, tags.file_size) = library::file_stamp(path).unwrap();
     }
+    let saved_stamps: std::collections::HashMap<PathBuf, (u64, u64)> = on_disk
+        .tag_cache
+        .iter()
+        .map(|(p, c)| (p.clone(), (c.mtime_secs, c.file_size)))
+        .collect();
     let found = time("list every file and check its date", 5, || {
-        find_songs(&on_disk.folders, &[], &on_disk.tag_cache)
+        find_songs(&on_disk.folders, &[], &saved_stamps)
     });
     assert_eq!((found.paths.len(), found.changed.len()), (songs, 0));
 }

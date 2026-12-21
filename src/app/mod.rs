@@ -214,6 +214,11 @@ pub(crate) struct MusicPlayer {
     pub(crate) settings: Settings,
     pub(crate) saved_settings: Saved<Settings>,
     pub(crate) saved_queue: Saved<session::SavedQueue>,
+    /// Incremented whenever the queue tracks or source change, so periodic
+    /// persistence can skip O(N) queue comparisons in O(1).
+    pub(crate) queue_rev: u64,
+    /// `(queue_rev, restore_playlist)` at the last time `saved_queue` matched.
+    pub(crate) saved_queue_rev: Option<(u64, bool)>,
     pub(crate) saved_position: Saved<session::SavedPosition>,
     pub(crate) cli_session: bool,
     pub(crate) show_settings: bool,
@@ -444,6 +449,8 @@ impl MusicPlayer {
             rng: Rng::from_time(),
             saved_settings: Saved::new(&SETTINGS, "settings", saved_settings),
             saved_queue: Saved::new(&QUEUE, "the queue", session.saved.then(|| queue.clone())),
+            queue_rev: 0,
+            saved_queue_rev: None,
             saved_position: Saved::new(
                 &POSITION,
                 "your place in the song",
@@ -487,11 +494,9 @@ impl MusicPlayer {
         if paths.is_empty() && settings.restore_playlist {
             // Asking a slow drive about each song would hold up the window.
             // The scan takes out library songs that turn out to be gone.
-            let in_library = player.library_by_path.keys().cloned();
-            let in_library: HashSet<PathBuf> = in_library.collect();
             let mut audio = Vec::new();
             for path in &queue.songs {
-                if in_library.contains(path) {
+                if player.library_by_path.contains_key(path) {
                     audio.push(path.clone());
                 } else {
                     collect_audio_paths(path, &mut audio, 0);
@@ -511,7 +516,7 @@ impl MusicPlayer {
                     let waiting = queue.songs.iter().skip(1);
                     let waiting = waiting.take(queue.added_by_hand);
                     let count = waiting
-                        .filter(|p| in_library.contains(*p) || p.exists())
+                        .filter(|p| player.library_by_path.contains_key(*p) || p.exists())
                         .count();
                     for track in player.tracks.iter_mut().skip(1).take(count) {
                         track.by_hand = true;

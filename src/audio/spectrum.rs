@@ -6,7 +6,10 @@
 
 use std::{
     f32::consts::{PI, TAU},
-    sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+    sync::{
+        LazyLock,
+        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+    },
     time::Instant,
 };
 
@@ -28,6 +31,49 @@ const FORGET_DB: f32 = 1.5;
 /// Seconds a level takes to rise and to sink. Slow enough not to flicker.
 const RISE_SECS: f32 = 0.07;
 const SINK_SECS: f32 = 0.38;
+
+/// Precomputed constants for the 2048-point FFT so `Spectrum::listen` does
+/// zero heap allocations and zero trig calls on the UI thread.
+struct FftTables {
+    hann: Box<[f32; WINDOW]>,
+    bit_rev: Vec<(usize, usize)>,
+    twiddles: Vec<Vec<(f32, f32)>>,
+    band_hz: [f32; BANDS + 1],
+}
+
+static FFT_TABLES: LazyLock<FftTables> = LazyLock::new(|| {
+    let hann = Box::new(std::array::from_fn(|i| {
+        0.5 - 0.5 * (TAU * i as f32 / WINDOW as f32).cos()
+    }));
+    let shift = usize::BITS - WINDOW.trailing_zeros();
+    let mut bit_rev = Vec::new();
+    for i in 0..WINDOW {
+        let j = i.reverse_bits() >> shift;
+        if i < j {
+            bit_rev.push((i, j));
+        }
+    }
+    let mut twiddles = Vec::new();
+    let mut half = 1;
+    while half < WINDOW {
+        let stage: Vec<(f32, f32)> = (0..half)
+            .map(|k| {
+                let (sin, cos) = (-PI * k as f32 / half as f32).sin_cos();
+                (cos, sin)
+            })
+            .collect();
+        twiddles.push(stage);
+        half *= 2;
+    }
+    let band_hz =
+        std::array::from_fn(|band| LOWEST * (HIGHEST / LOWEST).powf(band as f32 / BANDS as f32));
+    FftTables {
+        hann,
+        bit_rev,
+        twiddles,
+        band_hz,
+    }
+});
 
 /// The last moment of a song, written by the audio thread. A sample being
 /// replaced while it's read does no harm.
@@ -65,6 +111,8 @@ pub struct Spectrum {
     /// The loudest each band has been lately, in decibels.
     loudest: [f32; BANDS],
     last: Option<Instant>,
+    /// Reusable FFT scratch buffer (avoids allocating 16 KB every frame).
+    scratch: Vec<(f32, f32)>,
 }
 
 impl Default for Spectrum {
@@ -73,6 +121,7 @@ impl Default for Spectrum {
             levels: [0.; BANDS],
             loudest: [QUIET_DB; BANDS],
             last: None,
+            scratch: Vec::new(),
         }
     }
 }
@@ -84,7 +133,8 @@ impl Spectrum {
         let dt = self.last.replace(now).map_or(0., |last| {
             now.saturating_duration_since(last).as_secs_f32().min(0.2)
         });
-        self.step(tap.and_then(loudness), dt);
+        let heard = tap.and_then(|tap| loudness_into(tap, &mut self.scratch));
+        self.step(heard, dt);
         self.levels
     }
 
@@ -106,27 +156,29 @@ impl Spectrum {
     }
 }
 
-/// How loud each band is, in decibels.
-fn loudness(tap: &Tap) -> Option<[f32; BANDS]> {
+/// How loud each band is, in decibels, reusing `wave` as scratch memory.
+fn loudness_into(tap: &Tap, wave: &mut Vec<(f32, f32)>) -> Option<[f32; BANDS]> {
     let rate = tap.rate.load(Relaxed);
     if rate == 0 {
         return None;
     }
+    let tables = &*FFT_TABLES;
     let oldest = tap.next.load(Relaxed);
-    let mut wave: Vec<(f32, f32)> = (0..WINDOW)
-        .map(|i| {
-            let sample = f32::from_bits(tap.samples[oldest.wrapping_add(i) % WINDOW].load(Relaxed));
-            // Fading both ends keeps a cut-off tone from leaking everywhere.
-            let fade = 0.5 - 0.5 * (TAU * i as f32 / WINDOW as f32).cos();
-            (sample * fade, 0.)
-        })
-        .collect();
-    fft(&mut wave);
+    wave.clear();
+    wave.reserve(WINDOW.saturating_sub(wave.capacity()));
+    for (i, &fade) in tables.hann.iter().enumerate() {
+        let sample = f32::from_bits(tap.samples[oldest.wrapping_add(i) % WINDOW].load(Relaxed));
+        // Fading both ends keeps a cut-off tone from leaking everywhere.
+        wave.push((sample * fade, 0.));
+    }
+    fft(wave, tables);
 
+    let bin_scale = WINDOW as f32 / rate as f32;
     let edge = |band: usize| {
-        let hz = LOWEST * (HIGHEST / LOWEST).powf(band as f32 / BANDS as f32);
-        ((hz * WINDOW as f32 / rate as f32).round() as usize).clamp(1, WINDOW / 2 - 1)
+        ((tables.band_hz[band] * bin_scale).round() as usize).clamp(1, WINDOW / 2 - 1)
     };
+    let scale = 4. / WINDOW as f32;
+    let scale_sq = scale * scale;
     Some(std::array::from_fn(|band| {
         let from = edge(band);
         let to = edge(band + 1).max(from + 1);
@@ -134,38 +186,31 @@ fn loudness(tap: &Tap) -> Option<[f32; BANDS]> {
             .iter()
             .map(|(re, im)| re * re + im * im)
             .sum();
-        let scale = 4. / WINDOW as f32;
-        10. * (power * scale * scale).max(1e-12).log10()
+        10. * (power * scale_sq).max(1e-12).log10()
     }))
 }
 
-/// Split a wave into the tones it is made of. The length is a power of two.
-fn fft(wave: &mut [(f32, f32)]) {
-    let len = wave.len();
-    let shift = usize::BITS - len.trailing_zeros();
-    for i in 0..len {
-        let j = i.reverse_bits() >> shift;
-        if i < j {
-            wave.swap(i, j);
-        }
+#[cfg(test)]
+fn loudness(tap: &Tap) -> Option<[f32; BANDS]> {
+    let mut scratch = Vec::new();
+    loudness_into(tap, &mut scratch)
+}
+
+/// Split a wave into the tones it is made of (`wave.len() == WINDOW`).
+fn fft(wave: &mut [(f32, f32)], tables: &FftTables) {
+    for &(i, j) in &tables.bit_rev {
+        wave.swap(i, j);
     }
-    let mut half = 1;
-    while half < len {
-        let turns: Vec<(f32, f32)> = (0..half)
-            .map(|k| {
-                let (sin, cos) = (-PI * k as f32 / half as f32).sin_cos();
-                (cos, sin)
-            })
-            .collect();
+    for turns in &tables.twiddles {
+        let half = turns.len();
         for chunk in wave.chunks_exact_mut(half * 2) {
             let (low, high) = chunk.split_at_mut(half);
-            for ((a, b), (cos, sin)) in low.iter_mut().zip(high).zip(&turns) {
+            for ((a, b), &(cos, sin)) in low.iter_mut().zip(high).zip(turns) {
                 let turned = (b.0 * cos - b.1 * sin, b.0 * sin + b.1 * cos);
                 *b = (a.0 - turned.0, a.1 - turned.1);
                 *a = (a.0 + turned.0, a.1 + turned.1);
             }
         }
-        half *= 2;
     }
 }
 
@@ -220,7 +265,9 @@ mod tests {
             }
             spectrum.levels[3]
         };
-        assert!((after_a_second(&tone(500., 1.)) - after_a_second(&tone(500., 0.05))).abs() < 0.01);
+        assert!(
+            (after_a_second(&tone(500., 1.)) - after_a_second(&tone(500., 0.05))).abs() < 0.01
+        );
         assert!(after_a_second(&tone(500., 0.)) < 0.01);
         assert!(loudness(&Tap::new()).is_none());
     }

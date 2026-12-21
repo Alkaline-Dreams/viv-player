@@ -317,7 +317,7 @@ impl MusicPlayer {
                     .child(details.join(", ")),
             );
 
-        let buttons = play_buttons(Arc::new(album.track_indices), cx);
+        let buttons = play_buttons(album.track_indices, cx);
 
         // Like a playlist's: point at the cover to change it.
         let cover = cover_tile(album.thumb, scaled(self.header_cover(176., 0.)), Icon::Disc)

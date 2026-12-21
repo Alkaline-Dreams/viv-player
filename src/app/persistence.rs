@@ -139,11 +139,18 @@ impl MusicPlayer {
     pub(crate) fn save_periodic(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings_snapshot();
         save_in_background(self, |this| &mut this.saved_settings, settings, cx);
+        let queue_rev = (self.queue_rev, self.settings.restore_playlist);
         if !self.saved_queue.saving
-            && self.queue_changed()
-            && let Some(queue) = self.queue_snapshot()
+            && !(self.saved_queue.value.is_some() && self.saved_queue_rev == Some(queue_rev))
         {
-            save_in_background(self, |this| &mut this.saved_queue, queue, cx);
+            if self.queue_changed() {
+                if let Some(queue) = self.queue_snapshot() {
+                    self.saved_queue_rev = Some(queue_rev);
+                    save_in_background(self, |this| &mut this.saved_queue, queue, cx);
+                }
+            } else {
+                self.saved_queue_rev = Some(queue_rev);
+            }
         }
         if let Some(position) = self.position_snapshot() {
             let due = match &self.saved_position.value {

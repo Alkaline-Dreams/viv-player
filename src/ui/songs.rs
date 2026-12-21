@@ -38,7 +38,7 @@ pub(crate) enum SongTable {
 }
 
 /// Play, Shuffle and Queue for an album or artist.
-pub(crate) fn play_buttons(songs: Arc<Vec<usize>>, cx: &mut Context<MusicPlayer>) -> Div {
+pub(crate) fn play_buttons(songs: Arc<[usize]>, cx: &mut Context<MusicPlayer>) -> Div {
     let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
     div()
         .child(

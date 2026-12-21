@@ -15,7 +15,7 @@ use crate::{
         state::{ContextTarget, NavView, PlaylistDrag},
     },
     format::format_time,
-    library::{self, LibraryTrack, UNKNOWN_ALBUM},
+    library::{self, LibraryTrack, UNKNOWN_ALBUM, UNKNOWN_ARTIST},
     settings::palette,
     theme::{
         BUTTON, CORNER, DIM, MUTED, PLAYING_ALPHA, ROW_HOVER, TEXT, TITLE_MIN_WIDTH, row_height,
@@ -70,7 +70,10 @@ impl Credit {
     pub(crate) fn artist_of(track: &LibraryTrack) -> Self {
         let known = track.artist.is_some();
         Self {
-            label: track.display_artist().to_string().into(),
+            label: track
+                .artist
+                .clone()
+                .unwrap_or_else(|| UNKNOWN_ARTIST.into()),
             known,
             page: known.then(|| NavView::ArtistDetail(library::artist_key_for(track))),
         }

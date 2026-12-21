@@ -1,7 +1,7 @@
 //! Reading tags and covers for the whole library in the background.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -58,11 +58,11 @@ pub(super) struct Found {
 }
 
 /// Blocking: list the library's songs. Those in a folder that can't be opened
-/// are taken from `saved`, so they aren't forgotten.
+/// are taken from `saved_stamps`, so they aren't forgotten.
 pub(super) fn find_songs(
     folders: &[PathBuf],
     standalone: &[PathBuf],
-    saved: &BTreeMap<PathBuf, CachedTags>,
+    saved_stamps: &HashMap<PathBuf, (u64, u64)>,
 ) -> Found {
     let mut paths = Vec::new();
     let mut unreachable = Vec::new();
@@ -70,7 +70,7 @@ pub(super) fn find_songs(
         if std::fs::read_dir(folder).is_ok() {
             collect_audio_paths(folder, &mut paths, 0);
         } else {
-            paths.extend(saved.keys().filter(|p| p.starts_with(folder)).cloned());
+            paths.extend(saved_stamps.keys().filter(|p| p.starts_with(folder)).cloned());
             unreachable.push(folder.clone());
         }
     }
@@ -81,9 +81,9 @@ pub(super) fn find_songs(
     let mut seen = HashSet::new();
     paths.retain(|p| seen.insert(p.clone()));
 
-    let is_changed = |path: &&PathBuf| match saved.get(*path) {
+    let is_changed = |path: &&PathBuf| match saved_stamps.get(*path) {
         Some(_) if unreachable.iter().any(|dir| path.starts_with(dir)) => false,
-        Some(cached) => library::file_stamp(path).is_some_and(|s| !cached.matches_stamp(s)),
+        Some(&saved_stamp) => library::file_stamp(path).is_some_and(|s| s != saved_stamp),
         None => true,
     };
     let changed = paths.iter().filter(is_changed).cloned().collect();
@@ -161,7 +161,14 @@ impl MusicPlayer {
         self.folder_watcher.sync(&folders);
         self.folder_watcher.clear_pending();
         let standalone = self.library_store.standalone_files.clone();
-        let cache_snapshot = self.library_store.tag_cache.clone();
+        // Copy only `(mtime_secs, file_size)` stamps instead of cloning every
+        // cached title/artist/album string on the UI thread.
+        let saved_stamps: HashMap<PathBuf, (u64, u64)> = self
+            .library_store
+            .tag_cache
+            .iter()
+            .map(|(p, c)| (p.clone(), (c.mtime_secs, c.file_size)))
+            .collect();
 
         if folders.is_empty() && standalone.is_empty() {
             self.library_tracks.clear();
@@ -187,7 +194,7 @@ impl MusicPlayer {
                 unreachable,
             } = cx
                 .background_executor()
-                .spawn(async move { find_songs(&folders, &standalone, &cache_snapshot) })
+                .spawn(async move { find_songs(&folders, &standalone, &saved_stamps) })
                 .await;
 
             let finish_scanning = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
@@ -345,7 +352,7 @@ impl MusicPlayer {
                         }
                     }
                     if any_thumb {
-                        this.invalidate_view_cache();
+                        this.invalidate_thumb_views();
                         cx.notify();
                     }
                     true
@@ -400,6 +407,7 @@ impl MusicPlayer {
             .await;
 
             let updated = this.update(cx, |this, cx| {
+                let mut any_thumb = false;
                 for (key, paths, thumb) in loaded.into_iter().flatten() {
                     for path in paths {
                         // The song may have turned out to have a new cover.
@@ -407,11 +415,14 @@ impl MusicPlayer {
                         let track = track.map(|&ix| &this.library_tracks[ix]);
                         if track.is_some_and(|t| t.thumb_key == Some(key)) {
                             this.apply_thumb_for_path(&path, key, thumb.clone(), false);
+                            any_thumb = true;
                         }
                     }
                 }
-                this.invalidate_view_cache();
-                cx.notify();
+                if any_thumb {
+                    this.invalidate_thumb_views();
+                    cx.notify();
+                }
             });
             if updated.is_err() {
                 return;
@@ -502,12 +513,11 @@ mod tests {
         }
         let (gone, offline) = (here.join("d.mp3"), away.join("e.mp3"));
         let stamp = library::file_stamp(&same).unwrap();
-        let cached = |stamp| CachedTags::from_basic(&metadata::BasicTags::default(), stamp);
-        let saved = BTreeMap::from([
-            (same.clone(), cached(stamp)),
-            (edited.clone(), cached((1, 1))),
-            (gone, cached(stamp)),
-            (offline.clone(), cached(stamp)),
+        let saved = HashMap::from([
+            (same.clone(), stamp),
+            (edited.clone(), (1, 1)),
+            (gone, stamp),
+            (offline.clone(), stamp),
         ]);
         let found = find_songs(&[here, away.clone()], std::slice::from_ref(&same), &saved);
         std::fs::remove_dir_all(&root).unwrap();

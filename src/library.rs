@@ -495,19 +495,20 @@ pub enum SongSort {
 
 /// Zero-allocation case-insensitive natural sort ("2 - Track" before "10 - Track").
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut ra, mut rb) = (a, b);
-    while let (Some(ac), Some(bc)) = (ra.chars().next(), rb.chars().next()) {
-        if ac.is_ascii_digit() && bc.is_ascii_digit() {
+    let (mut ra, mut rb) = (a.as_bytes(), b.as_bytes());
+    while let (Some(&ab), Some(&bb)) = (ra.first(), rb.first()) {
+        if ab.is_ascii_digit() && bb.is_ascii_digit() {
             let na = ra
-                .bytes()
+                .iter()
                 .position(|b| !b.is_ascii_digit())
                 .unwrap_or(ra.len());
             let nb = rb
-                .bytes()
+                .iter()
                 .position(|b| !b.is_ascii_digit())
                 .unwrap_or(rb.len());
             let (da, db) = (&ra[..na], &rb[..nb]);
-            let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
+            let ta = &da[da.iter().position(|&b| b != b'0').unwrap_or(da.len())..];
+            let tb = &db[db.iter().position(|&b| b != b'0').unwrap_or(db.len())..];
             let ord = ta
                 .len()
                 .cmp(&tb.len())
@@ -518,7 +519,19 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             }
             ra = &ra[na..];
             rb = &rb[nb..];
+        } else if ab < 0x80 && bb < 0x80 {
+            let ord = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            ra = &ra[1..];
+            rb = &rb[1..];
         } else {
+            let sa = std::str::from_utf8(ra).unwrap_or("");
+            let sb = std::str::from_utf8(rb).unwrap_or("");
+            let (Some(ac), Some(bc)) = (sa.chars().next(), sb.chars().next()) else {
+                break;
+            };
             let ord = ac.to_ascii_lowercase().cmp(&bc.to_ascii_lowercase());
             if ord != Ordering::Equal {
                 return ord;
@@ -590,6 +603,27 @@ fn compare_tracks(a: &LibraryTrack, b: &LibraryTrack, sort: SongSort, ascending:
     if ascending { ord } else { ord.reverse() }
 }
 
+fn year_contains(year: Option<u32>, token: &str) -> bool {
+    let Some(mut n) = year else {
+        return false;
+    };
+    let tb = token.as_bytes();
+    if tb.is_empty() || tb.len() > 10 || !tb.iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let mut buf = [0u8; 10];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf[i..].windows(tb.len()).any(|w| w == tb)
+}
+
 /// Case-insensitive multi-word search across title, artist, album artist,
 /// album, and year.
 pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
@@ -597,7 +631,6 @@ pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    let year_buf = track.year.map(|y| y.to_string());
     query.split_whitespace().all(|token| {
         contains_ignore_case(&track.title, token)
             || track
@@ -612,7 +645,7 @@ pub fn matches_query(track: &LibraryTrack, query: &str) -> bool {
                 .album
                 .as_deref()
                 .is_some_and(|s| contains_ignore_case(s, token))
-            || year_buf.as_deref().is_some_and(|s| s.contains(token))
+            || year_contains(track.year, token)
     })
 }
 
@@ -653,7 +686,7 @@ pub struct AlbumSummary {
     pub artist: SharedString,
     pub year: Option<u32>,
     /// Indices into `LibraryTrack` slice, ordered by disc & track number.
-    pub track_indices: Vec<usize>,
+    pub track_indices: Arc<[usize]>,
     pub total_duration: Duration,
     pub thumb: Option<Arc<Image>>,
 }
@@ -664,20 +697,30 @@ pub struct ArtistSummary {
     pub name: SharedString,
     pub album_count: usize,
     /// Indices into `LibraryTrack` slice, ordered chronologically by album & track.
-    pub track_indices: Vec<usize>,
+    pub track_indices: Arc<[usize]>,
     pub total_duration: Duration,
     pub thumb: Option<Arc<Image>>,
 }
 
 /// Group library tracks into albums, sorted by album title (and filtered by `query`).
 pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
-    let mut map: HashMap<AlbumKey, AlbumSummary> = HashMap::new();
+    struct Builder {
+        key: AlbumKey,
+        title: SharedString,
+        artist: SharedString,
+        year: Option<u32>,
+        track_indices: Vec<usize>,
+        total_duration: Duration,
+        thumb: Option<Arc<Image>>,
+    }
+
+    let mut map: HashMap<AlbumKey, Builder> = HashMap::new();
     for (ix, track) in tracks.iter().enumerate() {
         if !matches_query(track, query) {
             continue;
         }
         let key = album_key_for(track);
-        let entry = map.entry(key.clone()).or_insert_with(|| AlbumSummary {
+        let entry = map.entry(key.clone()).or_insert_with(|| Builder {
             key,
             title: track.display_album().to_string().into(),
             artist: track.group_artist().to_string().into(),
@@ -698,18 +741,28 @@ pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
         }
     }
 
-    let mut albums: Vec<AlbumSummary> = map.into_values().collect();
-    for album in &mut albums {
-        if album.thumb.is_none() {
-            album.thumb = album
-                .track_indices
-                .iter()
-                .find_map(|&ix| tracks[ix].thumb.clone());
-        }
-        album
-            .track_indices
-            .sort_by(|&a, &b| album_track_cmp(&tracks[a], &tracks[b]));
-    }
+    let mut albums: Vec<AlbumSummary> = map
+        .into_values()
+        .map(|mut b| {
+            if b.thumb.is_none() {
+                b.thumb = b
+                    .track_indices
+                    .iter()
+                    .find_map(|&ix| tracks[ix].thumb.clone());
+            }
+            b.track_indices
+                .sort_by(|&a, &b| album_track_cmp(&tracks[a], &tracks[b]));
+            AlbumSummary {
+                key: b.key,
+                title: b.title,
+                artist: b.artist,
+                year: b.year,
+                track_indices: Arc::from(b.track_indices),
+                total_duration: b.total_duration,
+                thumb: b.thumb,
+            }
+        })
+        .collect();
     albums.sort_by(|a, b| {
         // Put tagged albums ahead of "Unknown Album".
         let a_unknown = a.title.as_ref() == UNKNOWN_ALBUM;
@@ -725,7 +778,11 @@ pub fn group_albums(tracks: &[LibraryTrack], query: &str) -> Vec<AlbumSummary> {
 /// Group library tracks into artists, sorted by artist name (and filtered by `query`).
 pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary> {
     struct Builder {
-        summary: ArtistSummary,
+        key: String,
+        name: SharedString,
+        track_indices: Vec<usize>,
+        total_duration: Duration,
+        thumb: Option<Arc<Image>>,
         albums: HashSet<String>,
     }
 
@@ -736,31 +793,27 @@ pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary>
         }
         let key = artist_key_for(track);
         let entry = map.entry(key.clone()).or_insert_with(|| Builder {
-            summary: ArtistSummary {
-                key,
-                name: track.display_artist().to_string().into(),
-                album_count: 0,
-                track_indices: Vec::new(),
-                total_duration: Duration::ZERO,
-                thumb: track.thumb.clone(),
-            },
+            key,
+            name: track.display_artist().to_string().into(),
+            track_indices: Vec::new(),
+            total_duration: Duration::ZERO,
+            thumb: track.thumb.clone(),
             albums: HashSet::new(),
         });
-        entry.summary.track_indices.push(ix);
+        entry.track_indices.push(ix);
         entry.albums.insert(track.display_album().to_lowercase());
         if let Some(d) = track.duration {
-            entry.summary.total_duration += d;
+            entry.total_duration += d;
         }
-        if entry.summary.thumb.is_none() && track.thumb.is_some() {
-            entry.summary.thumb = track.thumb.clone();
+        if entry.thumb.is_none() && track.thumb.is_some() {
+            entry.thumb = track.thumb.clone();
         }
     }
 
     let mut artists: Vec<ArtistSummary> = map
         .into_values()
         .map(|mut b| {
-            b.summary.album_count = b.albums.len();
-            b.summary.track_indices.sort_by(|&ia, &ib| {
+            b.track_indices.sort_by(|&ia, &ib| {
                 let (ta, tb) = (&tracks[ia], &tracks[ib]);
                 ta.year
                     .unwrap_or(u32::MAX)
@@ -768,7 +821,14 @@ pub fn group_artists(tracks: &[LibraryTrack], query: &str) -> Vec<ArtistSummary>
                     .then_with(|| natural_cmp(ta.display_album(), tb.display_album()))
                     .then_with(|| album_track_cmp(ta, tb))
             });
-            b.summary
+            ArtistSummary {
+                key: b.key,
+                name: b.name,
+                album_count: b.albums.len(),
+                track_indices: Arc::from(b.track_indices),
+                total_duration: b.total_duration,
+                thumb: b.thumb,
+            }
         })
         .collect();
 
@@ -880,7 +940,7 @@ mod tests {
         assert_eq!(albums.len(), 1);
         assert_eq!(albums[0].title.as_ref(), "Rubicon");
         // Disc 1 Track 1 -> Disc 1 Track 3 -> Disc 2 Track 1
-        assert_eq!(albums[0].track_indices, vec![2, 0, 1]);
+        assert_eq!(&*albums[0].track_indices, &[2, 0, 1]);
         assert_eq!(albums[0].total_duration, Duration::from_secs(540));
     }
 

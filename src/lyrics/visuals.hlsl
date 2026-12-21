@@ -7,24 +7,28 @@ float clock(int i) {
     return clocks[i].x;
 }
 
-// A cover's color as light: never too dark to see, never too garish.
-float3 glow(float3 lab) {
-    float l = 0.56 + 0.24 * lab.x;
-    float2 ab = lab.yz * min(l / max(lab.x, 0.1), 1.7);
-    ab *= min(1, 0.17 / max(length(ab), 1e-4));
-    return max(to_linear(float3(l, ab)), 0);
+float w7(float x) {
+    float x2 = x * x;
+    return x2 * x2 * x2 * x + 1e-4;
 }
 
 // The cover's colors blended into a circle; `u` is how far around, from 0.
 float3 around(float u) {
-    float3 sum = 0;
-    float total = 0;
-    for (int i = 0; i < 6; i++) {
-        float w = pow(0.5 + 0.5 * cos(TAU * (u - i / 6.0)), 7) + 1e-4;
-        sum += glow(spots[i].xyz) * w;
-        total += w;
-    }
-    return sum / total;
+    float su, cu;
+    sincos(TAU * u, su, cu);
+    // cos(a - i * pi/3) for i = 0..5 from a single sincos.
+    float c0 = cu;
+    float c1 = 0.5 * cu + 0.8660254 * su;
+    float c2 = -0.5 * cu + 0.8660254 * su;
+    float w0 = w7(0.5 + 0.5 * c0);
+    float w1 = w7(0.5 + 0.5 * c1);
+    float w2 = w7(0.5 + 0.5 * c2);
+    float w3 = w7(0.5 - 0.5 * c0);
+    float w4 = w7(0.5 - 0.5 * c1);
+    float w5 = w7(0.5 - 0.5 * c2);
+    float3 sum = glows[0].xyz * w0 + glows[1].xyz * w1 + glows[2].xyz * w2
+        + glows[3].xyz * w3 + glows[4].xyz * w4 + glows[5].xyz * w5;
+    return sum / (w0 + w1 + w2 + w3 + w4 + w5);
 }
 
 // The music's level from bass, 0, to treble, 1, without steps.
@@ -85,11 +89,18 @@ float3 aurora(float2 p) {
     float3 light = to_linear(night.xyz) * (1.5 - 1.1 * p.y);
     // How steeply up this pixel looks. Low ones see far away.
     float up = 0.92 - 0.78 * p.y;
+    float2 h0 = hand(0) * 0.5;
+    float2 h1 = hand(1) * 0.5;
+    float s4_0 = 0.8 * sin(clock(4));
+    float s4_1 = 0.8 * sin(clock(5));
+    float h5y = hand(5).y * 0.6;
+    float c6 = clock(6) / TAU;
     float3 sum = 0;
     for (int i = 0; i < STEPS; i++) {
         float rise = (i + 0.5) / STEPS;
         float far = (1 + 1.1 * rise) / up;
         float across = p.x * far;
+        float rise_fade = smoothstep(0, 0.04, rise) * (1 - smoothstep(0.7, 1, rise));
         for (int k = 0; k < 2; k++) {
             // Folds that slide along the line and bunch it up.
             float x = across + 0.30 * sin(far * 3.4 + clock(k) + k * 2.0);
@@ -98,16 +109,20 @@ float3 aurora(float2 p) {
                 + 0.12 * sin(x * (3.7 - 0.7 * k) - clock(k + 3) + k)
                 + 0.035 * sin(x * 8.3 + clock(k + 2) + k * 4.0);
             float off = (far - line_at) / (0.028 + 0.009 * k);
-            float lit = exp(-off * off);
-            float patch = noise(float2(x * 1.3 + hand(k).x * 0.5, k * 9 + hand(k).y * 0.5));
+            float off2 = off * off;
+            if (off2 > 12.0) {
+                continue;
+            }
+            float lit = exp(-off2);
+            float2 hk = k == 0 ? h0 : h1;
+            float patch = noise(float2(x * 1.3 + hk.x, k * 9 + hk.y));
             float loud = level(patch);
-            float fine = noise(float2(x * 15 + 0.8 * sin(clock(k + 4)), k * 5 + 3 + hand(5).y * 0.6));
+            float fine = noise(float2(x * 15 + (k == 0 ? s4_0 : s4_1), k * 5 + 3 + h5y));
             // Parts of the line are hardly there at all.
             float rays = (0.12 + 0.88 * smoothstep(0.28, 0.56, patch)) * (0.45 + 0.9 * fine * fine);
             // Bright along the hem, then fading, slower where it's loud.
-            float fade = smoothstep(0, 0.04, rise) * exp(-rise * (9.0 - 4.2 * loud - 2.6 * fine))
-                * (1 - smoothstep(0.7, 1, rise));
-            float3 color = around(0.30 * k + 0.10 * x + 0.62 * rise + clock(6) / TAU);
+            float fade = rise_fade * exp(-rise * (9.0 - 4.2 * loud - 2.6 * fine));
+            float3 color = around(0.30 * k + 0.10 * x + 0.62 * rise + c6);
             sum += color * lit * rays * fade * (0.30 + 1.15 * loud);
         }
     }
@@ -150,14 +165,19 @@ float3 lanterns(float2 p) {
         }
         float loud = bands[i % BANDS].x;
         float size = lights[i].z * (0.9 + 0.28 * loud);
-        float far = length(p - lights[i].xy) / size;
+        float2 d = (p - lights[i].xy) / size;
+        float far2 = dot(d, d);
+        if (far2 > 22.0) {
+            continue;
+        }
+        float far = sqrt(far2);
         // Big ones are nearer, so softer at the edge.
         float soft = 0.22 + 2.4 * lights[i].z;
         float disc = 1 - smoothstep(1 - soft, 1 + soft, far);
         disc *= 0.78 + 0.22 * smoothstep(0.2, 0.9, far);
-        float halo = exp(-far * far * 0.42);
+        float halo = exp(-far2 * 0.42);
         float bright = lights[i].w * (0.18 + 0.95 * loud);
-        light += glow(spots[i % SPOTS].xyz) * bright * (0.62 * disc + 0.28 * halo);
+        light += glows[i % SPOTS].xyz * bright * (0.62 * disc + 0.28 * halo);
     }
     return light;
 }
@@ -176,7 +196,8 @@ float3 nebula(float2 p) {
     float3 light = to_linear(night.xyz) * 0.8;
     light += color * thick * (0.16 + 0.75 * loud) * (0.35 + 1.1 * shade);
     // The densest parts glow from within.
-    light += color * pow(thick, 4) * (0.10 + 0.8 * loud);
+    float t2 = thick * thick;
+    light += color * (t2 * t2) * (0.10 + 0.8 * loud);
     return light;
 }
 
@@ -246,6 +267,7 @@ float3 bloom(float2 p) {
 float3 ribbons(float2 p) {
     static const int THREADS = 11;
     float along = p.x / aspect + 0.5;
+    float c5 = clock(5) / TAU;
     float3 light = to_linear(night.xyz) * (1.25 - 0.9 * abs(p.y));
     for (int k = 0; k < 3; k++) {
         float loud = level(saturate(along + 0.10 * sin(clock(k + 4) + k * 2.0)));
@@ -261,8 +283,11 @@ float3 ribbons(float2 p) {
             float y = middle + (0.03 + 0.12 * loud) * t * sin(twist + t * 0.9)
                 + 0.014 * sin(p.x * 5.3 + clock(k + 1) + j * 0.5);
             float d = abs(p.y - y);
+            if (d > 0.75) {
+                continue;
+            }
             float thread = 0.55 * exp(-d * d * 60000) + 0.18 * exp(-d * 75) + 0.07 * exp(-d * 16);
-            bundle += around(0.28 * k + 0.16 * along + 0.07 * t + clock(5) / TAU) * thread
+            bundle += around(0.28 * k + 0.16 * along + 0.07 * t + c5) * thread
                 * (1 - 0.55 * t * t);
         }
         light += bundle * (0.10 + 0.62 * loud);
@@ -298,7 +323,8 @@ float3 spotlights(float2 p) {
         float along = max(dot(to, aim), 0);
         float aside = abs(to.x * aim.y - to.y * aim.x);
         float wide = (0.012 + along * (0.070 + 0.035 * loud)) * (back ? 0.6 : 1);
-        float beam = exp(-pow(aside / wide, 2) * 1.8) * 0.82 + exp(-aside / wide * 2.6) * 0.2;
+        float ratio = aside / wide;
+        float beam = exp(-ratio * ratio * 1.8) * 0.82 + exp(-ratio * 2.6) * 0.2;
         float dim = smoothstep(0, 0.1, along) / (0.45 + 2.0 * along * along);
         float3 color = around(i / 13.0 * 2);
         light += color * beam * dim * haze * (0.05 + 0.72 * loud) * (back ? 0.6 : 1);

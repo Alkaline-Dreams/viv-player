@@ -23,6 +23,16 @@ impl MusicPlayer {
         self.view_cache.playlist_grids_dirty = true;
     }
 
+    /// Only thumbnails changed: refresh album/artist summaries and playlist
+    /// 2×2 collages without re-sorting Songs, Favorites, or Playlist rows.
+    pub(crate) fn invalidate_thumb_views(&mut self) {
+        self.view_cache.albums_dirty = true;
+        self.view_cache.albums_filter_dirty = true;
+        self.view_cache.artists_dirty = true;
+        self.view_cache.artists_filter_dirty = true;
+        self.view_cache.playlist_grids_dirty = true;
+    }
+
     pub(crate) fn invalidate_search_cache(&mut self) {
         // Songs that drop out of sight shouldn't stay selected.
         self.selection.clear();
@@ -143,11 +153,16 @@ impl MusicPlayer {
             let sorted = self.view_cache.artist_songs.as_ref();
             if sorted.is_none_or(|(k, _)| k != key) {
                 let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
-                let mut songs = artist.map(|a| a.track_indices.clone()).unwrap_or_default();
-                if let Some(sort) = self.settings.artist_sort {
-                    let asc = self.settings.artist_sort_asc;
-                    library::sort_track_indices(&self.library_tracks, &mut songs, sort, asc);
-                }
+                let songs: Arc<[usize]> = match (artist, self.settings.artist_sort) {
+                    (Some(a), None) => a.track_indices.clone(),
+                    (Some(a), Some(sort)) => {
+                        let mut sorted = a.track_indices.to_vec();
+                        let asc = self.settings.artist_sort_asc;
+                        library::sort_track_indices(&self.library_tracks, &mut sorted, sort, asc);
+                        Arc::from(sorted)
+                    }
+                    (None, _) => Arc::from([]),
+                };
                 self.view_cache.artist_songs = Some((key.clone(), songs));
             }
         }

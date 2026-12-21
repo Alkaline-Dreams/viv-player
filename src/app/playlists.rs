@@ -95,9 +95,13 @@ impl MusicPlayer {
         self.library_dirty = true;
         self.invalidate_playlist_cache();
         match self.queue_source {
-            QueueSource::Playlist(cur) if cur == ix => self.queue_source = QueueSource::default(),
+            QueueSource::Playlist(cur) if cur == ix => {
+                self.queue_source = QueueSource::default();
+                self.queue_rev = self.queue_rev.wrapping_add(1);
+            }
             QueueSource::Playlist(cur) if cur > ix => {
                 self.queue_source = QueueSource::Playlist(cur - 1);
+                self.queue_rev = self.queue_rev.wrapping_add(1);
             }
             _ => {}
         }

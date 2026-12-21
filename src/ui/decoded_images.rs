@@ -144,21 +144,28 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bo
         SmoothSlot::Pending
     });
 
-    if large {
-        DRAWN_SMOOTH_LARGE.with(|d| d.borrow_mut().push(key));
-    } else {
-        DRAWN_SMOOTH.with(|d| d.borrow_mut().push(key));
+    if !matches!(slot, SmoothSlot::Passthrough) {
+        if large {
+            DRAWN_SMOOTH_LARGE.with(|d| d.borrow_mut().push(key));
+        } else {
+            DRAWN_SMOOTH.with(|d| d.borrow_mut().push(key));
+        }
     }
 
     match slot {
         SmoothSlot::Scaled(render_img) => img(render_img),
-        SmoothSlot::Passthrough | SmoothSlot::Pending => {
+        SmoothSlot::Passthrough => {
             if large {
                 large_art(image)
             } else {
                 art(image)
             }
         }
+        // Only drawn for 1-2 frames while background resampling runs: track as
+        // transient (`large_art`) so GPUI drops the native decoded texture as
+        // soon as `SmoothSlot::Scaled` replaces it instead of pinning up to
+        // `MAX_DECODED` dead full-res textures in `recent`.
+        SmoothSlot::Pending => large_art(image),
     }
 }
 
@@ -215,14 +222,21 @@ pub fn large_art_at(image: Arc<Image>, logical_px: f32, at_once: bool) -> Img {
 
 /// The image at most `target` pixels wide, ready to be drawn.
 fn decode_at(bytes: &[u8], target: u32) -> SmoothSlot {
-    match resample(bytes, target, ImageFilter::Smooth) {
-        // Small enough as it is.
-        SmoothSlot::Passthrough => image::load_from_memory(bytes)
-            .map_or(SmoothSlot::Passthrough, |image| {
-                SmoothSlot::Scaled(render_image(image.into_rgba8()))
-            }),
-        slot => slot,
-    }
+    let Ok(decoded) = image::load_from_memory(bytes) else {
+        return SmoothSlot::Passthrough;
+    };
+    let max_dim = decoded.width().max(decoded.height());
+    let ready = if max_dim <= target {
+        decoded
+    } else {
+        let pre = if max_dim > target * 2 {
+            decoded.thumbnail(target * 2, target * 2)
+        } else {
+            decoded
+        };
+        pre.resize(target, target, FilterType::Lanczos3)
+    };
+    SmoothSlot::Scaled(render_image(ready.into_rgba8()))
 }
 
 /// Decode a cover that [`large_art`] will draw soon. Returns whether it's
@@ -335,13 +349,45 @@ impl DecodedImages {
         if jobs.is_empty() {
             return;
         }
-        let task = cx.background_executor().spawn(async move {
-            jobs.into_iter()
-                .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
-                .collect::<Vec<_>>()
-        });
+        let bg = cx.background_executor();
+        // Split larger batches across up to 4 background workers so album and
+        // artist grids finish Lanczos3 resampling in parallel.
+        let workers = if jobs.len() >= 4 {
+            std::thread::available_parallelism()
+                .map_or(2, std::num::NonZero::get)
+                .clamp(1, 4)
+                .min(jobs.len())
+        } else {
+            1
+        };
+        let tasks: Vec<_> = if workers == 1 {
+            vec![bg.spawn(async move {
+                jobs.into_iter()
+                    .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
+                    .collect::<Vec<_>>()
+            })]
+        } else {
+            let mut buckets: Vec<Vec<ResampleJob>> = (0..workers).map(|_| Vec::new()).collect();
+            for (i, job) in jobs.into_iter().enumerate() {
+                buckets[i % workers].push(job);
+            }
+            buckets
+                .into_iter()
+                .map(|chunk| {
+                    bg.spawn(async move {
+                        chunk
+                            .into_iter()
+                            .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect()
+        };
         cx.spawn(async move |this, cx| {
-            let results = task.await;
+            let mut results = Vec::new();
+            for task in tasks {
+                results.extend(task.await);
+            }
             this.update(cx, |_, cx| {
                 let mut updated = false;
                 SMOOTH_CACHE.with(|cache| {
@@ -369,11 +415,15 @@ impl DecodedImages {
         SCALE_FACTOR.with(|s| s.set(window.scale_factor()));
 
         let drawn = DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()));
-        for image in self.note_drawn(drawn) {
-            image.remove_asset(cx);
-        }
         let large = DRAWN_LARGE.with(RefCell::take);
-        for gone in self.note_large(large) {
+        let evicted_recent = self.note_drawn(drawn);
+        let evicted_large = self.note_large(large);
+        for image in evicted_recent {
+            if self.large.iter().all(|i| i.id != image.id) {
+                image.remove_asset(cx);
+            }
+        }
+        for gone in evicted_large {
             gone.remove_asset(cx);
         }
 
@@ -405,7 +455,16 @@ impl DecodedImages {
     }
 
     /// Record the large covers the last frame used and return those to forget.
-    fn note_large(&mut self, drawn: Vec<Arc<Image>>) -> Vec<Arc<Image>> {
+    fn note_large(&mut self, mut drawn: Vec<Arc<Image>>) -> Vec<Arc<Image>> {
+        let mut seen = Vec::with_capacity(drawn.len());
+        drawn.retain(|img| {
+            if seen.contains(&img.id) {
+                false
+            } else {
+                seen.push(img.id);
+                true
+            }
+        });
         let mut gone = std::mem::replace(&mut self.large, drawn);
         // A small cover can be the same image, and still in use elsewhere.
         gone.retain(|image| {

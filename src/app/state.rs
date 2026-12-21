@@ -207,7 +207,7 @@ pub(crate) struct ViewCache {
     /// Cached indices into `all_albums` (sorted oldest-first) for the open ArtistDetail page.
     pub(crate) artist_albums: Option<(String, Vec<usize>)>,
     /// The songs of the open artist, by key, in the order they're shown.
-    pub(crate) artist_songs: Option<(String, Vec<usize>)>,
+    pub(crate) artist_songs: Option<(String, Arc<[usize]>)>,
     pub(crate) playlist: Option<PlaylistViewCache>,
     /// Up to 4 distinct album-art thumbnails per playlist (indexed by `pl_ix`)
     /// for O(1) rendering of 2x2 collage covers in the sidebar and header.
@@ -244,6 +244,13 @@ impl ViewCache {
         match &self.artist_songs {
             Some((k, songs)) if k == key => songs,
             _ => &[],
+        }
+    }
+
+    pub(crate) fn songs_of_artist_arc(&self, key: &str) -> Arc<[usize]> {
+        match &self.artist_songs {
+            Some((k, songs)) if k == key => songs.clone(),
+            _ => Arc::from([]),
         }
     }
 

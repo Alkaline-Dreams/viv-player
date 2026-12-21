@@ -205,15 +205,24 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     let total = pixels.len() as f32;
     // How much of the cover looks like each pixel. Colorful parts count for
     // more than black, white and gray ones.
+    // Symmetric upper-triangle count halves the pairwise Oklab distance checks.
     const SAME_SQ: f32 = SAME * SAME;
+    const APART_SQ: f32 = APART * APART;
+    let mut alike = vec![1_usize; pixels.len()];
+    for i in 0..pixels.len() {
+        let p = pixels[i];
+        for j in (i + 1)..pixels.len() {
+            if p.distance_sq(pixels[j]) < SAME_SQ {
+                alike[i] += 1;
+                alike[j] += 1;
+            }
+        }
+    }
     let scores: Vec<(f32, f32)> = pixels
         .iter()
-        .map(|p| {
-            let alike = pixels
-                .iter()
-                .filter(|q| p.distance_sq(**q) < SAME_SQ)
-                .count();
-            let share = alike as f32 / total;
+        .zip(alike)
+        .map(|(p, count)| {
+            let share = count as f32 / total;
             (share, share.sqrt() * (0.06 + p.chroma()))
         })
         .collect();
@@ -224,12 +233,15 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
             .iter()
             .zip(&scores)
             .filter_map(|(p, &(share, score))| {
-                let nearest = picked
+                if share < MIN_SHARE {
+                    return None;
+                }
+                let nearest_sq = picked
                     .iter()
-                    .map(|c| p.distance(*c))
+                    .map(|c| p.distance_sq(*c))
                     .fold(f32::MAX, f32::min);
                 // Prefer colors unlike the ones already picked.
-                (share >= MIN_SHARE && nearest >= APART).then(|| (*p, score * nearest.min(0.3)))
+                (nearest_sq >= APART_SQ).then(|| (*p, score * nearest_sq.sqrt().min(0.3)))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1));
         match best {
@@ -250,7 +262,7 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     let mut shares = vec![0.; picked.len()];
     for p in &pixels {
         let nearest = (0..picked.len())
-            .min_by(|&a, &b| p.distance(picked[a]).total_cmp(&p.distance(picked[b])))
+            .min_by(|&a, &b| p.distance_sq(picked[a]).total_cmp(&p.distance_sq(picked[b])))
             .unwrap_or(0);
         shares[nearest] += 1. / total;
     }
@@ -1093,6 +1105,43 @@ impl LyricsBgState {
 /// Stars to look at behind the dust of the Nebula style.
 const STARS: u32 = 380;
 
+struct StarSpec {
+    x: f32,
+    y: f32,
+    big: f32,
+    speed: f32,
+    offset: f32,
+    base_alpha: f32,
+    side: f32,
+    color: Hsla,
+}
+
+static STAR_FIELD: std::sync::LazyLock<Box<[StarSpec]>> = std::sync::LazyLock::new(|| {
+    (0..STARS)
+        .map(|star| {
+            // Scattered at random, the same every time.
+            let chance = |salt: u32| {
+                let mut n = star.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
+                n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
+                n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
+                (n ^ (n >> 15)) as f32 / u32::MAX as f32
+            };
+            let big = chance(3).powi(9);
+            StarSpec {
+                x: chance(1),
+                y: chance(2),
+                big,
+                speed: 1.1 + 2. * chance(4),
+                offset: chance(5) * 40.,
+                base_alpha: 0.25 + 0.55 * chance(6) + 0.6 * big,
+                side: 1.3 + 1.7 * big,
+                color: Hsla::from(rgb(if chance(7) < 0.5 { 0xdfe8ff } else { 0xfff1e0 })),
+            }
+        })
+        .collect::<Vec<_>>()
+        .into_boxed_slice()
+});
+
 /// Draw the stars over `nebula`, right on the window, so that they're as sharp
 /// as it gets. Each hides where there's dust in front of it. `strength` is how
 /// much of them to show and `treble` how loud that is, both from 0 to 1.
@@ -1109,43 +1158,37 @@ fn paint_stars(
     };
     let (w, h) = (size_px.width.0 as usize, size_px.height.0 as usize);
     let (view_w, view_h) = (bounds.size.width, bounds.size.height);
-    for star in 0..STARS {
-        // Scattered at random, the same every time.
-        let chance = |salt: u32| {
-            let mut n = star.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
-            n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
-            n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
-            (n ^ (n >> 15)) as f32 / u32::MAX as f32
-        };
-        let (x, y) = (chance(1), chance(2));
-        let at =
-            (((y * h as f32) as usize).min(h - 1) * w + ((x * w as f32) as usize).min(w - 1)) * 4;
-        let dust = pixels[at..at + 3].iter().copied().max().unwrap_or(0);
+    let treble_scale = (0.75 + 0.5 * treble) * strength;
+    let glow_blur = px(5. + 4. * treble);
+    for spec in STAR_FIELD.iter() {
+        let at = (((spec.y * h as f32) as usize).min(h - 1) * w
+            + ((spec.x * w as f32) as usize).min(w - 1))
+            * 4;
+        let dust = pixels[at].max(pixels[at + 1]).max(pixels[at + 2]);
         let clear = 1. - smoothstep((f32::from(dust) - 24.) / 70.);
-        // Few are big and bright.
-        let big = chance(3).powi(9);
-        let twinkle = 0.75 + 0.25 * (phase * (1.1 + 2. * chance(4)) + chance(5) * 40.).sin();
-        let alpha = (0.25 + 0.55 * chance(6) + 0.6 * big) * (0.75 + 0.5 * treble);
-        let alpha = (alpha * twinkle * clear * strength).min(1.);
+        let twinkle = 0.75 + 0.25 * (phase * spec.speed + spec.offset).sin();
+        let alpha = (spec.base_alpha * treble_scale * twinkle * clear).min(1.);
         if alpha < 0.02 {
             continue;
         }
-        let side = px(1.3 + 1.7 * big);
-        let middle = point(bounds.origin.x + view_w * x, bounds.origin.y + view_h * y);
+        let side = px(spec.side);
+        let middle = point(
+            bounds.origin.x + view_w * spec.x,
+            bounds.origin.y + view_h * spec.y,
+        );
         let star = Bounds::centered_at(middle, size(side, side));
-        let color = Hsla::from(rgb(if chance(7) < 0.5 { 0xdfe8ff } else { 0xfff1e0 }));
         let corners = Corners::all(side / 2.);
-        if big > 0.35 {
+        if spec.big > 0.35 {
             let glow = BoxShadow {
-                color: color.opacity(alpha * 0.45),
+                color: spec.color.opacity(alpha * 0.45),
                 offset: point(px(0.), px(0.)),
-                blur_radius: px(5. + 4. * treble),
+                blur_radius: glow_blur,
                 spread_radius: px(0.5),
                 inset: false,
             };
             window.paint_drop_shadows(star, corners, &[glow]);
         }
-        window.paint_quad(fill(star, color.opacity(alpha)).corner_radii(corners));
+        window.paint_quad(fill(star, spec.color.opacity(alpha)).corner_radii(corners));
     }
 }
 

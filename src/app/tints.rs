@@ -2,12 +2,12 @@
 //! large cover of the playing song.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use gpui::{Image, Window};
+use gpui::{Context, Image, Window};
 
 use crate::{
     app::{
@@ -74,9 +74,16 @@ impl Tint {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TintSlot {
+    Pending,
+    Ready(Option<u32>),
+}
+
 pub(crate) struct Tints {
-    /// By image id. `None` if it can't be read.
-    known: HashMap<u64, Option<u32>>,
+    /// By image id. Computed off-thread on miss so `render()` never decodes JPEGs.
+    known: HashMap<u64, TintSlot>,
+    order: VecDeque<u64>,
     from: Tint,
     to: Tint,
     changed: Option<Instant>,
@@ -100,6 +107,7 @@ impl Default for Tints {
     fn default() -> Self {
         Self {
             known: HashMap::new(),
+            order: VecDeque::new(),
             from: Tint::NONE,
             to: Tint::NONE,
             changed: None,
@@ -114,14 +122,47 @@ impl Default for Tints {
 }
 
 impl Tints {
-    fn of(&mut self, cover: &Image) -> Option<u32> {
-        if self.known.len() >= MAX_KNOWN {
-            self.known.clear();
+    fn insert_slot(&mut self, id: u64, slot: TintSlot) {
+        if let Some(existing) = self.known.get_mut(&id) {
+            *existing = slot;
+            return;
         }
-        *self.known.entry(cover.id).or_insert_with(|| {
-            let decoded = image::load_from_memory(&cover.bytes).ok()?;
-            Some(LyricsBackdrop::from_image(&decoded, cover.id).tint())
-        })
+        while self.known.len() >= MAX_KNOWN {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.known.remove(&oldest);
+        }
+        self.order.push_back(id);
+        self.known.insert(id, slot);
+    }
+
+    /// Look up a cover's tint without blocking the UI thread; on a miss, queues
+    /// decode + Oklab clustering on `background_executor` and notifies when done.
+    fn of(&mut self, cover: &Arc<Image>, cx: &mut Context<MusicPlayer>) -> Option<u32> {
+        let id = cover.id;
+        match self.known.get(&id).copied() {
+            Some(TintSlot::Ready(color)) => color,
+            Some(TintSlot::Pending) => None,
+            None => {
+                self.insert_slot(id, TintSlot::Pending);
+                let cover = cover.clone();
+                let task = cx.background_executor().spawn(async move {
+                    let decoded = image::load_from_memory(&cover.bytes).ok()?;
+                    Some(LyricsBackdrop::from_image(&decoded, id).tint())
+                });
+                cx.spawn(async move |this, cx| {
+                    let color = task.await;
+                    this.update(cx, |this, cx| {
+                        this.tints.insert_slot(id, TintSlot::Ready(color));
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                None
+            }
+        }
     }
 
     /// The sidebar's cover has only been on screen for a moment.
@@ -153,12 +194,21 @@ impl Tints {
 
 impl MusicPlayer {
     /// Bring the colors and the sidebar's cover up to date before drawing.
-    pub(crate) fn step_tints(&mut self, window: &mut Window, cx: &mut gpui::App) {
-        let cover = self
-            .current_track()
-            .and_then(|t| t.thumb.clone())
-            .or_else(|| self.meta.as_ref()?.art.clone());
-        let song = cover.and_then(|cover| self.tints.of(&cover));
+    pub(crate) fn step_tints(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Reuse the already-computed backdrop tint for the playing song when
+        // available so we don't re-decode `track.thumb` on every track change.
+        let song = self
+            .meta
+            .as_ref()
+            .and_then(|m| m.backdrop.as_ref())
+            .map(LyricsBackdrop::tint)
+            .or_else(|| {
+                let cover = self
+                    .current_track()
+                    .and_then(|t| t.thumb.clone())
+                    .or_else(|| self.meta.as_ref()?.art.clone())?;
+                self.tints.of(&cover, cx)
+            });
         if self.tints.step_song(Tint::new(song), Instant::now()) {
             window.request_animation_frame();
         }
@@ -168,17 +218,17 @@ impl MusicPlayer {
             NavView::AlbumDetail(key) => {
                 let album = self.view_cache.all_albums.iter().find(|a| a.key == *key);
                 let cover = album.and_then(|a| a.thumb.clone());
-                cover.and_then(|c| self.tints.of(&c))
+                cover.and_then(|c| self.tints.of(&c, cx))
             }
             NavView::ArtistDetail(key) => {
                 let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
                 let cover = artist.and_then(|a| self.artist_picture(a));
-                cover.and_then(|c| self.tints.of(&c))
+                cover.and_then(|c| self.tints.of(&c, cx))
             }
             NavView::Playlist(ix) => {
                 let playlist = self.library_store.playlists.get(*ix);
                 let cover = playlist.and_then(|pl| self.playlist_cover_image(*ix, pl));
-                match cover.and_then(|c| self.tints.of(&c)) {
+                match cover.and_then(|c| self.tints.of(&c, cx)) {
                     Some(color) => Some(color),
                     // The icon's tile, from one corner to the other.
                     None => playlist.map(|pl| {

@@ -61,6 +61,7 @@ impl MusicPlayer {
             .and_then(|d| self.tracks.get(d.from))
             .map(|t| t.id);
         let result = change(self);
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         self.cancel_gapless();
         if let Some(id) = dragged {
             match (&mut self.drag, self.tracks.iter().position(|t| t.id == id)) {
@@ -133,6 +134,7 @@ impl MusicPlayer {
             self.history.extend(above.map(|t| vec![t]));
         }
         self.current = Some(0);
+        self.queue_rev = self.queue_rev.wrapping_add(1);
     }
 
     pub(crate) fn shuffle_queue(&mut self) {
@@ -442,6 +444,7 @@ impl MusicPlayer {
             return;
         }
         self.queue_scan_gen += 1;
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         self.queue_source = source;
         self.tracks.clear();
         self.history.clear();
@@ -508,6 +511,7 @@ impl MusicPlayer {
         if was_empty && self.current.is_none() {
             self.current = Some(0);
         }
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         self.load_queue_tags(uncached, cx);
         cx.notify();
     }
@@ -523,6 +527,7 @@ impl MusicPlayer {
         let id = track.id;
         let need_tags = (!track.tags_loaded).then(|| (id, track.path.clone()));
         self.tracks.insert(insert_at, track);
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         if !had_current {
             self.current = Some(insert_at);
         }
@@ -545,6 +550,9 @@ impl MusicPlayer {
             self.tracks.push(t);
         }
         let added = self.tracks.len() - before;
+        if added > 0 {
+            self.queue_rev = self.queue_rev.wrapping_add(1);
+        }
         if added == 0 {
             if had_input && self.status.is_none() {
                 self.status = Some("No supported audio files found.".into());
@@ -717,6 +725,7 @@ impl MusicPlayer {
     pub(crate) fn clear_playlist(&mut self, cx: &mut Context<Self>) {
         self.stop(cx);
         self.queue_scan_gen += 1;
+        self.queue_rev = self.queue_rev.wrapping_add(1);
         self.queue_source = QueueSource::default();
         self.tracks.clear();
         self.current = None;

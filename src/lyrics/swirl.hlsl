@@ -8,6 +8,7 @@ static const int LIGHTS = 56;
 
 cbuffer Params : register(b0) {
     float4 spots[SPOTS];     // Oklab color
+    float4 glows[SPOTS];     // linear RGB from glow(spots[i])
     float4 places[SPOTS];    // x, y
     float4 slants[RIPPLES];  // sin, cos, tightness, push
     float4 phases[RIPPLES];  // across, down
@@ -42,17 +43,16 @@ float2 stir(float2 p) {
     return p;
 }
 
-// How high the surface stands. It folds along with the colors, so that light
-// runs down the same currents.
+// How high the surface stands at an already-stirred point `q`. It folds along
+// with the colors, so that light runs down the same currents.
 // `phases` wrap at 2 pi, so only whole multiples of them can be used, or the
 // picture would jump.
-float height(float2 p) {
-    float2 q = stir(p);
+float height_at(float2 q) {
     q += 0.22 * sin(q.yx * 2.6 + float2(phases[0].x, -phases[1].y));
     float swell = sin(q.x * 2.7 + q.y * 1.7 + phases[0].y)
         + 0.6 * sin(q.y * 3.6 - q.x * 2.1 - phases[1].x);
     // Rounded crests with a crease between them, like thick paint.
-    float fold = abs(sin(q.x * 3.1 - q.y * 2.3 + phases[2].x));
+    float fold = sin(q.x * 3.1 - q.y * 2.3 + phases[2].x);
     return 0.42 * swell + 0.40 * sqrt(fold * fold + 0.09);
 }
 
@@ -90,15 +90,26 @@ float3 liquid(float2 p, float2 at) {
 
     if (sheen > 0) {
         const float e = 0.011;
-        float h = height(p);
-        float2 slope = float2(height(p + float2(e, 0)) - h, height(p + float2(0, e)) - h) / e;
+        float h = height_at(q);
+        float2 slope = float2(
+            height_at(stir(p + float2(e, 0))) - h,
+            height_at(stir(p + float2(0, e))) - h
+        ) / e;
         float3 normal = normalize(float3(-slope * 0.20, 1));
         // Key light + glossy wet-liquid specular + opposing rim reflection.
         float lit = dot(normal, normalize(float3(-0.45, -0.58, 0.68))) - 0.64;
         float3 key_half = normalize(float3(-0.30, -0.40, 0.86));
-        float satin = pow(saturate(dot(normal, key_half)), 10);
-        float glint = pow(saturate(dot(normal, key_half)), 45);
-        float rim = pow(saturate(dot(normal, normalize(float3(0.46, 0.50, 0.73)))), 18);
+        float kh = saturate(dot(normal, key_half));
+        float kh2 = kh * kh;
+        float kh4 = kh2 * kh2;
+        float satin = kh4 * kh4 * kh2; // kh^10
+        float kh20 = satin * satin;
+        float glint = kh20 * kh20 * kh4 * kh; // kh^45
+        float rh = saturate(dot(normal, normalize(float3(0.46, 0.50, 0.73))));
+        float rh2 = rh * rh;
+        float rh4 = rh2 * rh2;
+        float rh8 = rh4 * rh4;
+        float rim = rh8 * rh8 * rh2; // rh^18
         // Liquid fold depth: crests catch soft caustic light, troughs deepen.
         float fold = h * 0.036;
         float light = lab.x * 0.38 * lit + 0.04 * satin + 0.08 * glint + 0.048 * rim + fold;

@@ -565,8 +565,9 @@ impl MusicPlayer {
         Some(dialog(backdrop, card))
     }
 }
-/// The smallest copy of the image that's sharp at `shown_px`. Until that one
-/// is decoded, any that is.
+/// The smallest copy of the image that's sharp at `shown_px`. Only asks GPUI
+/// to decode that single bucket (falling back to a smaller bucket while it
+/// decodes) instead of pinning every larger resolution in VRAM at once.
 fn preview_for(
     source: &CropSource,
     shown_px: f32,
@@ -574,14 +575,19 @@ fn preview_for(
     cx: &mut Context<MusicPlayer>,
 ) -> Option<Arc<gpui::Image>> {
     let wanted = shown_px * window.scale_factor();
-    let mut best = None;
-    // Largest first.
-    for (longest, image) in &source.previews {
-        if prepare_large_art(image, window, cx) && (best.is_none() || *longest as f32 >= wanted) {
-            best = Some(image.clone());
-        }
+    // `source.previews` is ordered largest first.
+    let target_ix = source
+        .previews
+        .iter()
+        .rposition(|(longest, _)| *longest as f32 >= wanted)
+        .unwrap_or(0);
+    let target = &source.previews.get(target_ix)?.1;
+    if prepare_large_art(target, window, cx) {
+        return Some(target.clone());
     }
-    best
+    source.previews[target_ix + 1..]
+        .iter()
+        .find_map(|(_, img)| prepare_large_art(img, window, cx).then(|| img.clone()))
 }
 
 #[cfg(test)]
