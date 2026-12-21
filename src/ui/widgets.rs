@@ -538,8 +538,10 @@ impl MusicPlayer {
         let p = palette();
         let geom = self.scrollbar_geom(target);
         // A list that was just opened hasn't been laid out yet, so where the
-        // thumb goes is known only once it has. Draw again then.
-        if self.scroll_handle_for(target).bounds().size.height <= px(0.) {
+        // thumb goes is known only once it has. Draw again then (but avoid a
+        // busy-loop if a squeezed/minimized container legitimately lays out to 0px).
+        let bounds = self.scroll_handle_for(target).bounds();
+        if bounds.size.width <= px(0.) && bounds.size.height <= px(0.) && self.window_width > 0. {
             let me = cx.entity_id();
             cx.defer(move |cx| cx.notify(me));
         }

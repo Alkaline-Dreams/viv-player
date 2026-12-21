@@ -131,6 +131,11 @@ impl GpuSwirl {
     /// Free the images it draws into, keeping the device ready for more.
     pub fn rest(&mut self) {
         self.target = None;
+        // SAFETY: unbinds any lingering pipeline references and flushes deferred frees.
+        unsafe {
+            self.context.OMSetRenderTargets(None, None);
+            self.context.Flush();
+        }
     }
 
     /// Make the images to draw into, and draw there from now on.
@@ -258,8 +263,10 @@ impl GpuSwirl {
             context.PSSetShaderResources(0, Some(&[Some(target.first_read.clone())]));
             context.PSSetShader(&self.finish, None);
             context.Draw(3, 0);
-            // It can't be read from while it's drawn into next time.
+            // It can't be read from while it's drawn into next time, and
+            // unbinding the RTV lets `rest()` / resize free GPU memory at once.
             context.PSSetShaderResources(0, Some(&[None]));
+            context.OMSetRenderTargets(None, None);
             self.context.CopyResource(&target.readable, &target.drawn);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.context

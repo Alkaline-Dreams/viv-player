@@ -400,6 +400,7 @@ impl MusicPlayer {
         let same_track = self.meta.is_some();
         self.current = Some(0);
         self.position = Duration::ZERO;
+        self.shown_progress = (u64::MAX, u64::MAX, u32::MAX);
         self.seek_preview = None;
         if self.dragging == Some(SliderKind::Seek) {
             self.dragging = None;
@@ -743,6 +744,7 @@ impl MusicPlayer {
         match engine.seek(pos) {
             Ok(()) => {
                 self.position = pos;
+                self.shown_progress = (u64::MAX, u64::MAX, u32::MAX);
                 self.status = None;
                 self.update_lyric_line();
             }

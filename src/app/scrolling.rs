@@ -289,12 +289,14 @@ impl MusicPlayer {
     }
 
     /// Rows are `ratio` times as tall as they were: keep the same songs in view.
-    pub(crate) fn keep_rows_in_view(&self, ratio: f32) {
+    pub(crate) fn keep_rows_in_view(&mut self, ratio: f32) {
         for list in [&self.library_scroll, &self.playlist_scroll] {
             let handle = list.0.borrow().base_handle.clone();
             let at = handle.offset();
             handle.set_offset(point(at.x, at.y * ratio));
         }
+        self.library_smooth.sync();
+        self.playlist_smooth.sync();
     }
 
     /// How wide the album column is. It gets a share of what a wide table has

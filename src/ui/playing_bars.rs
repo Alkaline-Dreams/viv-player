@@ -50,38 +50,43 @@ pub(crate) type SharedSpot = Rc<RefCell<BarsSpot>>;
 pub(crate) struct PlayingBars {
     spot: SharedSpot,
     started: Instant,
+    /// Last time `render` actually ran; lets the timer slow down when minimized.
+    last_render: Instant,
 }
 
 impl PlayingBars {
     pub(crate) fn new(spot: SharedSpot, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
-                let shown = this
+                let active = this
                     .update(cx, |this, cx| {
                         let shown = this.spot.borrow().marker.is_some();
                         if shown {
                             cx.notify();
                         }
-                        shown
+                        shown && this.last_render.elapsed() < Duration::from_millis(250)
                     })
-                    .is_ok_and(|shown| shown);
+                    .is_ok_and(|active| active);
                 if this.upgrade().is_none() {
                     break;
                 }
-                let wait = if shown { FRAME } else { LOOK };
+                let wait = if active { FRAME } else { LOOK };
                 cx.background_executor().timer(wait).await;
             }
         })
         .detach();
+        let now = Instant::now();
         Self {
             spot,
-            started: Instant::now(),
+            started: now,
+            last_render: now,
         }
     }
 }
 
 impl Render for PlayingBars {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.last_render = Instant::now();
         let spot = self.spot.clone();
         let t = self.started.elapsed().as_secs_f32();
         canvas(
@@ -93,7 +98,7 @@ impl Render for PlayingBars {
                 };
                 if spot
                     .row
-                    .is_some_and(|row| row.contains(&window.mouse_position()))
+                    .is_some_and(|row| row.intersect(&visible).contains(&window.mouse_position()))
                 {
                     return;
                 }
