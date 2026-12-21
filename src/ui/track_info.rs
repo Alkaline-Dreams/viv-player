@@ -12,7 +12,7 @@ use crate::{
     theme::{MUTED, scaled},
     ui::{
         albums::cover_tile,
-        controls::{dialog, dialog_backdrop, dialog_card, pill},
+        controls::{close_btn, dialog, dialog_backdrop, dialog_card},
         icons::Icon,
         widgets::action_btn,
     },
@@ -38,8 +38,8 @@ impl MusicPlayer {
     pub(crate) fn render_track_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let modal = self.info_modal.as_ref()?;
 
-        let done = pill("info-done", "Done", false)
-            .flex_none()
+        let close = close_btn("info-close", 30.)
+            .mr(px(scaled(-7.)))
             .on_click(cx.listener(|this, _, _, cx| this.close_track_info(cx)));
 
         let content: AnyElement = match modal {
@@ -56,7 +56,7 @@ impl MusicPlayer {
                         .text_color(rgb(MUTED))
                         .child(format!("Reading {}", file_title(path))),
                 )
-                .child(done)
+                .child(close)
                 .into_any_element(),
             InfoModalState::Ready(info) => {
                 let of = |n: Option<u32>, total: Option<u32>| match (n, total) {
@@ -143,7 +143,7 @@ impl MusicPlayer {
                                 },
                             )),
                     )
-                    .child(done);
+                    .child(close);
 
                 let buttons = div()
                     .flex()

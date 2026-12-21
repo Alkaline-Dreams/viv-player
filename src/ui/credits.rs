@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, ScrollEvent, deferred, div, prelude::*, px, rela
 use crate::{
     app::{MusicPlayer, state::ScrollTarget},
     theme::{BUTTON_HOVER, CORNER, MUTED, scaled},
-    ui::controls::{dialog_backdrop, dialog_card, pill},
+    ui::controls::{close_btn, dialog_backdrop, dialog_card},
 };
 
 /// One library: name, version, license and where to read more.
@@ -88,7 +88,8 @@ impl MusicPlayer {
                     ))),
             )
             .child(
-                pill("credits-done", "Done", false)
+                close_btn("credits-close", 30.)
+                    .mr(px(scaled(-7.)))
                     .on_click(cx.listener(|this, _, _, cx| this.close_credits(cx))),
             );
 

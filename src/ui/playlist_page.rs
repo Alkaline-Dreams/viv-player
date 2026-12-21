@@ -26,7 +26,7 @@ use crate::{
     ui::{
         albums::edit_badge,
         color_picker::{self, ColorPickerTarget},
-        controls::pill,
+        controls::{close_btn, pill},
         crop_editor::PictureOf,
         icons::{Icon, icon},
         playlist_cover::{render_playlist_cover_box, with_gradient},
@@ -469,19 +469,11 @@ impl MusicPlayer {
                             ),
                     )
                     .child(
-                        div()
-                            .id("pl-cover-picker-close")
-                            .size(px(scaled(24.)))
-                            .rounded(px(CORNER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BUTTON)))
-                            .child(icon(Icon::Close, 13., MUTED))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        close_btn("pl-cover-picker-close", 24.).on_click(cx.listener(
+                            move |this, _, _, cx| {
                                 this.toggle_playlist_icon_picker(pl_ix, cx);
-                            })),
+                            },
+                        )),
                     ),
             )
             .when(is_icon_mode, |d| {

@@ -12,6 +12,7 @@ use crate::{
     theme::{
         BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled, with_alpha,
     },
+    ui::icons::{Icon, icon},
 };
 
 /// The title over a group of rows.
@@ -87,6 +88,22 @@ pub(crate) fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
                 .rounded(px(CORNER))
                 .bg(rgb(if on { palette().on_accent } else { MUTED })),
         )
+}
+
+/// The X that closes a dialog or panel, on a square of `size` that shows under
+/// the mouse.
+pub(crate) fn close_btn(id: &'static str, size: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(scaled(size)))
+        .rounded(px(CORNER))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(BUTTON)))
+        .child(icon(Icon::Close, (size * 0.54).round(), MUTED))
 }
 
 /// A small text button; `selected` marks the active choice in a group.

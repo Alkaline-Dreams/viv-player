@@ -14,8 +14,8 @@ use crate::{
         state::{ActiveInput, SliderKind},
     },
     settings::palette,
-    theme::{BG, BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
-    ui::icons::{Icon, icon},
+    theme::{BG, CORNER, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
+    ui::controls::close_btn,
 };
 
 /// Which color property the active inline color picker is editing.
@@ -409,21 +409,11 @@ impl MusicPlayer {
                                             }),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .id("color-picker-close")
-                                        .size(px(scaled(24.)))
-                                        .rounded(px(CORNER))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(BUTTON)))
-                                        .child(icon(Icon::Close, 13., MUTED))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_color_picker(cx);
-                                        })),
-                                ),
+                                .child(close_btn("color-picker-close", 24.).on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.close_color_picker(cx);
+                                    },
+                                ))),
                         ),
                 )
                 .child(sv_box)

@@ -20,8 +20,8 @@ use crate::{
     ui::{
         color_picker::ColorPickerTarget,
         controls::{
-            dialog, dialog_backdrop, dialog_card, pill, progress_bar, row, row_with_note, section,
-            stepper, toggle,
+            close_btn, dialog, dialog_backdrop, dialog_card, pill, progress_bar, row,
+            row_with_note, section, stepper, toggle,
         },
         credits::credit_count,
     },
@@ -119,7 +119,8 @@ impl MusicPlayer {
                     .child("Settings"),
             )
             .child(
-                pill("settings-done", "Done", false)
+                close_btn("settings-close", 30.)
+                    .mr(px(scaled(-7.)))
                     .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             );
 

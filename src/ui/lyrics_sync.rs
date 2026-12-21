@@ -11,7 +11,7 @@ use crate::{
     settings::{Settings, palette},
     theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
     ui::{
-        controls::{pill, stepper},
+        controls::{close_btn, pill, stepper},
         lyrics_view::lyrics_button,
         settings_view::{PACE_FACTOR, offset_label},
     },
@@ -195,14 +195,12 @@ impl MusicPlayer {
                                 ),
                         )
                         .children(reset)
-                        .child(
-                            pill("sync-done", "Done", false)
-                                .flex_none()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.lyrics_sync_open = false;
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(close_btn("sync-close", 30.).mr(px(scaled(-7.))).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.lyrics_sync_open = false;
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .child(
                     group("Timing, in seconds")
