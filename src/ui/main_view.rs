@@ -27,6 +27,14 @@ impl MusicPlayer {
         if self.scanning_library > 0 {
             return empty_placeholder("Scanning your music folders…", "");
         }
+        let folders = &self.library_store.folders;
+        let hint = if folders.is_empty() {
+            "Add a folder, or drop one into this window."
+        } else {
+            "No songs found in your folders. Add another, or drop one into this window."
+        };
+        let usual = library::default_music_folder().filter(|dir| !folders.contains(dir));
+        let no_usual = usual.is_none();
 
         div()
             .flex_1()
@@ -36,12 +44,7 @@ impl MusicPlayer {
             .px_6()
             .py_5()
             .child("No music yet")
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child("Add a folder, or drop one into this window."),
-            )
+            .child(div().text_sm().text_color(rgb(MUTED)).child(hint))
             .child(
                 div()
                     .pt_3()
@@ -49,7 +52,7 @@ impl MusicPlayer {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .when_some(library::default_music_folder(), |d, music_dir| {
+                    .when_some(usual, |d, music_dir| {
                         let label = format!("Add {}", music_dir.display());
                         d.child(
                             action_btn("empty-import-music", None, label, true).on_click(
@@ -60,9 +63,10 @@ impl MusicPlayer {
                         )
                     })
                     .child(
-                        action_btn("empty-choose-folder", None, "Choose folder…", false).on_click(
-                            cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
-                        ),
+                        action_btn("empty-choose-folder", None, "Choose folder…", no_usual)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.prompt_add_library_folder(cx)),
+                            ),
                     )
                     .child(
                         action_btn("empty-add-files", None, "Add files…", false)
