@@ -513,23 +513,43 @@ impl MusicPlayer {
         )
     }
 
-    /// Overlay a draggable scrollbar on a scrolling track list. The thumb is
-    /// placed from the list's last laid-out bounds; clicking the bare track
-    /// jumps there, and dragging the thumb scrolls the list directly.
+    /// Overlay a draggable scrollbar on a scrolling list that fills the space
+    /// left. The thumb is placed from the list's last laid-out bounds; clicking
+    /// the bare track jumps there, and dragging the thumb scrolls the list
+    /// directly.
     pub(crate) fn with_scrollbar(
         &self,
         list: AnyElement,
         target: ScrollTarget,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.scrollbar_frame(list, target, cx)
+            .flex_1()
+            .into_any_element()
+    }
+
+    /// The list with its scrollbar, as tall as the list unless squeezed.
+    pub(crate) fn scrollbar_frame(
+        &self,
+        list: AnyElement,
+        target: ScrollTarget,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = palette();
         let geom = self.scrollbar_geom(target);
+        // A list that was just opened hasn't been laid out yet, so where the
+        // thumb goes is known only once it has. Draw again then.
+        if self.scroll_handle_for(target).bounds().size.height <= px(0.) {
+            let me = cx.entity_id();
+            cx.defer(move |cx| cx.notify(me));
+        }
         let dragging = self.dragging == Some(SliderKind::Scrollbar(target));
         let group: SharedString = match target {
             ScrollTarget::Library => "scrollbar-library".into(),
             ScrollTarget::Grid => "scrollbar-grid".into(),
             ScrollTarget::Queue => "scrollbar-queue".into(),
             ScrollTarget::Credits => "scrollbar-credits".into(),
+            ScrollTarget::Settings => "scrollbar-settings".into(),
         };
 
         let bar = geom.map(|g| {
@@ -540,6 +560,7 @@ impl MusicPlayer {
                     ScrollTarget::Grid => "scrollbar-grid-track",
                     ScrollTarget::Queue => "scrollbar-queue-track",
                     ScrollTarget::Credits => "scrollbar-credits-track",
+                    ScrollTarget::Settings => "scrollbar-settings-track",
                 })
                 .absolute()
                 .right(px(2.))
@@ -576,13 +597,11 @@ impl MusicPlayer {
         div()
             .group(group)
             .relative()
-            .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(list)
             .children(bar)
-            .into_any_element()
     }
 }
 

@@ -115,6 +115,8 @@ pub(crate) enum ScrollTarget {
     Queue,
     /// The list of third-party licenses (`credits_smooth`).
     Credits,
+    /// The Settings dialog (`settings_smooth`).
+    Settings,
 }
 
 /// Which text field is capturing typed keystrokes.

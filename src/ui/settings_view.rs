@@ -4,7 +4,10 @@
 use gpui::{AnyElement, Context, Div, Hsla, Stateful, div, prelude::*, px, relative, rgb};
 
 use crate::{
-    app::{MusicPlayer, state::ActiveInput},
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, ScrollTarget},
+    },
     audio::{engine, loudness::LoudnessLevel},
     format::format_count,
     library,
@@ -417,10 +420,9 @@ impl MusicPlayer {
                 .text_color(rgb(ERROR))
                 .child("Settings can't be saved on this computer.")
         });
-        let card = dialog_card("settings-card", Self::press_settings, cx)
-            .w(px(scaled(620.)))
-            .max_w(relative(0.94))
-            .max_h(relative(0.9))
+        let content = div()
+            .id("settings-scroll")
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.settings_smooth.handle)
             .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
@@ -464,6 +466,11 @@ impl MusicPlayer {
                     .on_click(cx.listener(|this, _, _, cx| this.open_credits(cx))),
             ))
             .children(cant_save);
+        let card = dialog_card("settings-card", Self::press_settings, cx)
+            .w(px(scaled(620.)))
+            .max_w(relative(0.94))
+            .max_h(relative(0.9))
+            .child(self.scrollbar_frame(content.into_any_element(), ScrollTarget::Settings, cx));
 
         let backdrop = dialog_backdrop("settings-backdrop", Self::close_settings, cx);
         Some(dialog(backdrop, card))

@@ -319,6 +319,7 @@ impl MusicPlayer {
             ScrollTarget::Grid => &self.grid_scroll,
             ScrollTarget::Queue => &self.playlist_scroll,
             ScrollTarget::Credits => return self.credits_smooth.handle.clone(),
+            ScrollTarget::Settings => return self.settings_smooth.handle.clone(),
         };
         list.0.borrow().base_handle.clone()
     }
@@ -329,6 +330,7 @@ impl MusicPlayer {
             ScrollTarget::Grid => &mut self.grid_smooth,
             ScrollTarget::Queue => &mut self.playlist_smooth,
             ScrollTarget::Credits => &mut self.credits_smooth,
+            ScrollTarget::Settings => &mut self.settings_smooth,
         }
     }
 
