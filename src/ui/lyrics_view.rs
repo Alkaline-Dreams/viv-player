@@ -266,8 +266,15 @@ impl MusicPlayer {
         match (loaded, &self.shown_song) {
             (Some(loaded), _) => {
                 let edit = edit("Edit");
+                // Their source, or how looking for synced ones went.
+                let source = match self.current_lookup().filter(|_| !loaded.lyrics.is_synced()) {
+                    None => loaded.describe(),
+                    Some(Lookup::Looking) => "Looking for synced lyrics…".into(),
+                    Some(Lookup::NotFound) => "No synced lyrics found".into(),
+                    Some(Lookup::Failed(trouble)) => trouble.label().into(),
+                };
                 actions
-                    .child(note(loaded.describe()))
+                    .child(note(source))
                     .children(self.render_lyrics_sync_button(cx))
                     .when(loaded.is_online() || !loaded.lyrics.is_synced(), |d| {
                         let label = if loaded.is_online() {

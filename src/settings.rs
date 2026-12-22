@@ -240,8 +240,7 @@ pub enum LyricsLookup {
     Off,
     /// Only those of the same title, artist and length.
     Exact,
-    /// Failing that, the first there are. Synced ones also replace a song's own
-    /// lyrics that aren't.
+    /// Failing that, the first there are.
     First,
 }
 

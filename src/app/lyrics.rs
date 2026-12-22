@@ -82,7 +82,7 @@ impl MusicPlayer {
         }
         match &self.meta.as_ref()?.lyrics {
             None => Some(Wanted { any, synced: false }),
-            Some(own) if any && !own.lyrics.is_synced() && !own.is_online() => {
+            Some(own) if !own.lyrics.is_synced() && !own.is_online() => {
                 Some(Wanted { any, synced: true })
             }
             Some(_) => None,

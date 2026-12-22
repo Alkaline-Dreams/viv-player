@@ -294,7 +294,9 @@ pub fn matches(path: &Path) -> Result<Vec<Match>, Trouble> {
         return Ok(Vec::new());
     }
     let found = ranked(fetch(&song, |_| false)?, &song);
-    choices(found, &song)
+    let mut choices = choices(found, &song)?;
+    choices.truncate(MAX_MATCHES);
+    Ok(choices)
 }
 
 /// Blocking: what to choose from, given what was `found` by the song's names.
@@ -305,11 +307,7 @@ fn choices(mut found: Vec<Record>, song: &Song) -> Result<Vec<Match>, Trouble> {
         found.extend(search(&format!("q={}", web::escape(&words)))?);
         found = ranked(found, song);
     }
-    Ok(found
-        .iter()
-        .filter_map(|r| Match::of(r, song))
-        .take(MAX_MATCHES)
-        .collect())
+    Ok(found.iter().filter_map(|r| Match::of(r, song)).collect())
 }
 
 fn folder() -> Option<PathBuf> {
@@ -533,7 +531,7 @@ mod tests {
         assert!(found[0].is_of(&wanted) && found[0].lyrics().unwrap().0.is_synced());
         let all = |song: &Song| choices(ranked(fetch(song, |_| false).unwrap(), song), song);
         let several = all(&wanted).unwrap();
-        assert_eq!(several.len(), MAX_MATCHES);
+        assert!(several.len() >= MAX_MATCHES);
         assert!(several[0].fits && several[0].lyrics.is_synced());
         let nonsense = song("Qzxv Wjkp Nothing", "Vvkq Xzjw", 213.);
         assert!(fetch_best(&nonsense).unwrap().is_empty());

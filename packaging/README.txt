@@ -10,11 +10,12 @@ drag them into the window.
 Lyrics are read from the song's tags, or from a .lrc or .txt file with the
 same name in the same folder. For songs with none, or only unsynced ones,
 "Find online" on the lyrics page lists what lrclib.net has to pick from. A
-setting does it for every song you play: "Exact match" fills in missing
-lyrics, and "First result" also takes less certain ones and replaces unsynced
-lyrics with synced ones. Pick the last line of the list to keep a song as it
-is. It's off by default. A lookup sends the song's title, artist, album and
-length, and the player's name and version. Nothing else goes online.
+setting does it for every song you play: "Exact match" takes only those
+that surely are the song's, and "First result" also less certain ones.
+Either replaces unsynced lyrics if there are synced ones. Pick the last
+line of the list to keep a song as it is. It's off by default. A lookup
+sends the song's title, artist, album and length, and the player's name
+and version. Nothing else goes online.
 
 
 Keys
