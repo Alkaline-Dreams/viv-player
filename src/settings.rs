@@ -50,6 +50,8 @@ pub struct Settings {
     pub karaoke: bool,
     /// Wipe speed, in seconds per letter.
     pub karaoke_pace: f32,
+    /// Slow the wipe down for lines that go on for longer.
+    pub karaoke_fit: bool,
     /// Shift all lyrics in time. Positive shows them earlier, for lyric
     /// files that run late.
     pub lyrics_offset_ms: i32,
@@ -122,6 +124,7 @@ impl Default for Settings {
             library_initialized: false,
             karaoke: true,
             karaoke_pace: PACE_DEFAULT,
+            karaoke_fit: true,
             lyrics_offset_ms: 0,
             lyrics_size: LyricsSize::Medium,
             lyrics_lookup: LyricsLookup::Off,

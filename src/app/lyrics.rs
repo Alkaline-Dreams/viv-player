@@ -343,6 +343,7 @@ impl MusicPlayer {
             next,
             chars,
             sync.pace(&self.settings),
+            self.settings.karaoke_fit,
         ))
     }
 

@@ -8,8 +8,10 @@
 //!
 //! Timing: LRC files only say when each line starts, so the wipe runs at a
 //! typical singing pace from the line's start, finishing a little before
-//! the next line (singers rarely sing right up to it). After that the line
-//! holds fully lit.
+//! the next line (singers rarely sing right up to it). A line that has somewhat
+//! longer than that is likely sung slowly, so its wipe can be stretched to fit.
+//! One with far longer is followed by a musical break, and keeps the usual pace.
+//! After the wipe the line holds fully lit.
 
 use std::time::Duration;
 
@@ -23,11 +25,16 @@ use super::anim::edge_opacity;
 /// Width of the soft leading edge, in pixels, and how many bands draw it.
 const FEATHER: f32 = 28.0;
 const FEATHER_BANDS: usize = 4;
-/// Longest a line's wipe may take: a short lead-in plus a per-letter
+/// How long a line's wipe usually takes: a short lead-in plus a per-letter
 /// allowance (the user's pace setting; ~0.075s is normal singing speed).
 const CAP_BASE: f32 = 0.4;
 /// Finish this fraction of the way to the next line's start.
 const GAP_FRACTION: f32 = 0.9;
+/// A wipe is stretched to at most this many times its usual length, and by at
+/// most this many seconds. Lines with more time than that have a break after
+/// them. Of the lines in well-known songs, about one in twenty does.
+const MAX_STRETCH: f32 = 3.;
+const MAX_EXTRA: f32 = 5.;
 /// Never wipe faster than this, even for lines only a moment apart.
 const MIN_DURATION: f32 = 0.25;
 
@@ -77,18 +84,27 @@ impl Sweep {
 ///
 /// `start`: when the line begins. `next`: when the following line begins
 /// (or the track ends), if known. `chars`: letters in the line.
-/// `per_char`: seconds per letter at the pace the user picked.
+/// `per_char`: seconds per letter at the pace the user picked. `fit`: stretch it
+/// if the line goes on for longer.
 pub fn sweep(
     pos: Duration,
     start: Duration,
     next: Option<Duration>,
     chars: usize,
     per_char: f32,
+    fit: bool,
 ) -> Sweep {
-    let cap = CAP_BASE + chars as f32 * per_char;
+    let usual = CAP_BASE + chars as f32 * per_char;
+    let longest = if fit {
+        (usual * MAX_STRETCH).min(usual + MAX_EXTRA)
+    } else {
+        usual
+    };
     let span = next
         .and_then(|n| n.checked_sub(start))
-        .map_or(cap, |gap| (gap.as_secs_f32() * GAP_FRACTION).min(cap))
+        .map(|gap| gap.as_secs_f32() * GAP_FRACTION)
+        .filter(|time| *time <= longest)
+        .unwrap_or(usual)
         .max(MIN_DURATION);
     let elapsed = pos.as_secs_f32() - start.as_secs_f32();
     Sweep { elapsed, span }
@@ -383,7 +399,7 @@ mod tests {
         chars: usize,
         pace: f32,
     ) -> f32 {
-        sweep(pos, start, next, chars, pace).progress()
+        sweep(pos, start, next, chars, pace, false).progress()
     }
 
     #[test]
@@ -457,6 +473,28 @@ mod tests {
         assert!((p - 0.5).abs() < 1e-3, "{p}");
         // But never absurdly fast.
         assert!(progress(secs(0.1), secs(0.), Some(secs(0.05)), 10, PACE) < 1.);
+    }
+
+    #[test]
+    fn slow_lines_are_stretched_unless_a_break_follows() {
+        // 20 letters usually take 1.9s.
+        let span = |gap, fit| sweep(secs(0.), secs(0.), Some(secs(gap)), 20, PACE, fit).span;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(span(4., false), 1.9));
+        assert!(near(span(4., true), 3.6));
+        assert!(near(span(1.5, true), 1.35));
+        // Over three times as long is a break.
+        assert!(near(span(6.3, true), 5.67));
+        assert!(near(span(6.4, true), 1.9));
+        // So is over five seconds more, for a long line that usually takes 4.9s.
+        let long = |gap| sweep(secs(0.), secs(0.), Some(secs(gap)), 60, PACE, true).span;
+        assert!(near(long(10.9), 9.81));
+        assert!(near(long(11.2), 4.9));
+        // Nothing to go by for the last line.
+        assert!(near(
+            sweep(secs(0.), secs(0.), None, 20, PACE, true).span,
+            1.9
+        ));
     }
 
     #[test]

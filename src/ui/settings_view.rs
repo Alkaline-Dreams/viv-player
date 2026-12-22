@@ -286,6 +286,11 @@ impl MusicPlayer {
             s.karaoke,
             cx,
         );
+        let fit = toggle("karaoke-fit", s.karaoke_fit)
+            .when(!s.karaoke, |d| d.opacity(0.4))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change(|s| s.karaoke_fit = !s.karaoke_fit, cx);
+            }));
         let offset = setting_stepper(
             ("offset-later", |s: &mut Settings| {
                 s.lyrics_offset_ms = (s.lyrics_offset_ms - OFFSET_STEP_MS).max(-OFFSET_LIMIT_MS);
@@ -471,6 +476,7 @@ impl MusicPlayer {
             .child(section("Lyrics"))
             .child(row("Karaoke wipe", karaoke))
             .child(row("Wipe speed", pace))
+            .child(row("Slow down for longer lines", fit))
             .child(row("Timing offset", offset))
             .child(row("Text size", sizes))
             .child(row_with_note(
