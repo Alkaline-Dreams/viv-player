@@ -15,6 +15,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 lofty = "0.26.0"
 rodio = "0.23.0"
 serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.157"
 
 # Media keys, the media flyout and the lyrics background. Same versions GPUI already uses.

@@ -238,6 +238,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) output_devices: Vec<String>,
     /// Cached OS Music folder check, refreshed when opening Settings (avoids per-frame `stat`).
     pub(crate) default_music_folder: Option<PathBuf>,
+    /// How many songs have lyrics from online, as of opening Settings.
+    pub(crate) online_lyrics: usize,
+    /// The button that deletes those was clicked once.
+    pub(crate) confirm_lyrics_purge: bool,
     /// The id of the dropdown that is open.
     pub(crate) open_dropdown: Option<&'static str>,
     /// Extracted amplitude envelope for the playing track (`(track_id, waveform)`).
@@ -470,6 +474,8 @@ impl MusicPlayer {
             gapless_preparing: None,
             output_devices: Vec::new(),
             default_music_folder: None,
+            online_lyrics: 0,
+            confirm_lyrics_purge: false,
             open_dropdown: None,
             waveform: None,
             waveform_loading: None,

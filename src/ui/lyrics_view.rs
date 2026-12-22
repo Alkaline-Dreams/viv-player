@@ -283,7 +283,7 @@ impl MusicPlayer {
                 actions
                     .child(note(source))
                     .children(self.render_lyrics_sync_button(cx))
-                    .when(loaded.is_online() || !loaded.lyrics.is_synced(), |d| {
+                    .when(loaded.is_online() || !loaded.lyrics.has_words(), |d| {
                         let label = if loaded.is_online() {
                             "Change"
                         } else {
@@ -369,7 +369,7 @@ impl MusicPlayer {
                         let emphasis = anim.emphasis(i);
                         let progress = match current {
                             Some(c) if i < c => 1.,
-                            Some(c) if i == c => sweep.map_or(1., Sweep::progress),
+                            Some(c) if i == c => sweep.as_ref().map_or(1., Sweep::progress),
                             _ => 0.,
                         };
                         let lit = lerp(rest, 1.0, emphasis);
@@ -411,7 +411,7 @@ impl MusicPlayer {
                                             let lit = lit.unwrap_or(window.text_style().color);
                                             sweep::paint_swept(
                                                 text,
-                                                sweep,
+                                                &sweep,
                                                 emphasis,
                                                 (unlit, lit),
                                                 edges,

@@ -22,7 +22,10 @@ use crate::{
         state::{ActiveInput, SliderKind},
     },
     audio::waveform::Waveform,
-    lyrics::{self, LoadedLyrics, LyricLine, Lyrics, format_lrc_time, format_precise_time},
+    lyrics::{
+        self, LoadedLyrics, LyricLine, Lyrics, WordTimes, format_lrc_time, format_precise_time,
+        online,
+    },
     settings::palette,
     theme::{
         BG, BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, ROW_HOVER, SELECTED, TEXT,
@@ -43,6 +46,42 @@ const ZOOM_LEVELS: [f32; 4] = [1., 2., 4., 8.];
 pub(crate) struct EditableLyric {
     pub(crate) time: Option<Duration>,
     pub(crate) text: String,
+    /// Kept as long as the text stays the same.
+    pub(crate) words: WordTimes,
+}
+
+impl EditableLyric {
+    fn new(time: Option<Duration>, text: String) -> Self {
+        Self {
+            time,
+            text,
+            words: WordTimes::default(),
+        }
+    }
+
+    fn set_text(&mut self, text: &str) {
+        if self.text != text {
+            self.text = text.to_string();
+            self.words = WordTimes::default();
+        }
+    }
+
+    fn all(lyrics: &Lyrics) -> Vec<Self> {
+        match lyrics {
+            Lyrics::Synced(lines) => lines
+                .iter()
+                .map(|l| Self {
+                    time: Some(l.time),
+                    text: l.text.clone(),
+                    words: l.words.clone(),
+                })
+                .collect(),
+            Lyrics::Plain(lines) => lines
+                .iter()
+                .map(|text| Self::new(None, text.clone()))
+                .collect(),
+        }
+    }
 }
 
 pub(crate) struct LyricsEditor {
@@ -108,7 +147,7 @@ impl LyricsEditor {
             && let Some(line) = self.lines.get_mut(ix)
             && line.text != edit.text()
         {
-            line.text = edit.text().to_string();
+            line.set_text(edit.text());
             self.dirty = true;
         }
     }
@@ -132,6 +171,7 @@ impl LyricsEditor {
                 Some(LyricLine {
                     time: l.time?,
                     text: l.text.clone(),
+                    words: l.words.clone(),
                 })
             })
             .collect();
@@ -151,26 +191,10 @@ impl MusicPlayer {
         window.focus(&self.focus_handle, cx);
         self.ensure_waveform(cx);
 
-        let lines: Vec<EditableLyric> = match self.lyrics() {
-            Some(Lyrics::Synced(synced)) if !synced.is_empty() => synced
-                .iter()
-                .map(|l| EditableLyric {
-                    time: Some(l.time),
-                    text: l.text.clone(),
-                })
-                .collect(),
-            Some(Lyrics::Plain(plain)) if !plain.is_empty() => plain
-                .iter()
-                .map(|text| EditableLyric {
-                    time: None,
-                    text: text.clone(),
-                })
-                .collect(),
-            _ => vec![EditableLyric {
-                time: Some(Duration::ZERO),
-                text: String::new(),
-            }],
-        };
+        let mut lines = self.lyrics().map(EditableLyric::all).unwrap_or_default();
+        if lines.is_empty() {
+            lines.push(EditableLyric::new(Some(Duration::ZERO), String::new()));
+        }
 
         let lrc_name = track
             .path
@@ -277,23 +301,10 @@ impl MusicPlayer {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
         };
-        let parsed_lines: Vec<EditableLyric> = match lyrics::parse(&text) {
-            Some(Lyrics::Synced(synced)) => synced
-                .into_iter()
-                .map(|l| EditableLyric {
-                    time: Some(l.time),
-                    text: l.text,
-                })
-                .collect(),
-            Some(Lyrics::Plain(plain)) => plain
-                .into_iter()
-                .map(|t| EditableLyric {
-                    time: None,
-                    text: t,
-                })
-                .collect(),
-            None => return,
+        let Some(parsed) = lyrics::parse(&text) else {
+            return;
         };
+        let parsed_lines = EditableLyric::all(&parsed);
         if parsed_lines.is_empty() {
             return;
         }
@@ -325,10 +336,19 @@ impl MusicPlayer {
             return;
         }
         let track_path = ed.path.clone();
+        let ed_path = ed.path.clone();
         let track_id = ed.track_id;
         match lyrics::save_lrc(&track_path, &synced) {
             Ok(lrc_path) => {
+                // Or what was picked from online could be shown instead.
+                cx.background_executor()
+                    .spawn(async move { online::remove(&track_path) })
+                    .detach();
                 self.folder_watcher.clear_pending();
+                // What was written by hand stays, whatever there is online.
+                if self.library_store.no_lyrics_lookup.insert(ed_path) {
+                    self.mark_library_dirty();
+                }
                 let source = lrc_path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -393,7 +413,7 @@ impl MusicPlayer {
                         if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                             edit.insert(text.trim());
                             if let Some(line) = ed.lines.get_mut(ix) {
-                                line.text = edit.text().to_string();
+                                line.set_text(edit.text());
                                 ed.dirty = true;
                             }
                             cx.notify();
@@ -402,7 +422,7 @@ impl MusicPlayer {
                     }
                     EditOutcome::Changed => {
                         if let Some(line) = ed.lines.get_mut(ix) {
-                            line.text = edit.text().to_string();
+                            line.set_text(edit.text());
                             ed.dirty = true;
                         }
                         cx.notify();
@@ -517,10 +537,7 @@ impl MusicPlayer {
     }
 
     fn add_lyric_line(&mut self, cx: &mut Context<Self>) {
-        let line = EditableLyric {
-            time: Some(self.live_position()),
-            text: String::new(),
-        };
+        let line = EditableLyric::new(Some(self.live_position()), String::new());
         self.change_lyric_lines(
             |ed| {
                 let ix = (ed.selected + 1).min(ed.lines.len());
@@ -539,10 +556,7 @@ impl MusicPlayer {
                     ed.lines.remove(ix);
                     ed.selected = ed.selected.min(ed.lines.len() - 1);
                 } else {
-                    ed.lines[0] = EditableLyric {
-                        time: None,
-                        text: String::new(),
-                    };
+                    ed.lines[0] = EditableLyric::new(None, String::new());
                 }
             },
             cx,

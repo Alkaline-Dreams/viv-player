@@ -8,7 +8,8 @@
 //!      are parsed as LRC because many taggers store timestamped text there
 //!   4. `<track>.txt` next to the audio file
 //!
-//! Lyrics picked from online before replace any of these that aren't synced.
+//! Lyrics picked from online before replace any of these that aren't synced, or
+//! that don't say when each word is sung if the picked ones do.
 
 pub mod anim;
 pub mod backdrop;
@@ -18,15 +19,29 @@ pub mod online;
 pub mod pace;
 pub mod sweep;
 pub mod sync;
+mod words;
 
 use std::{path::Path, time::Duration};
 
 use lofty::{config::ParseOptions, file::TaggedFile, prelude::*, probe::Probe, tag::ItemKey};
 
+use words::TimedText;
+pub use words::WordTimes;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricLine {
     pub time: Duration,
     pub text: String,
+    /// When each word is sung, if that's known.
+    pub words: WordTimes,
+}
+
+/// How closely lyrics follow the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Detail {
+    Plain,
+    Lines,
+    Words,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +64,24 @@ impl Lyrics {
     pub fn is_synced(&self) -> bool {
         matches!(self, Lyrics::Synced(_))
     }
+
+    pub fn detail(&self) -> Detail {
+        if self.has_words() {
+            Detail::Words
+        } else if self.is_synced() {
+            Detail::Lines
+        } else {
+            Detail::Plain
+        }
+    }
+
+    /// Some lines say when each word is sung.
+    pub fn has_words(&self) -> bool {
+        match self {
+            Lyrics::Synced(lines) => lines.iter().any(|l| !l.words.is_empty()),
+            Lyrics::Plain(_) => false,
+        }
+    }
 }
 
 pub struct LoadedLyrics {
@@ -62,12 +95,12 @@ impl LoadedLyrics {
         self.source == online::SOURCE
     }
 
-    /// "song.lrc", or "Embedded, not synced".
+    /// "song.lrc", "LRCLIB, word-synced" or "Embedded, not synced".
     pub fn describe(&self) -> String {
-        if self.lyrics.is_synced() {
-            self.source.clone()
-        } else {
-            format!("{}, not synced", self.source)
+        match self.lyrics.detail() {
+            Detail::Words => format!("{}, word-synced", self.source),
+            Detail::Lines => self.source.clone(),
+            Detail::Plain => format!("{}, not synced", self.source),
         }
     }
 }
@@ -92,14 +125,15 @@ pub fn format_precise_time(d: Duration) -> String {
     format!("{mins:02}:{secs:02}.{cs:02}")
 }
 
-/// Serialize synced lines to standard LRC text (sorted by timestamp).
+/// Serialize synced lines to standard LRC text (sorted by timestamp). Known word
+/// times go in as in `<00:01.20>Hello <00:01.80>world<00:02.10>`.
 pub fn format_lrc(lines: &[LyricLine]) -> String {
     let mut sorted = lines.to_vec();
     sorted.sort_by_key(|l| l.time);
     let mut out = String::new();
     for line in sorted {
         out.push_str(&format_lrc_time(line.time));
-        out.push_str(line.text.trim_end());
+        line.words.write(line.time, line.text.trim_end(), &mut out);
         out.push('\n');
     }
     out
@@ -131,10 +165,13 @@ pub fn save_lrc(track_path: &Path, lines: &[LyricLine]) -> std::io::Result<std::
 /// Find lyrics for `path`. `tagged` is the already-parsed tag data, if any.
 pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
     let own = own(path, tagged);
-    if own.as_ref().is_some_and(|own| own.lyrics.is_synced()) {
+    let synced = own.as_ref().is_some_and(|own| own.lyrics.is_synced());
+    if synced && own.as_ref().is_some_and(|own| own.lyrics.has_words()) {
         return own;
     }
-    online::saved(path).or(own)
+    online::saved(path)
+        .filter(|saved| !synced || saved.lyrics.has_words())
+        .or(own)
 }
 
 /// The lyrics that came with the song, leaving out those from online.
@@ -282,21 +319,24 @@ fn sylt_to_lyrics(entries: &[(u32, String)]) -> Option<Lyrics> {
         .iter()
         .skip(1)
         .any(|(_, t)| t.starts_with('\n') || t.starts_with('\r'));
-    let mut lines: Vec<LyricLine> = Vec::new();
+    let mut lines: Vec<(Duration, TimedText)> = Vec::new();
     for (ms, text) in entries {
+        let time = Duration::from_millis(u64::from(*ms));
         let starts_line = !karaoke || lines.is_empty() || text.starts_with(['\n', '\r']);
         if starts_line {
-            lines.push(LyricLine {
-                time: Duration::from_millis(u64::from(*ms)),
-                text: text.trim().to_string(),
-            });
-        } else if let Some(last) = lines.last_mut() {
-            last.text.push_str(text.trim_end_matches(['\n', '\r']));
+            lines.push((time, TimedText::default()));
+        }
+        if let Some((_, line)) = lines.last_mut() {
+            if karaoke {
+                line.mark(time);
+            }
+            line.push(text);
         }
     }
-    lines
-        .iter_mut()
-        .for_each(|l| l.text = l.text.trim().to_string());
+    let mut lines: Vec<_> = lines
+        .into_iter()
+        .map(|(time, line)| line.finish(time))
+        .collect();
     lines.sort_by_key(|l| l.time);
     (!lines.is_empty()).then_some(Lyrics::Synced(lines))
 }
@@ -332,9 +372,18 @@ pub fn parse(text: &str) -> Option<Lyrics> {
         if times.is_empty() {
             continue;
         }
-        let text = strip_word_timestamps(rest);
-        for t in times {
-            raw_synced.push((t, text.clone()));
+        let line = TimedText::from_lrc(rest).finish(times[0]);
+        let repeated = times.len() > 1;
+        for time in times {
+            let mut line = LyricLine {
+                time,
+                ..line.clone()
+            };
+            if repeated {
+                // They're for one of the times, and it doesn't say which.
+                line.words = WordTimes::default();
+            }
+            raw_synced.push(line);
         }
     }
 
@@ -343,9 +392,9 @@ pub fn parse(text: &str) -> Option<Lyrics> {
     }
     let mut synced: Vec<LyricLine> = raw_synced
         .into_iter()
-        .map(|(t, text)| LyricLine {
-            time: apply_offset(t, offset_ms),
-            text,
+        .map(|line| LyricLine {
+            time: apply_offset(line.time, offset_ms),
+            ..line
         })
         .collect();
     synced.sort_by_key(|l| l.time);
@@ -396,26 +445,6 @@ fn is_metadata_tag(tag: &str) -> bool {
     }
 }
 
-/// Remove enhanced-LRC word timings: "<00:01.20>Hello <00:01.80>world".
-fn strip_word_timestamps(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('<') {
-        match rest[start..].find('>') {
-            Some(len) if parse_timestamp(&rest[start + 1..start + len]).is_some() => {
-                out.push_str(&rest[..start]);
-                rest = &rest[start + len + 1..];
-            }
-            _ => {
-                out.push_str(&rest[..=start]);
-                rest = &rest[start + 1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// A positive LRC offset makes lyrics appear earlier.
 fn apply_offset(t: Duration, offset_ms: i64) -> Duration {
     let shifted = (t.as_millis() as i128 - i128::from(offset_ms)).clamp(0, u64::MAX as i128);
@@ -441,7 +470,8 @@ mod tests {
             lines[0],
             LyricLine {
                 time: ms(1500),
-                text: "First".into()
+                text: "First".into(),
+                words: WordTimes::default(),
             }
         );
         assert_eq!(lines[1].time, ms(3000));
@@ -473,13 +503,10 @@ mod tests {
         let Some(Lyrics::Synced(lines)) = parse(lrc) else {
             panic!()
         };
-        assert_eq!(
-            lines[0],
-            LyricLine {
-                time: ms(1500),
-                text: "Hello world".into()
-            }
-        );
+        assert_eq!(lines[0].time, ms(1500));
+        assert_eq!(lines[0].text, "Hello world");
+        // The words move with their line.
+        assert_eq!(lines[0].words.starts[1].after, ms(500));
 
         // Offset tag at the bottom or uppercase still applies to every line.
         let lrc = "[00:02.00]Line\n[OFFSET:+250]";
@@ -541,6 +568,9 @@ mod tests {
         let texts: Vec<_> = k.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Hello", "World"]);
         assert_eq!(k[1].time, ms(2000));
+        // It says when each syllable is sung.
+        assert_eq!(k[0].words.starts[1].at, 3);
+        assert_eq!(k[0].words.starts[1].after, ms(200));
     }
 
     #[test]
@@ -558,14 +588,17 @@ mod tests {
             LyricLine {
                 time: ms(65_430),
                 text: "Second line".into(),
+                words: WordTimes::default(),
             },
             LyricLine {
                 time: ms(12_050),
                 text: "First line".into(),
+                words: WordTimes::default(),
             },
             LyricLine {
                 time: ms(90_000),
                 text: String::new(),
+                words: WordTimes::default(),
             },
         ];
         let text = format_lrc(&input);

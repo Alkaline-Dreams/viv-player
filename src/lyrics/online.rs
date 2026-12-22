@@ -5,13 +5,13 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
 
-use super::{LoadedLyrics, Lyrics, parse};
+use super::{Detail, LoadedLyrics, Lyrics, parse, words::lrc_from_lyricsfile};
 use crate::{
     storage::app_data_dir,
     tags::metadata::{hash_bytes, read_tags_only},
@@ -34,6 +34,12 @@ const CLIENT: &str = concat!(
 /// How far apart, in seconds, the lengths of the same recording can be. Also
 /// what LRCLIB allows, plus rounding.
 const LENGTH_TOLERANCE: f64 = 2.5;
+/// How far apart they can be to take one for its word times when another's length
+/// is closer. Tighter, as those are more noticeable when off.
+const WORDS_TOLERANCE: f64 = 1.;
+/// Starts what's kept if the user picked it, so nothing better replaces it. To LRC
+/// readers it's a tag they don't know.
+const PICKED: &str = "[viv:picked]\n";
 /// How many matches to choose from.
 const MAX_MATCHES: usize = 5;
 /// Longest song LRCLIB takes, in seconds.
@@ -92,18 +98,22 @@ struct Record {
     instrumental: bool,
     plain_lyrics: Option<String>,
     synced_lyrics: Option<String>,
+    /// Has word times if they're known.
+    lyricsfile: Option<String>,
 }
 
 impl Record {
-    /// Its lyrics, synced if possible, and their text.
-    fn lyrics(&self) -> Option<(Lyrics, &str)> {
+    /// Its lyrics, synced as well as possible, and their text.
+    fn lyrics(&self) -> Option<(Lyrics, String)> {
         if self.instrumental {
             return None;
         }
-        [&self.synced_lyrics, &self.plain_lyrics]
+        let with_words = self.lyricsfile.as_deref().and_then(lrc_from_lyricsfile);
+        with_words
             .into_iter()
-            .flatten()
-            .find_map(|text| Some((parse(text)?, text.as_str())))
+            .chain(self.synced_lyrics.clone())
+            .chain(self.plain_lyrics.clone())
+            .find_map(|text| Some((parse(&text)?, text)))
     }
 
     fn is_of(&self, song: &Song) -> bool {
@@ -174,31 +184,39 @@ fn without_notes(title: &str) -> String {
     if out.is_empty() { title } else { out }.to_string()
 }
 
+/// How well lyrics are synced, for a recording that's `off` seconds longer or
+/// shorter than the song. Lower is better.
+fn sync_rank(lyrics: &Lyrics, off: f64) -> u8 {
+    match lyrics {
+        _ if lyrics.has_words() && off <= WORDS_TOLERANCE => 0,
+        Lyrics::Synced(_) => 1,
+        Lyrics::Plain(_) => 2,
+    }
+}
+
 /// Those with lyrics that fit `song` best, first: the same song before others,
-/// then synced lyrics, then the closest length. Lyrics that many albums have are
-/// in there once.
+/// then better synced lyrics, then the closest length. Lyrics that many albums
+/// have are in there once.
 fn ranked(records: Vec<Record>, song: &Song) -> Vec<Record> {
     let mut ranked: Vec<_> = records
         .into_iter()
         .filter_map(|r| {
-            let synced = r.lyrics()?.0.is_synced();
+            let (lyrics, text) = r.lyrics()?;
             let off = (r.duration - song.secs).abs();
-            Some(((!r.is_of(song), !synced, off), r))
+            let rank = (!r.is_of(song), sync_rank(&lyrics, off), off);
+            Some((rank, hash_bytes(text.trim().as_bytes()), r))
         })
         .collect();
     ranked.sort_by(
-        |((other_a, plain_a, off_a), _), ((other_b, plain_b, off_b), _)| {
-            (other_a, plain_a)
-                .cmp(&(other_b, plain_b))
+        |((other_a, sync_a, off_a), ..), ((other_b, sync_b, off_b), ..)| {
+            (other_a, sync_a)
+                .cmp(&(other_b, sync_b))
                 .then(off_a.total_cmp(off_b))
         },
     );
     let mut seen = HashSet::new();
-    ranked.retain(|(_, r)| {
-        r.lyrics()
-            .is_some_and(|(_, text)| seen.insert(hash_bytes(text.trim().as_bytes())))
-    });
-    ranked.into_iter().map(|(_, r)| r).collect()
+    ranked.retain(|(_, text, _)| seen.insert(*text));
+    ranked.into_iter().map(|(_, _, r)| r).collect()
 }
 
 /// When the server can be asked again.
@@ -278,12 +296,14 @@ fn search(query: &str) -> Result<Vec<Record>, Trouble> {
 }
 
 /// Blocking: records for `song`, best first. No more than one if that surely is
-/// the song and synced.
+/// the song and synced word by word.
 fn fetch_best(song: &Song) -> Result<Vec<Record>, Trouble> {
-    let synced = |r: &Record| r.lyrics().is_some_and(|(lyrics, _)| lyrics.is_synced());
-    let records = fetch(song, |found| {
-        found.iter().any(|r| r.is_of(song) && synced(r))
-    })?;
+    let best = |r: &Record| {
+        let off = (r.duration - song.secs).abs();
+        r.lyrics()
+            .is_some_and(|(lyrics, _)| sync_rank(&lyrics, off) == 0)
+    };
+    let records = fetch(song, |found| found.iter().any(|r| r.is_of(song) && best(r)))?;
     Ok(ranked(records, song))
 }
 
@@ -325,7 +345,7 @@ impl Match {
             length: Duration::try_from_secs_f64(record.duration).unwrap_or_default(),
             longer_by,
             fits: longer_by.abs() <= LENGTH_TOLERANCE,
-            text: text.to_string(),
+            text,
             lyrics,
         })
     }
@@ -350,12 +370,52 @@ pub fn saved(path: &Path) -> Option<LoadedLyrics> {
     parse(&text).map(loaded)
 }
 
-/// Blocking: show these lyrics for the song at `path` from now on.
-pub fn keep(path: &Path, text: &str) -> std::io::Result<()> {
+/// Blocking: show these lyrics for the song at `path` from now on. If the user
+/// `picked` them, even if there are better synced ones.
+pub fn keep(path: &Path, text: &str, picked: bool) -> std::io::Result<()> {
     match (folder(), Song::read(path)) {
+        // In plain text, the mark would be a line of it.
+        (Some(folder), Some(song)) if picked && parse(text).is_some_and(|l| l.is_synced()) => {
+            write(&folder, &song, &format!("{PICKED}{text}"))
+        }
         (Some(folder), Some(song)) => write(&folder, &song, text),
         _ => Ok(()),
     }
+}
+
+/// The user picked what's kept for `song`.
+fn is_picked(song: &Song) -> bool {
+    folder()
+        .and_then(|dir| std::fs::read_to_string(dir.join(song.file_name())).ok())
+        .is_some_and(|text| text.starts_with(PICKED))
+}
+
+/// The files of all that's kept, in `folder`.
+fn kept(folder: &Path) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "lrc"))
+        .collect()
+}
+
+/// Blocking: how many songs have lyrics from here.
+pub fn count() -> usize {
+    folder().map_or(0, |folder| kept(&folder).len())
+}
+
+/// Blocking: forget what was kept for every song.
+pub fn remove_all() -> std::io::Result<()> {
+    not_found().take();
+    folder().map_or(Ok(()), |folder| remove_kept(&folder))
+}
+
+fn remove_kept(folder: &Path) -> std::io::Result<()> {
+    // One that can't be deleted doesn't save the rest.
+    kept(folder)
+        .iter()
+        .map(std::fs::remove_file)
+        .fold(Ok(()), std::io::Result::and)
 }
 
 /// Blocking: forget what was kept for the song at `path`.
@@ -385,24 +445,31 @@ fn write(folder: &Path, song: &Song, text: &str) -> std::io::Result<()> {
 pub struct Wanted {
     /// If there are none that surely are the song's, take the first there are.
     pub any: bool,
-    /// Only synced ones, as the song has others already.
-    pub synced: bool,
+    /// How closely they have to follow the song, to be better than what it has.
+    pub least: Detail,
+}
+
+/// Songs with nothing to find since the app opened.
+fn not_found() -> MutexGuard<'static, Option<HashSet<(String, Wanted)>>> {
+    static NOT_FOUND: Mutex<Option<HashSet<(String, Wanted)>>> = Mutex::new(None);
+    NOT_FOUND.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Blocking: the lyrics to use for the song at `path` without asking, unless
 /// none were found since the app opened.
 pub fn find(path: &Path, wanted: Wanted) -> Result<Option<Match>, Trouble> {
-    static NOT_FOUND: Mutex<Option<HashSet<(String, Wanted)>>> = Mutex::new(None);
-    let not_found = || NOT_FOUND.lock().unwrap_or_else(PoisonError::into_inner);
-
     let song = Song::read(path).ok_or(Trouble::Unnamed)?;
     let tried = (song.file_name(), wanted);
     if !(1. ..=LONGEST).contains(&song.secs)
         || not_found().as_ref().is_some_and(|set| set.contains(&tried))
+        || wanted.least == Detail::Words && is_picked(&song)
     {
         return Ok(None);
     }
-    let will_do = |found: &Match| !wanted.synced || found.lyrics.is_synced();
+    let will_do = |found: &Match| match wanted.least {
+        Detail::Words => sync_rank(&found.lyrics, found.longer_by.abs()) == 0,
+        least => found.lyrics.detail() >= least,
+    };
     let records = fetch_best(&song)?;
     let mut found = records
         .iter()
@@ -490,6 +557,21 @@ mod tests {
         .iter()
         .map(|r| (r.track_name.clone(), r.duration))
         .collect();
+        let with_words = |secs| {
+            let mut r = with_text(record("A", "Artist", secs, true), "5");
+            r.lyricsfile = Some(
+                "lines:\n- start_ms: 1000\n  end_ms: 2000\n  words:\n  - {text: Hi, start_ms: 1000}\n"
+                    .into(),
+            );
+            r
+        };
+        let first = |secs| {
+            let other = with_text(record("A", "Artist", 200., true), "6");
+            ranked(vec![other, with_words(secs)], &wanted)[0].duration
+        };
+        // Word times win, unless they could well be for another recording.
+        assert_eq!((first(201.), first(202.)), (201., 200.));
+
         let expected = [("A", 201.), ("A", 202.), ("A", 200.), ("B", 200.)];
         assert_eq!(order, expected.map(|(name, secs)| (name.to_string(), secs)));
 
@@ -507,6 +589,26 @@ mod tests {
         let (lyrics, text) = record.lyrics().unwrap();
         assert!(!lyrics.is_synced());
         assert_eq!(text, "Words");
+    }
+
+    #[test]
+    fn forgets_only_what_it_kept() {
+        let dir = std::env::temp_dir().join(format!("viv-kept-{}", std::process::id()));
+        write(&dir, &song("A", "Artist", 200.), "Words").unwrap();
+        write(&dir, &song("B", "Artist", 200.), "Words").unwrap();
+        std::fs::write(dir.join("other.txt"), "Mine").unwrap();
+        assert_eq!(kept(&dir).len(), 2);
+        remove_kept(&dir).unwrap();
+        assert!(kept(&dir).is_empty() && dir.join("other.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Nothing was ever kept.
+        remove_kept(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_mark_of_a_pick_isnt_shown() {
+        let text = "[00:01.00]Words\n";
+        assert_eq!(parse(&format!("{PICKED}{text}")), parse(text));
     }
 
     #[test]
@@ -533,6 +635,8 @@ mod tests {
         let several = all(&wanted).unwrap();
         assert!(several.len() >= MAX_MATCHES);
         assert!(several[0].fits && several[0].lyrics.is_synced());
+        let by_word = fetch_best(&song("Mr. Brightside", "The Killers", 222.6)).unwrap();
+        assert!(by_word[0].lyrics().unwrap().0.has_words());
         let nonsense = song("Qzxv Wjkp Nothing", "Vvkq Xzjw", 213.);
         assert!(fetch_best(&nonsense).unwrap().is_empty());
         assert!(all(&nonsense).unwrap().is_empty());

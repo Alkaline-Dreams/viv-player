@@ -11,7 +11,7 @@ use crate::{
     app::{MusicPlayer, state::NavView},
     audio::{engine::AudioEngine, spectrum::BANDS},
     lyrics::{
-        self, LoadedLyrics, Lyrics,
+        self, Detail, LoadedLyrics, Lyrics,
         backdrop::LyricsBackdrop,
         online::{self, Match, Trouble, Wanted},
         sweep::{self, Sweep},
@@ -80,13 +80,18 @@ impl MusicPlayer {
         if self.library_store.no_lyrics_lookup.contains(&track.path) {
             return None;
         }
-        match &self.meta.as_ref()?.lyrics {
-            None => Some(Wanted { any, synced: false }),
-            Some(own) if !own.lyrics.is_synced() && !own.is_online() => {
-                Some(Wanted { any, synced: true })
-            }
-            Some(_) => None,
-        }
+        let least = match &self.meta.as_ref()?.lyrics {
+            None => Detail::Plain,
+            Some(has) => match has.lyrics.detail() {
+                Detail::Plain if !has.is_online() => Detail::Lines,
+                Detail::Lines => Detail::Words,
+                _ => return None,
+            },
+        };
+        // Synced ones are good already, so only what surely is the same song will
+        // do instead.
+        let any = any && least != Detail::Words;
+        Some(Wanted { any, least })
     }
 
     /// If the user wants that, look online for lyrics for the playing song.
@@ -136,7 +141,7 @@ impl MusicPlayer {
                 }
                 this.lyrics_lookup = match found {
                     Ok(Some(found)) => {
-                        this.use_found_lyrics(id, path, found, cx);
+                        this.use_found_lyrics(id, path, found, false, cx);
                         None
                     }
                     Ok(None) => Some((id, Lookup::NotFound)),
@@ -148,22 +153,24 @@ impl MusicPlayer {
         .detach();
     }
 
-    /// Use these lyrics from online for a song from now on.
+    /// Use these lyrics from online for a song from now on. `by_user`: they were
+    /// picked by hand.
     pub(crate) fn use_found_lyrics(
         &mut self,
         track_id: u64,
         path: PathBuf,
-        picked: Match,
+        found: Match,
+        by_user: bool,
         cx: &mut Context<Self>,
     ) {
         if self.library_store.no_lyrics_lookup.remove(&path) {
             self.mark_library_dirty();
         }
-        let (lyrics, text) = picked.take();
+        let (lyrics, text) = found.take();
         self.show_lyrics(track_id, Some(lyrics), cx);
         let task = cx
             .background_executor()
-            .spawn(async move { online::keep(&path, &text) });
+            .spawn(async move { online::keep(&path, &text, by_user) });
         cx.spawn(async move |this, cx| {
             let saved = task.await;
             this.update(cx, |this, cx| this.report_lyrics_save(saved, cx))
@@ -190,6 +197,44 @@ impl MusicPlayer {
             this.update(cx, |this, cx| {
                 this.show_lyrics(track_id, own, cx);
                 this.report_lyrics_save(removed, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Delete the lyrics from online of every song, once this is called a second
+    /// time to confirm.
+    pub(crate) fn purge_online_lyrics(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if !std::mem::replace(&mut self.confirm_lyrics_purge, true) {
+            return;
+        }
+        self.confirm_lyrics_purge = false;
+        // Don't keep what's being looked up either.
+        self.lyrics_lookup = None;
+        let shown = self
+            .current_track()
+            .filter(|_| {
+                let lyrics = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref());
+                lyrics.is_some_and(LoadedLyrics::is_online)
+            })
+            .map(|track| (track.id, track.path.clone()));
+        let task = cx.background_executor().spawn(async move {
+            let removed = online::remove_all();
+            let own = shown.map(|(id, path)| (id, lyrics::read_own(&path)));
+            (removed, online::count(), own)
+        });
+        cx.spawn(async move |this, cx| {
+            let (removed, left, own) = task.await;
+            this.update(cx, |this, cx| {
+                this.online_lyrics = left;
+                if let Some((track_id, own)) = own {
+                    this.show_lyrics(track_id, own, cx);
+                }
+                this.report_lyrics_save(removed, cx);
+                this.find_missing_lyrics(cx);
+                cx.notify();
             })
             .ok();
         })
@@ -336,12 +381,10 @@ impl MusicPlayer {
         };
         let line = lines.get(ix)?;
         let next = lines.get(ix + 1).map(|l| l.time).or(self.duration);
-        let chars = line.text.chars().count();
         Some(sweep::sweep(
             self.lyrics_position(),
-            line.time,
+            line,
             next,
-            chars,
             sync.pace(&self.settings),
             self.settings.karaoke_fit,
         ))
@@ -433,7 +476,7 @@ impl MusicPlayer {
     fn lyrics_moving(&self) -> bool {
         self.lyrics_anim.moving()
             || self.song_wait.is_some()
-            || self.is_playing() && self.current_sweep().is_some_and(Sweep::moving)
+            || self.is_playing() && self.current_sweep().is_some_and(|sweep| sweep.moving())
     }
 
     fn lyrics_frame_now(&self) -> LyricsFrame {

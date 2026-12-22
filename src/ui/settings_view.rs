@@ -11,6 +11,7 @@ use crate::{
     audio::{engine, loudness::LoudnessLevel},
     format::format_count,
     library,
+    lyrics::online,
     settings::{
         self, Accent, BackgroundStyle, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
         LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsLookup, LyricsSize, OFFSET_LIMIT_MS,
@@ -38,6 +39,8 @@ impl MusicPlayer {
         self.info_modal = None;
         self.output_devices = engine::list_output_devices();
         self.default_music_folder = library::default_music_folder();
+        self.online_lyrics = online::count();
+        self.confirm_lyrics_purge = false;
         self.open_dropdown = None;
         self.show_settings = true;
         cx.notify();
@@ -330,6 +333,17 @@ impl MusicPlayer {
                     }),
             );
 
+        let purge = match self.online_lyrics {
+            0 => pill("lyrics-purge", "Purge", false)
+                .opacity(0.4)
+                .cursor_default(),
+            _ if self.confirm_lyrics_purge => pill("lyrics-purge", "Delete all?", false)
+                .text_color(rgb(ERROR))
+                .on_click(cx.listener(|this, _, _, cx| this.purge_online_lyrics(cx))),
+            _ => pill("lyrics-purge", "Purge", false)
+                .on_click(cx.listener(|this, _, _, cx| this.purge_online_lyrics(cx))),
+        };
+
         // ---- moving background ----
         let styles = self.render_dropdown(
             "background-dropdown",
@@ -480,9 +494,14 @@ impl MusicPlayer {
             .child(row("Timing offset", offset))
             .child(row("Text size", sizes))
             .child(row_with_note(
-                "Find missing lyrics online",
+                "Find lyrics online",
                 Some("Sends song details to lrclib.net".to_string()),
                 lookups,
+            ))
+            .child(row_with_note(
+                "Lyrics from LRCLIB",
+                Some(format_count(self.online_lyrics, "song")),
+                purge,
             ))
             .child(section("Moving background"))
             .child(row("Style", styles))

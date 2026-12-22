@@ -4,9 +4,11 @@
 //! wraps, so letters light up gradually rather than one at a time. A letter it's
 //! passing is drawn in slices, bright behind the edge and dim ahead of it, with
 //! a few in between to make it soft. Letters rise a little as it reaches them and
-//! sink back behind it. Those ahead of it stay still.
+//! sink back behind it, slowly in words that are held and quickly in fast ones.
+//! Those ahead of it stay still.
 //!
-//! Timing: LRC files only say when each line starts, so the wipe runs at a
+//! Timing: some lyrics say when each word is sung, and then the edge is at each
+//! word on time. Most only say when each line starts, so the wipe runs at a
 //! typical singing pace from the line's start, finishing a little before
 //! the next line (singers rarely sing right up to it). A line that has somewhat
 //! longer than that is likely sung slowly, so its wipe can be stretched to fit.
@@ -20,7 +22,7 @@ use gpui::{
     WrappedLine, point, px, size,
 };
 
-use super::anim::edge_opacity;
+use super::{LyricLine, anim::edge_opacity};
 
 /// Width of the soft leading edge, in pixels, and how many bands draw it.
 const FEATHER: f32 = 28.0;
@@ -38,38 +40,147 @@ const MAX_EXTRA: f32 = 5.;
 /// Never wipe faster than this, even for lines only a moment apart.
 const MIN_DURATION: f32 = 0.25;
 
-/// How long a letter takes to rise once the edge reaches it, in seconds. Quick
-/// enough to be at the top while the soft edge is still passing.
+/// How long a letter takes to rise once the edge reaches it, in seconds, if it's
+/// sung at [`USUAL_PACE`]. Quick enough to be at the top while the soft edge is
+/// still passing.
 const RISE: f32 = 0.12;
 /// How long it then takes to sink back.
 const SINK: f32 = 0.45;
+/// Seconds per letter that singing usually takes.
+const USUAL_PACE: f32 = 1. / 13.;
+/// How many times as long as usual those two can take, at the least and at the
+/// most. A stretched line never needs more.
+const TEMPO: (f32, f32) = (0.6, MAX_STRETCH);
+/// How long the soft edge takes to close up once the edge waits, in seconds.
+const CATCH_UP: f32 = 0.25;
 /// How far it rises, as a fraction of the text size.
 const LIFT: f32 = 0.06;
 
-/// How far along the wipe of a line is.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where the edge has got to in a line, and where it goes from there.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sweep {
     /// Seconds since the line started. Negative before that.
     elapsed: f32,
-    /// Seconds the wipe takes.
-    span: f32,
+    /// At least the start and the end.
+    stops: Vec<Stop>,
+}
+
+/// When the edge is where.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stop {
+    /// Seconds since the line started.
+    time: f32,
+    /// Bytes into the text.
+    at: usize,
+    /// How many times as long as usual the letters up to here take to rise and
+    /// sink.
+    tempo: f32,
+}
+
+impl Stop {
+    fn new(time: f32, at: usize, secs_per_letter: f32) -> Self {
+        let tempo = (secs_per_letter / USUAL_PACE).clamp(TEMPO.0, TEMPO.1);
+        Self { time, at, tempo }
+    }
 }
 
 impl Sweep {
-    /// How much of the line is lit, 0..=1.
-    pub fn progress(self) -> f32 {
-        (self.elapsed / self.span).clamp(0., 1.)
+    /// Seconds the wipe takes.
+    fn span(&self) -> f32 {
+        self.stops.last().map_or(0., |stop| stop.time)
+    }
+
+    /// How much of the wipe's time is over, 0..=1.
+    pub fn progress(&self) -> f32 {
+        (self.elapsed / self.span().max(1e-3)).clamp(0., 1.)
     }
 
     /// Letters are still being lit or on the move.
-    pub fn moving(self) -> bool {
-        self.elapsed > 0. && self.elapsed < self.span + RISE + SINK
+    pub fn moving(&self) -> bool {
+        // The letters of a slow word can be the last to settle.
+        let settled = |stop: &Stop| stop.time + (RISE + SINK) * stop.tempo;
+        self.elapsed > 0. && self.stops.iter().any(|stop| self.elapsed < settled(stop))
     }
 
-    /// How high a letter is, 0..=1, if it starts `start` px into a text `total`
-    /// px long.
-    fn height(self, start: f32, total: f32) -> f32 {
-        let since = self.elapsed - self.span * start / (total + FEATHER);
+    /// Its way through text that's `total` px long, with byte `at` of it
+    /// `x_of(at)` px in.
+    fn path(&self, total: f32, x_of: impl Fn(usize) -> f32) -> Path {
+        let mut furthest = 0.;
+        let last = self.stops.len().saturating_sub(1);
+        let points = self.stops.iter().enumerate().map(|(i, stop)| {
+            // It ends far enough past the text to have all of the soft edge
+            // behind it.
+            let x = if i == last {
+                total + FEATHER
+            } else {
+                x_of(stop.at)
+            };
+            furthest = x.max(furthest);
+            Point {
+                time: stop.time,
+                x: furthest,
+                tempo: stop.tempo,
+            }
+        });
+        Path(points.collect())
+    }
+}
+
+/// A [`Stop`] with its place in pixels.
+#[derive(Clone, Copy)]
+struct Point {
+    time: f32,
+    x: f32,
+    tempo: f32,
+}
+
+/// Where the edge is when. Neither ever goes back.
+struct Path(Vec<Point>);
+
+impl Path {
+    /// Where the edge is at `time`.
+    fn x_at(&self, time: f32) -> f32 {
+        let next = self.0.partition_point(|p| p.time <= time);
+        match (next.checked_sub(1).map(|i| self.0[i]), self.0.get(next)) {
+            (Some(a), Some(b)) => a.x + (b.x - a.x) * (time - a.time) / (b.time - a.time),
+            (Some(a), None) => a.x,
+            (None, _) => 0.,
+        }
+    }
+
+    /// When the edge goes past `x`, and the tempo there. If it waits there, that's
+    /// after the wait.
+    fn passes(&self, x: f32) -> (f32, f32) {
+        let next = self.0.partition_point(|p| p.x <= x);
+        match (next.checked_sub(1).map(|i| self.0[i]), self.0.get(next)) {
+            (Some(a), Some(b)) => {
+                let time = a.time + (b.time - a.time) * (x - a.x) / (b.x - a.x);
+                (time, b.tempo)
+            }
+            (Some(a), None) => (a.time, a.tempo),
+            (None, _) => (0., 1.),
+        }
+    }
+
+    /// The start and end of the soft edge at `time`.
+    fn soft_edge(&self, time: f32) -> (f32, f32) {
+        let edge = self.x_at(time);
+        let mut width = FEATHER;
+        for (from, to) in self.0.iter().zip(self.0.iter().skip(1)) {
+            if to.x > from.x || from.time >= time {
+                continue;
+            }
+            // It closes up where the edge waits, and opens again from there.
+            let waited = (to.time.min(time) - from.time) / CATCH_UP;
+            width = width.min(edge - from.x + FEATHER * (1. - waited).max(0.));
+        }
+        (edge - width, edge)
+    }
+
+    /// How high a letter that starts at `x` is at `time`, 0..=1.
+    fn height(&self, time: f32, x: f32) -> f32 {
+        let (passed, tempo) = self.passes(x);
+        let since = (time - passed) / tempo;
         let t = if since < RISE {
             since / RISE
         } else {
@@ -80,46 +191,90 @@ impl Sweep {
     }
 }
 
-/// The wipe of a line at `pos` in the song.
+/// The wipe of `line` at `pos` in the song.
 ///
-/// `start`: when the line begins. `next`: when the following line begins
-/// (or the track ends), if known. `chars`: letters in the line.
+/// `next`: when the following line begins (or the track ends), if known.
 /// `per_char`: seconds per letter at the pace the user picked. `fit`: stretch it
-/// if the line goes on for longer.
+/// if the line goes on for longer. Those two are for lines that don't say when
+/// their words are sung.
 pub fn sweep(
     pos: Duration,
-    start: Duration,
+    line: &LyricLine,
     next: Option<Duration>,
-    chars: usize,
     per_char: f32,
     fit: bool,
 ) -> Sweep {
-    let usual = CAP_BASE + chars as f32 * per_char;
+    let elapsed = pos.as_secs_f32() - line.time.as_secs_f32();
+    let time = next
+        .and_then(|n| n.checked_sub(line.time))
+        .map(|gap| gap.as_secs_f32());
+    if !line.words.is_empty() {
+        let stops = word_stops(line, time, per_char);
+        return Sweep { elapsed, stops };
+    }
+
+    let usual = CAP_BASE + line.text.chars().count() as f32 * per_char;
     let longest = if fit {
         (usual * MAX_STRETCH).min(usual + MAX_EXTRA)
     } else {
         usual
     };
-    let span = next
-        .and_then(|n| n.checked_sub(start))
-        .map(|gap| gap.as_secs_f32() * GAP_FRACTION)
+    let span = time
+        .map(|time| time * GAP_FRACTION)
         .filter(|time| *time <= longest)
         .unwrap_or(usual)
         .max(MIN_DURATION);
-    let elapsed = pos.as_secs_f32() - start.as_secs_f32();
-    Sweep { elapsed, span }
+    let pace = per_char * span / usual;
+    Sweep {
+        elapsed,
+        stops: vec![
+            Stop::new(0., 0, pace),
+            Stop::new(span, line.text.len(), pace),
+        ],
+    }
 }
 
-/// The bands to paint at wipe `progress` over text `total` px long:
-/// `(from, to, strength)`, strength 1 for the fully lit part, fading
-/// toward 0 across the soft edge.
-pub fn bands(total: f32, progress: f32) -> Vec<(f32, f32, f32)> {
-    // The edge travels far enough that at progress 1 even the faintest
-    // band has passed the end of the text.
-    let edge = progress.clamp(0., 1.) * (total + FEATHER);
-    let solid_end = edge - FEATHER;
+/// The stops of a line that says when its words are sung. `time` is how long
+/// there is until the next line.
+fn word_stops(line: &LyricLine, time: Option<f32>, per_char: f32) -> Vec<Stop> {
+    let words = &line.words.starts;
+    let mut stops = vec![Stop::new(0., 0, per_char)];
+    for (i, word) in words.iter().enumerate() {
+        let start = word.after.as_secs_f32();
+        let next = words.get(i + 1);
+        let at_end = next.map_or(line.text.len(), |next| next.at);
+        let letters = line
+            .text
+            .get(word.at..at_end)
+            .map_or(1, |word| word.trim_end().chars().count())
+            .max(1) as f32;
+        let usual = letters * per_char;
+        let length = match next {
+            // Held until the next one, unless that's after a break.
+            Some(next) => {
+                let gap = next.after.as_secs_f32() - start;
+                if gap > usual + MAX_EXTRA { usual } else { gap }
+            }
+            // The end is sometimes given as right after the last word's start.
+            None => {
+                let given = line.words.end.map_or(0., |end| end.as_secs_f32() - start);
+                let room = time.map_or(f32::INFINITY, |time| time - start);
+                given.max(usual.min(room)).max(0.)
+            }
+        };
+        let pace = length / letters;
+        stops.push(Stop::new(start, word.at, pace));
+        stops.push(Stop::new(start + length, at_end, pace));
+    }
+    stops
+}
+
+/// The bands to paint for a soft edge from `solid_end` to `edge`, in pixels along
+/// the text as if all its rows were laid end to end: `(from, to, strength)`,
+/// strength 1 for the fully lit part, fading toward 0 across the soft edge.
+fn bands((solid_end, edge): (f32, f32)) -> Vec<(f32, f32, f32)> {
     let mut out = vec![(0., solid_end.max(0.), 1.)];
-    let step = FEATHER / FEATHER_BANDS as f32;
+    let step = (edge - solid_end) / FEATHER_BANDS as f32;
     for j in 0..FEATHER_BANDS {
         let from = solid_end + j as f32 * step;
         let strength = 1. - (j as f32 + 0.5) / FEATHER_BANDS as f32;
@@ -254,7 +409,7 @@ pub fn paint_faded(
 /// go up to `raise` of the full height.
 pub fn paint_swept(
     text: &SharedString,
-    sweep: Sweep,
+    sweep: &Sweep,
     raise: f32,
     (unlit, lit): (Hsla, Hsla),
     fade: EdgeFade,
@@ -267,7 +422,8 @@ pub fn paint_swept(
     };
     let layout = &line.unwrapped_layout;
     let total = f32::from(layout.width);
-    let mut bands = bands(total, sweep.progress());
+    let path = sweep.path(total, |at| f32::from(layout.x_for_index(at)));
+    let mut bands = bands(path.soft_edge(sweep.elapsed));
     let lit_end = bands.last().map_or(0., |(_, to, _)| *to);
     bands.push((lit_end, f32::INFINITY, 0.));
 
@@ -308,7 +464,7 @@ pub fn paint_swept(
                 bounds.left() + glyph.position.x - row_start,
                 bounds.top() + line_height * row as f32 + baseline + glyph.position.y,
             );
-            let up = lift * sweep.height(start, total);
+            let up = lift * path.height(sweep.elapsed, start);
             let baseline_y = (f32::from(origin.y) * scale).round();
             let at = |up: f32| point(origin.x, px((baseline_y - up) / scale));
             if glyph.is_emoji {
@@ -384,12 +540,23 @@ fn between_pixels(alpha: f32, part: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::words::{Word, WordTimes},
+        *,
+    };
 
     const PACE: f32 = 0.075;
 
     fn secs(s: f32) -> Duration {
         Duration::from_secs_f32(s)
+    }
+
+    fn line(time: f32, text: String) -> LyricLine {
+        LyricLine {
+            time: secs(time),
+            text,
+            words: WordTimes::default(),
+        }
     }
 
     fn progress(
@@ -399,32 +566,125 @@ mod tests {
         chars: usize,
         pace: f32,
     ) -> f32 {
-        sweep(pos, start, next, chars, pace, false).progress()
+        let line = line(start.as_secs_f32(), "x".repeat(chars));
+        sweep(pos, &line, next, pace, false).progress()
+    }
+
+    fn span(gap: Option<f32>, chars: usize, fit: bool) -> f32 {
+        let line = line(0., "x".repeat(chars));
+        sweep(secs(0.), &line, gap.map(secs), PACE, fit).span()
+    }
+
+    /// "Hey you", ten pixels a letter.
+    fn words(starts: [f32; 2], end: Option<f32>, next: f32) -> Path {
+        let mut line = line(10., "Hey you".into());
+        line.words = WordTimes {
+            starts: [0, 4]
+                .into_iter()
+                .zip(starts)
+                .map(|(at, after)| Word {
+                    at,
+                    after: secs(after),
+                })
+                .collect(),
+            end: end.map(secs),
+        };
+        sweep(secs(10.), &line, Some(secs(10. + next)), PACE, true).path(70., |at| at as f32 * 10.)
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn the_edge_is_at_each_word_on_time() {
+        let path = words([0.5, 2.], Some(3.), 5.);
+        assert_eq!(path.x_at(-1.), 0.);
+        assert_eq!(path.x_at(0.5), 0.);
+        assert!(near(path.x_at(1.25), 20.));
+        assert!(near(path.x_at(2.), 40.));
+        assert!(near(path.x_at(3.), 70. + FEATHER));
+        // The first letter of a word rises with it.
+        assert!(near(path.passes(0.).0, 0.5) && near(path.passes(40.).0, 2.));
+    }
+
+    #[test]
+    fn the_edge_waits_for_a_word_after_a_break() {
+        let path = words([0., 9.], Some(10.), 12.);
+        // Done with the first at the usual pace, and all of it lit.
+        let usual = 3. * PACE;
+        assert!(near(path.x_at(usual), 40.) && near(path.x_at(8.), 40.));
+        assert_eq!(path.soft_edge(8.), (40., 40.));
+        assert_eq!(bands(path.soft_edge(8.)), [(0., 40., 1.)]);
+        assert!(near(path.passes(40.).0, 9.));
+        // The soft edge opens again as it goes on, up to its full width.
+        let (from, to) = path.soft_edge(9.1);
+        assert!(near(from, 40.) && to > 40.);
+        let (from, to) = path.soft_edge(9.9);
+        assert!(near(to - from, FEATHER));
+    }
+
+    #[test]
+    fn the_last_word_is_never_rushed() {
+        let end = |end, next| words([0., 1.], end, next).0.last().unwrap().time;
+        let usual = 3. * PACE;
+        assert!(near(end(Some(1.01), 5.), 1. + usual));
+        assert!(near(end(None, 5.), 1. + usual));
+        assert!(near(end(None, 1.1), 1.1));
+        assert!(near(end(Some(2.5), 5.), 2.5));
     }
 
     #[test]
     fn letters_rise_at_the_edge_and_sink_behind_it() {
-        let height = |elapsed, start| Sweep { elapsed, span: 2. }.height(start, 300.);
+        let sweep = |elapsed| Sweep {
+            elapsed,
+            stops: vec![Stop::new(0., 0, USUAL_PACE), Stop::new(2., 30, USUAL_PACE)],
+        };
+        let path = sweep(0.).path(300., |at| at as f32 * 10.);
+        let height = |elapsed, x| path.height(elapsed, x);
         let per_sec = (300. + FEATHER) / 2.;
         let edge = per_sec;
         // Ahead of the edge, nothing has moved. Long behind it, it's all over.
-        assert_eq!(height(1., edge), 0.);
+        assert!(near(height(1., edge), 0.));
         assert_eq!(height(1., edge + 20.), 0.);
         assert_eq!(height(1., edge - (RISE + SINK) * per_sec - 1.), 0.);
         let top = edge - RISE * per_sec;
-        assert!((height(1., top) - 1.).abs() < 1e-3);
+        assert!(near(height(1., top), 1.));
         assert!(top > edge - FEATHER);
         assert!(height(1., top + 10.) < 1. && height(1., top - 10.) < 1.);
         assert_eq!(height(-1., 0.), 0.);
 
         // The last letter moves on for a bit after the wipe is done.
-        let after = |secs| Sweep {
-            elapsed: 2. + secs,
-            span: 2.,
+        assert!(sweep(2. + RISE).moving() && height(2. + RISE, 300.) > 0.);
+        assert!(!sweep(2. + RISE + SINK).moving());
+        assert_eq!(height(2. + RISE + SINK, 300.), 0.);
+    }
+    #[test]
+    fn letters_move_as_slowly_as_they_are_sung() {
+        // Half a second for "Hey " and then three letters over 0.6s, at 0.2s each.
+        let path = words([0., 0.5], Some(1.1), 5.);
+        let (hey, you) = (path.passes(0.).1, path.passes(40.).1);
+        assert!(near(hey, 0.5 / 3. / USUAL_PACE) && near(you, 0.2 / USUAL_PACE));
+        // At the top later than usual, and still up when others are back down.
+        assert!(near(path.height(0.5 + RISE * you, 40.), 1.));
+        assert!(path.height(0.5 + RISE + SINK, 40.) > 0.5);
+        // Held for ages, it still comes back down.
+        let held = words([0., 1.], Some(9.), 12.);
+        assert_eq!(held.passes(40.).1, TEMPO.1);
+        // The soft edge is as wide as ever, as it isn't waiting.
+        let (from, to) = held.soft_edge(5.);
+        assert!(near(to - from, FEATHER));
+
+        // So do those of a stretched line, by as much as it's stretched.
+        let tempo = |gap| {
+            let line = line(0., "x".repeat(20));
+            sweep(secs(0.), &line, Some(secs(gap)), USUAL_PACE, true).stops[1].tempo
         };
-        assert!(after(RISE).moving() && after(RISE).height(300., 300.) > 0.);
-        assert!(!after(RISE + SINK).moving());
-        assert_eq!(after(RISE + SINK).height(300., 300.), 0.);
+        let usual = CAP_BASE + 20. * USUAL_PACE;
+        assert!(near(tempo(usual / GAP_FRACTION), 1.));
+        assert!(near(tempo(2. * usual / GAP_FRACTION), 2.));
+        // Not if it's a break.
+        assert!(near(tempo(20.), 1.));
     }
 
     #[test]
@@ -478,25 +738,18 @@ mod tests {
     #[test]
     fn slow_lines_are_stretched_unless_a_break_follows() {
         // 20 letters usually take 1.9s.
-        let span = |gap, fit| sweep(secs(0.), secs(0.), Some(secs(gap)), 20, PACE, fit).span;
-        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-        assert!(near(span(4., false), 1.9));
-        assert!(near(span(4., true), 3.6));
-        assert!(near(span(1.5, true), 1.35));
+        assert!(near(span(Some(4.), 20, false), 1.9));
+        assert!(near(span(Some(4.), 20, true), 3.6));
+        assert!(near(span(Some(1.5), 20, true), 1.35));
         // Over three times as long is a break.
-        assert!(near(span(6.3, true), 5.67));
-        assert!(near(span(6.4, true), 1.9));
+        assert!(near(span(Some(6.3), 20, true), 5.67));
+        assert!(near(span(Some(6.4), 20, true), 1.9));
         // So is over five seconds more, for a long line that usually takes 4.9s.
-        let long = |gap| sweep(secs(0.), secs(0.), Some(secs(gap)), 60, PACE, true).span;
-        assert!(near(long(10.9), 9.81));
-        assert!(near(long(11.2), 4.9));
+        assert!(near(span(Some(10.9), 60, true), 9.81));
+        assert!(near(span(Some(11.2), 60, true), 4.9));
         // Nothing to go by for the last line.
-        assert!(near(
-            sweep(secs(0.), secs(0.), None, 20, PACE, true).span,
-            1.9
-        ));
+        assert!(near(span(None, 20, true), 1.9));
     }
-
     #[test]
     fn rows_of_a_long_lyric_fade_one_at_a_time() {
         let fade = EdgeFade {
@@ -513,8 +766,8 @@ mod tests {
 
     #[test]
     fn bands_light_nothing_at_start_everything_at_end() {
-        assert!(bands(300., 0.).is_empty());
-        let end = bands(300., 1.);
+        assert!(bands((-FEATHER, 0.)).is_empty());
+        let end = bands((300., 300. + FEATHER));
         // Fully lit across the whole text, and every faint band past it.
         assert_eq!(end[0], (0., 300., 1.));
         assert!(end[1..].iter().all(|(from, _, _)| *from >= 300.));
@@ -522,7 +775,7 @@ mod tests {
 
     #[test]
     fn bands_fade_and_tile_without_gaps() {
-        let bs = bands(300., 0.5);
+        let bs = bands((136., 164.));
         for w in bs.windows(2) {
             assert!((w[0].1 - w[1].0).abs() < 1e-3, "gap between {w:?}");
             assert!(w[0].2 > w[1].2, "strength should fall: {w:?}");

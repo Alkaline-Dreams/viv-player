@@ -26,6 +26,8 @@ pub(crate) struct LyricsMatches {
     song: SharedString,
     /// Where its own lyrics are from, if it has any.
     own: Option<String>,
+    /// Those are synced, so only ones that know each word's time are better.
+    words_only: bool,
     /// `None` while they're being looked up.
     found: Option<Result<Vec<Match>, Trouble>>,
 }
@@ -115,6 +117,7 @@ impl MusicPlayer {
             path: path.clone(),
             song: song.into(),
             own: None,
+            words_only: false,
             found: None,
         });
         cx.notify();
@@ -131,17 +134,23 @@ impl MusicPlayer {
                 if let Some(open) = &mut this.lyrics_matches
                     && open.track_id == track_id
                 {
+                    open.words_only = own.as_ref().is_some_and(|own| own.lyrics.is_synced());
                     open.own = own.map(|own| own.describe());
                     cx.notify();
                 }
             })
             .ok();
-            let found = task.await;
+            let mut found = task.await;
             this.update(cx, |this, cx| {
                 if let Some(open) = &mut this.lyrics_matches
                     && open.track_id == track_id
                     && open.found.is_none()
                 {
+                    if open.words_only
+                        && let Ok(found) = &mut found
+                    {
+                        found.retain(|found| found.lyrics.has_words());
+                    }
                     open.found = Some(found);
                     cx.notify();
                 }
@@ -164,7 +173,8 @@ impl MusicPlayer {
         if let Some(Ok(mut found)) = open.found
             && ix < found.len()
         {
-            self.use_found_lyrics(open.track_id, open.path, found.swap_remove(ix), cx);
+            let picked = found.swap_remove(ix);
+            self.use_found_lyrics(open.track_id, open.path, picked, true, cx);
         }
         cx.notify();
     }
@@ -220,7 +230,11 @@ impl MusicPlayer {
         let list = match &open.found {
             None => note("Looking for lyrics…"),
             Some(Err(trouble)) => note(trouble.label()),
-            Some(Ok(found)) if found.is_empty() => note("No lyrics found"),
+            Some(Ok(found)) if found.is_empty() => note(if open.words_only {
+                "No word-synced lyrics found"
+            } else {
+                "No lyrics found"
+            }),
             Some(Ok(found)) => div()
                 .flex()
                 .flex_col()
@@ -230,7 +244,9 @@ impl MusicPlayer {
                         "" => found.artist.clone(),
                         album => format!("{} · {album}", found.artist),
                     };
-                    let state = if found.lyrics.is_synced() {
+                    let state = if found.lyrics.has_words() {
+                        "Word-synced"
+                    } else if found.lyrics.is_synced() {
                         "Synced"
                     } else {
                         "Not synced"
