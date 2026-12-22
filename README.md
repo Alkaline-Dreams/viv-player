@@ -27,6 +27,7 @@
 - Gapless playback and crossfade
 - Volume leveling between songs
 - Synced lyrics from `.lrc` files or tags, with per-song timing
+- Missing lyrics found on [LRCLIB](https://lrclib.net), if you turn it on
 - Full-screen lyrics view
 - Eight GPU-drawn backgrounds colored from the album cover
 - Tag and cover art editing
@@ -55,7 +56,14 @@ Settings, the library and the queue are saved in `%APPDATA%\V.IV Player\`,
 with a backup copy of the settings and library in case a file gets damaged.
 
 Lyrics come from the song's tags, or from a `.lrc` or `.txt` file with the
-same name in the same folder.
+same name in the same folder. For songs with none, or only unsynced ones, "Find
+online" on the lyrics page lists what LRCLIB has to pick from. A setting does it
+for every song you play: "Exact match" fills in missing lyrics, and "First
+result" also takes less certain ones and replaces unsynced lyrics with synced
+ones. Pick the last line of the list to keep a song as it is. What's found is
+kept in the player's own folder, not next to your music.
+It's off by default. A lookup sends the song's title, artist, album and length,
+and the player's name and version. Nothing else goes online.
 
 | Key | Action |
 | --- | --- |
@@ -118,6 +126,7 @@ cargo test
 | `src/tags/` | Reading and writing tags and covers |
 | `src/library.rs`, `src/settings.rs` | Library and settings |
 | `src/storage.rs` | Safe saving and recovery of damaged files |
+| `src/web.rs` | Web requests, for finding lyrics |
 | `assets/` | App icon, interface icons and sounds |
 
 ## License

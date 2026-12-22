@@ -8,7 +8,13 @@ your Music folder; add or remove folders from the sidebar or Settings, or
 drag them into the window.
 
 Lyrics are read from the song's tags, or from a .lrc or .txt file with the
-same name in the same folder.
+same name in the same folder. For songs with none, or only unsynced ones,
+"Find online" on the lyrics page lists what lrclib.net has to pick from. A
+setting does it for every song you play: "Exact match" fills in missing
+lyrics, and "First result" also takes less certain ones and replaces unsynced
+lyrics with synced ones. Pick the last line of the list to keep a song as it
+is. It's off by default. A lookup sends the song's title, artist, album and
+length, and the player's name and version. Nothing else goes online.
 
 
 Keys
@@ -48,6 +54,7 @@ Where things are stored
   queue.json      The queue
   position.json   The playing song and where you were in it
   thumbs-320\     Small cover images
+  lyrics\         Lyrics found online
 
 settings.json and library.json keep a backup copy next to them, used if
 the file is ever damaged. To start fresh, close the player and delete the

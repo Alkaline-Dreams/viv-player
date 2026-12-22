@@ -13,8 +13,8 @@ use crate::{
     library,
     settings::{
         self, Accent, BackgroundStyle, CROSSFADE_MAX, CROSSFADE_STEP, LIQUID_FPS, LIQUID_SPEED_MAX,
-        LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsSize, OFFSET_LIMIT_MS, OFFSET_STEP_MS, PACE_MAX,
-        PACE_MIN, Settings,
+        LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsLookup, LyricsSize, OFFSET_LIMIT_MS,
+        OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
     },
     theme::{BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, TEXT, scaled, with_alpha},
     ui::{
@@ -78,6 +78,7 @@ impl MusicPlayer {
         let old_loudness = loudness(&self.settings);
         let old_crossfade = self.settings.crossfade_secs;
         let old_waveform = self.settings.waveform_seekbar;
+        let old_lookup = self.settings.lyrics_lookup;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -97,6 +98,9 @@ impl MusicPlayer {
         }
         if self.settings.waveform_seekbar && !old_waveform {
             self.ensure_waveform(cx);
+        }
+        if self.settings.lyrics_lookup != old_lookup {
+            self.find_missing_lyrics(cx);
         }
         cx.notify();
     }
@@ -302,6 +306,25 @@ impl MusicPlayer {
                 )
             }));
 
+        let lookups = div()
+            .flex()
+            .gap_1()
+            .children(
+                LyricsLookup::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, lookup)| {
+                        pill(
+                            ("lyrics-lookup", i),
+                            lookup.label(),
+                            lookup == s.lyrics_lookup,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change(|s| s.lyrics_lookup = lookup, cx);
+                        }))
+                    }),
+            );
+
         // ---- moving background ----
         let styles = self.render_dropdown(
             "background-dropdown",
@@ -450,6 +473,11 @@ impl MusicPlayer {
             .child(row("Wipe speed", pace))
             .child(row("Timing offset", offset))
             .child(row("Text size", sizes))
+            .child(row_with_note(
+                "Find missing lyrics online",
+                Some("Sends song details to lrclib.net".to_string()),
+                lookups,
+            ))
             .child(section("Moving background"))
             .child(row("Style", styles))
             .child(row("Show on lyrics page", liquid))

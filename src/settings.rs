@@ -54,6 +54,8 @@ pub struct Settings {
     /// files that run late.
     pub lyrics_offset_ms: i32,
     pub lyrics_size: LyricsSize,
+    /// What to do online when a song has no lyrics.
+    pub lyrics_lookup: LyricsLookup,
 
     // ---- moving background ----
     pub background: BackgroundStyle,
@@ -122,6 +124,7 @@ impl Default for Settings {
             karaoke_pace: PACE_DEFAULT,
             lyrics_offset_ms: 0,
             lyrics_size: LyricsSize::Medium,
+            lyrics_lookup: LyricsLookup::Off,
             background: BackgroundStyle::Liquid,
             liquid: true,
             liquid_speed: 100,
@@ -227,6 +230,31 @@ impl Settings {
             }
         }
         self
+    }
+}
+
+/// Which lyrics to use from online without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LyricsLookup {
+    #[default]
+    Off,
+    /// Only those of the same title, artist and length.
+    Exact,
+    /// Failing that, the first there are. Synced ones also replace a song's own
+    /// lyrics that aren't.
+    First,
+}
+
+impl LyricsLookup {
+    pub const ALL: [LyricsLookup; 3] =
+        [LyricsLookup::Off, LyricsLookup::Exact, LyricsLookup::First];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsLookup::Off => "Off",
+            LyricsLookup::Exact => "Exact match",
+            LyricsLookup::First => "First result",
+        }
     }
 }
 

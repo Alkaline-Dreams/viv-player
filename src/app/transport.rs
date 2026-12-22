@@ -478,6 +478,7 @@ impl MusicPlayer {
                     this.lyrics_anim.reset();
                     this.lyrics_smooth.sync();
                     this.update_lyric_line();
+                    this.find_missing_lyrics(cx);
                     cx.notify();
                 }
             })

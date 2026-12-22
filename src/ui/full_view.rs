@@ -21,7 +21,7 @@ use crate::{
 
 impl MusicPlayer {
     pub(crate) fn render_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let pointer = self.leave_button_opacity();
+        let pointer = self.buttons_opacity();
         div()
             .relative()
             .size_full()

@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    app::{MusicPlayer, ShownSong, state::NavView},
+    app::{MusicPlayer, ShownSong, lyrics::Lookup, state::NavView},
     lyrics::{
         LoadedLyrics, Lyrics, anim,
         sweep::{self, EdgeFade},
@@ -240,36 +240,68 @@ impl MusicPlayer {
     }
 
     /// Where the lyrics are from and the buttons to change them, for the bar
-    /// above the page.
+    /// above the page. They're only there while the pointer moves.
     pub(crate) fn render_lyrics_actions(&self, cx: &mut Context<Self>) -> Div {
         let edit = |label: &'static str| {
             lyrics_button("lyrics-edit-open", label)
                 .text_color(with_alpha(TEXT, 0.85))
                 .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
         };
-        let actions = div().flex().items_center().gap_2();
+        let opacity = self.buttons_opacity();
+        let actions = div().flex().items_center().gap_2().opacity(opacity);
+        let note = |text: String| {
+            div()
+                .min_w_0()
+                .max_w(px(scaled(300.)))
+                .mr_1()
+                .truncate()
+                .text_sm()
+                .text_color(with_alpha(TEXT, 0.6))
+                .child(text)
+        };
         let loaded = self.meta.as_ref().and_then(|meta| meta.lyrics.as_ref());
-        if self.current.is_none() {
+        if self.current.is_none() || opacity == 0. {
             return actions;
         }
         match (loaded, &self.shown_song) {
             (Some(loaded), _) => {
                 let edit = edit("Edit");
                 actions
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(scaled(300.)))
-                            .mr_1()
-                            .truncate()
-                            .text_sm()
-                            .text_color(with_alpha(TEXT, 0.6))
-                            .child(loaded.describe()),
-                    )
+                    .child(note(loaded.describe()))
                     .children(self.render_lyrics_sync_button(cx))
+                    .when(loaded.is_online() || !loaded.lyrics.is_synced(), |d| {
+                        let label = if loaded.is_online() {
+                            "Change"
+                        } else {
+                            "Find online"
+                        };
+                        d.child(
+                            lyrics_button("lyrics-change", label)
+                                .text_color(with_alpha(TEXT, 0.85))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.open_lyrics_matches(cx)),
+                                ),
+                        )
+                    })
                     .child(edit)
             }
-            (None, Some(song)) if !song.has_lyrics => actions.child(edit("Create lyrics")),
+            (None, Some(song)) if !song.has_lyrics => {
+                let lookup = self.current_lookup();
+                let news = lookup.map(|lookup| match lookup {
+                    Lookup::Looking => "Looking for lyrics…",
+                    Lookup::NotFound => "No lyrics found",
+                    Lookup::Failed(trouble) => trouble.label(),
+                });
+                let find = (lookup != Some(Lookup::Looking)).then(|| {
+                    lyrics_button("lyrics-find", "Find online")
+                        .text_color(with_alpha(TEXT, 0.85))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_lyrics_matches(cx)))
+                });
+                actions
+                    .children(news.map(|news| note(news.into())))
+                    .children(find)
+                    .child(edit("Create lyrics"))
+            }
             _ => actions,
         }
     }

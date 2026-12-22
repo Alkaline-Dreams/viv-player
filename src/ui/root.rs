@@ -149,6 +149,7 @@ impl Render for MusicPlayer {
                 if !this.show_settings
                     && this.tag_editor.is_none()
                     && this.crop_editor.is_none()
+                    && this.lyrics_matches.is_none()
                     && this.active_input.is_none()
                 {
                     this.toggle_track_info_current(cx);
@@ -167,6 +168,10 @@ impl Render for MusicPlayer {
                 this.active_input = None;
                 if this.show_credits {
                     this.close_credits(cx);
+                    return;
+                }
+                if this.lyrics_matches.is_some() {
+                    this.close_lyrics_matches(cx);
                     return;
                 }
                 if this.crop_editor.is_some() {
@@ -200,7 +205,10 @@ impl Render for MusicPlayer {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                if this.tag_editor.is_none() && this.crop_editor.is_none() {
+                if this.tag_editor.is_none()
+                    && this.crop_editor.is_none()
+                    && this.lyrics_matches.is_none()
+                {
                     this.toggle_settings(cx);
                 }
             }))
@@ -281,7 +289,7 @@ impl Render for MusicPlayer {
             .child(self.track_drags(cx))
             // Seek hover tracking
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                this.note_pointer(ev.position);
+                this.note_pointer(ev.position, cx);
                 if this.dragging.is_none() {
                     let sb = this.seek_bounds.get();
                     let new_hover = if this.can_seek() && sb.contains(&ev.position) {
@@ -394,6 +402,7 @@ impl Render for MusicPlayer {
             .children(self.render_tag_editor(cx))
             .children(self.render_crop_editor(window, cx))
             .children(self.render_lyrics_editor(cx))
+            .children(self.render_lyrics_matches(cx))
             .children(self.render_settings(cx))
             .children(self.render_credits(cx));
         self.decoded_images.dispatch_pending(cx);

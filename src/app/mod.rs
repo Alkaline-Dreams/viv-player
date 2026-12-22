@@ -169,6 +169,9 @@ pub(crate) struct MusicPlayer {
     /// The per-song lyrics timing panel is open on the Lyrics page.
     pub(crate) lyrics_sync_open: bool,
     pub(crate) lyrics_editor: Option<crate::ui::lyrics_editor::LyricsEditor>,
+    /// The id of the last song looked up online, and how that went.
+    pub(crate) lyrics_lookup: Option<(u64, lyrics::Lookup)>,
+    pub(crate) lyrics_matches: Option<crate::ui::lyrics_matches::LyricsMatches>,
     pub(crate) picking_playlist_icon: Option<usize>,
     /// Images chosen for playlists and artists, loaded and cropped.
     pub(crate) custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
@@ -196,6 +199,9 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_frame: lyrics::LyricsFrame,
     pub(crate) awaiting_lyrics_frame: bool,
     pub(crate) full_view: FullView,
+    /// Where the pointer is, and when it last moved. The buttons over the lyrics
+    /// show for a while after that.
+    pub(crate) pointer: Option<(Point<Pixels>, Instant)>,
     pub(crate) shown_song: Option<ShownSong>,
     /// When the wait for the playing song's lyrics and cover began, if they
     /// aren't ready.
@@ -258,9 +264,6 @@ pub(crate) struct FullView {
     pub(crate) open: bool,
     /// What the window was last told to be.
     pub(crate) window_is_full: bool,
-    /// Where the pointer is, and when it last moved. The way out shows for a
-    /// while after that.
-    pub(crate) pointer: Option<(Point<Pixels>, Instant)>,
 }
 
 /// The song that the Lyrics page and full-screen view show. Trails the playing
@@ -422,6 +425,8 @@ impl MusicPlayer {
             swapping_files: 0,
             lyrics_sync_open: false,
             lyrics_editor: None,
+            lyrics_lookup: None,
+            lyrics_matches: None,
             picking_playlist_icon: None,
             custom_covers: HashMap::new(),
             crop_editor: None,
@@ -440,6 +445,7 @@ impl MusicPlayer {
             lyrics_frame: lyrics::LyricsFrame::default(),
             awaiting_lyrics_frame: false,
             full_view: FullView::default(),
+            pointer: None,
             shown_song: None,
             song_wait: None,
             queue_source: QueueSource::default(),

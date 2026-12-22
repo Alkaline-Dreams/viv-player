@@ -13,6 +13,7 @@ mod storage;
 mod tags;
 mod theme;
 mod ui;
+mod web;
 
 use std::rc::Rc;
 

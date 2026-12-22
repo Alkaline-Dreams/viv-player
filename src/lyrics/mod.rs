@@ -7,18 +7,21 @@
 //!   3. Lyrics tags (ID3 `USLT`, Vorbis `LYRICS`, MP4 `©lyr`, ...), which
 //!      are parsed as LRC because many taggers store timestamped text there
 //!   4. `<track>.txt` next to the audio file
+//!
+//! Lyrics picked from online before replace any of these that aren't synced.
 
 pub mod anim;
 pub mod backdrop;
 #[cfg(windows)]
 mod gpu;
+pub mod online;
 pub mod pace;
 pub mod sweep;
 pub mod sync;
 
 use std::{path::Path, time::Duration};
 
-use lofty::{file::TaggedFile, prelude::*, tag::ItemKey};
+use lofty::{config::ParseOptions, file::TaggedFile, prelude::*, probe::Probe, tag::ItemKey};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricLine {
@@ -55,6 +58,10 @@ pub struct LoadedLyrics {
 }
 
 impl LoadedLyrics {
+    pub fn is_online(&self) -> bool {
+        self.source == online::SOURCE
+    }
+
     /// "song.lrc", or "Embedded, not synced".
     pub fn describe(&self) -> String {
         if self.lyrics.is_synced() {
@@ -123,6 +130,21 @@ pub fn save_lrc(track_path: &Path, lines: &[LyricLine]) -> std::io::Result<std::
 
 /// Find lyrics for `path`. `tagged` is the already-parsed tag data, if any.
 pub fn load(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
+    let own = own(path, tagged);
+    if own.as_ref().is_some_and(|own| own.lyrics.is_synced()) {
+        return own;
+    }
+    online::saved(path).or(own)
+}
+
+/// The lyrics that came with the song, leaving out those from online.
+pub fn read_own(path: &Path) -> Option<LoadedLyrics> {
+    let options = ParseOptions::new().read_properties(false);
+    let tagged = Probe::open(path).and_then(|probe| probe.options(options).read());
+    own(path, tagged.ok().as_ref())
+}
+
+fn own(path: &Path, tagged: Option<&TaggedFile>) -> Option<LoadedLyrics> {
     // Each source is only read if the ones before it didn't yield synced
     // lyrics, so the common case (an .lrc file) stays cheap.
     let sources: [&dyn Fn() -> Option<LoadedLyrics>; 4] = [
@@ -208,7 +230,7 @@ fn embedded_text(tagged: &TaggedFile) -> Option<String> {
 /// Read synchronized lyrics from an MP3's ID3v2 `SYLT` frame.
 fn read_sylt(path: &Path) -> Option<Lyrics> {
     use lofty::{
-        config::{ParseOptions, ParsingMode},
+        config::ParsingMode,
         id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat},
         mpeg::MpegFile,
     };

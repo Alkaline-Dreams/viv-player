@@ -389,6 +389,8 @@ pub struct LibraryStore {
     pub tag_cache: BTreeMap<PathBuf, CachedTags>,
     /// Songs whose lyrics need their own timing.
     pub lyrics_sync: BTreeMap<PathBuf, LyricsSync>,
+    /// Songs that keep their own lyrics, or none, rather than any from online.
+    pub no_lyrics_lookup: BTreeSet<PathBuf>,
     /// Songs given a cover of their own, so they don't share their album's.
     pub own_art: BTreeSet<PathBuf>,
     /// Pictures chosen for artists, by [`artist_key_for`].

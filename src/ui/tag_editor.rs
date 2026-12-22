@@ -172,6 +172,7 @@ impl MusicPlayer {
             || self.tag_editor.is_some()
             || self.crop_editor.is_some()
             || self.lyrics_editor.is_some()
+            || self.lyrics_matches.is_some()
     }
 
     // ---------- opening and closing ----------

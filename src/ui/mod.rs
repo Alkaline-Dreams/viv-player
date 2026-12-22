@@ -12,6 +12,7 @@ pub mod full_view;
 pub mod icons;
 pub mod layers;
 pub mod lyrics_editor;
+pub mod lyrics_matches;
 mod lyrics_sync;
 mod lyrics_view;
 mod main_view;

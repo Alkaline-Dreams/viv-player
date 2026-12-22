@@ -1,14 +1,22 @@
 //! Keeping the lyrics in time with the song.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use gpui::{Context, Pixels, Point, Size, WeakEntity, Window};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
     audio::{engine::AudioEngine, spectrum::BANDS},
-    lyrics::{Lyrics, backdrop::LyricsBackdrop, sweep},
-    settings::{BackgroundStyle, palette},
+    lyrics::{
+        self, LoadedLyrics, Lyrics,
+        backdrop::LyricsBackdrop,
+        online::{self, Match, Trouble, Wanted},
+        sweep,
+    },
+    settings::{BackgroundStyle, LyricsLookup, palette},
 };
 
 pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
@@ -20,24 +28,200 @@ pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
     }
 }
 
-/// It stays for a while after the pointer moves, then fade out.
+/// They stay for a while after the pointer moves, then fade out.
 fn button_opacity(still_for: Duration) -> f32 {
     const STAY: f32 = 2.5;
     const FADE: f32 = 0.4;
     (1. - (still_for.as_secs_f32() - STAY) / FADE).clamp(0., 1.)
 }
 
+/// How looking for a song's lyrics online went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lookup {
+    Looking,
+    NotFound,
+    Failed(Trouble),
+}
+
+/// How long a song has to be the playing one before it's looked up, so that
+/// skipping through songs doesn't ask about each.
+const LOOKUP_DELAY: Duration = Duration::from_secs(1);
+
 /// What the last frame with lyrics was laid out for.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct LyricsFrame {
     view: Size<Pixels>,
     lines: Size<Pixels>,
-    leave_button: f32,
+    buttons: f32,
 }
 
 impl MusicPlayer {
     pub(crate) fn lyrics(&self) -> Option<&Lyrics> {
         self.meta.as_ref()?.lyrics.as_ref().map(|l| &l.lyrics)
+    }
+
+    /// How looking up the playing song went, if that was done.
+    pub(crate) fn current_lookup(&self) -> Option<Lookup> {
+        let track = self.current_track()?;
+        self.lyrics_lookup
+            .filter(|(id, _)| *id == track.id)
+            .map(|(_, lookup)| lookup)
+    }
+
+    /// What to look for online for the playing song, if the user wants that and
+    /// it hasn't got it.
+    fn wanted_lyrics(&self) -> Option<Wanted> {
+        let any = match self.settings.lyrics_lookup {
+            LyricsLookup::Off => return None,
+            LyricsLookup::Exact => false,
+            LyricsLookup::First => true,
+        };
+        let track = self.current_track()?;
+        if self.library_store.no_lyrics_lookup.contains(&track.path) {
+            return None;
+        }
+        match &self.meta.as_ref()?.lyrics {
+            None => Some(Wanted { any, synced: false }),
+            Some(own) if any && !own.lyrics.is_synced() && !own.is_online() => {
+                Some(Wanted { any, synced: true })
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// If the user wants that, look online for lyrics for the playing song.
+    pub(crate) fn find_missing_lyrics(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.current_track() else {
+            return;
+        };
+        let (id, path) = (track.id, track.path.clone());
+        if self.wanted_lyrics().is_none() || self.current_lookup() == Some(Lookup::Looking) {
+            return;
+        }
+        self.lyrics_lookup = Some((id, Lookup::Looking));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOOKUP_DELAY).await;
+            let wanted = this.update(cx, |this, cx| {
+                if this.lyrics_lookup != Some((id, Lookup::Looking)) {
+                    return None;
+                }
+                let current = this.current_track().is_some_and(|t| t.id == id);
+                let wanted = this.wanted_lyrics().filter(|_| current);
+                if wanted.is_none() {
+                    this.lyrics_lookup = None;
+                    cx.notify();
+                }
+                wanted
+            });
+            let Ok(Some(wanted)) = wanted else {
+                return;
+            };
+            let task = cx.background_executor().spawn({
+                let path = path.clone();
+                async move { online::find(&path, wanted) }
+            });
+            let found = task.await;
+            this.update(cx, |this, cx| {
+                // The user may have picked some by now.
+                if this.lyrics_lookup != Some((id, Lookup::Looking)) {
+                    return;
+                }
+                cx.notify();
+                let current = this.current_track().is_some_and(|t| t.id == id);
+                if current && this.wanted_lyrics() != Some(wanted) {
+                    // Or written some, or turned this off.
+                    this.lyrics_lookup = None;
+                    return;
+                }
+                this.lyrics_lookup = match found {
+                    Ok(Some(found)) => {
+                        this.use_found_lyrics(id, path, found, cx);
+                        None
+                    }
+                    Ok(None) => Some((id, Lookup::NotFound)),
+                    Err(trouble) => Some((id, Lookup::Failed(trouble))),
+                };
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Use these lyrics from online for a song from now on.
+    pub(crate) fn use_found_lyrics(
+        &mut self,
+        track_id: u64,
+        path: PathBuf,
+        picked: Match,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library_store.no_lyrics_lookup.remove(&path) {
+            self.mark_library_dirty();
+        }
+        let (lyrics, text) = picked.take();
+        self.show_lyrics(track_id, Some(lyrics), cx);
+        let task = cx
+            .background_executor()
+            .spawn(async move { online::keep(&path, &text) });
+        cx.spawn(async move |this, cx| {
+            let saved = task.await;
+            this.update(cx, |this, cx| this.report_lyrics_save(saved, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Use a song's own lyrics from now on, or none if it has none, and don't
+    /// look for others.
+    pub(crate) fn use_own_lyrics(&mut self, track_id: u64, path: PathBuf, cx: &mut Context<Self>) {
+        if self.library_store.no_lyrics_lookup.insert(path.clone()) {
+            self.mark_library_dirty();
+        }
+        if self.lyrics_lookup.is_some_and(|(id, _)| id == track_id) {
+            self.lyrics_lookup = None;
+        }
+        let task = cx.background_executor().spawn(async move {
+            let removed = online::remove(&path);
+            (removed, lyrics::read_own(&path))
+        });
+        cx.spawn(async move |this, cx| {
+            let (removed, own) = task.await;
+            this.update(cx, |this, cx| {
+                this.show_lyrics(track_id, own, cx);
+                this.report_lyrics_save(removed, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn report_lyrics_save(&mut self, saved: std::io::Result<()>, cx: &mut Context<Self>) {
+        if let Err(err) = saved {
+            self.status = Some(format!("Couldn't save the change: {err}").into());
+            cx.notify();
+        }
+    }
+
+    /// Replace the lyrics of a song, if it's the playing one.
+    fn show_lyrics(&mut self, track_id: u64, lyrics: Option<LoadedLyrics>, cx: &mut Context<Self>) {
+        if self.lyrics_lookup.is_some_and(|(id, _)| id == track_id) {
+            self.lyrics_lookup = None;
+        }
+        if self.current_track().is_some_and(|t| t.id == track_id)
+            && let Some(meta) = &mut self.meta
+        {
+            meta.lyrics = lyrics;
+            self.lyrics_changed();
+        }
+        cx.notify();
+    }
+
+    /// Show the playing song's new lyrics from where it is.
+    fn lyrics_changed(&mut self) {
+        self.lyrics_anim.reset();
+        self.lyrics_smooth.sync();
+        self.update_lyric_line();
     }
 
     /// Lyrics are on screen, as a page or full screen.
@@ -57,7 +241,7 @@ impl MusicPlayer {
 
     pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {
         self.full_view.open = !self.full_view.open;
-        self.full_view.pointer = None;
+        self.pointer = None;
         self.shown_song = None;
         self.song_wait = None;
         self.context_menu = None;
@@ -67,17 +251,22 @@ impl MusicPlayer {
         cx.notify();
     }
 
-    /// Show the button to leave full screen again if the pointer really moved.
-    pub(crate) fn note_pointer(&mut self, at: Point<Pixels>) {
-        if self.full_view.pointer.is_none_or(|(was, _)| was != at) {
-            self.full_view.pointer = Some((at, Instant::now()));
+    /// Show the buttons over the lyrics again if the pointer really moved.
+    pub(crate) fn note_pointer(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.pointer.is_none_or(|(was, _)| was != at) {
+            let hidden = self.buttons_opacity() < 1.;
+            self.pointer = Some((at, Instant::now()));
+            if hidden && self.lyrics_showing() {
+                cx.notify();
+            }
         }
     }
 
-    /// How visible the button to leave full screen is, from 0 to 1.
-    pub(crate) fn leave_button_opacity(&self) -> f32 {
-        match self.full_view.pointer {
-            _ if self.dragging.is_some() => 1.,
+    /// How visible the buttons over the lyrics are, from 0 to 1. On the page
+    /// those are the ones for the lyrics, and in full screen the way out.
+    pub(crate) fn buttons_opacity(&self) -> f32 {
+        match self.pointer {
+            _ if self.dragging.is_some() || self.lyrics_sync_open => 1.,
             Some((_, moved)) => button_opacity(moved.elapsed()),
             None => 0.,
         }
@@ -206,7 +395,7 @@ impl MusicPlayer {
         }
         #[cfg(windows)]
         if self.full_view.open
-            && self.leave_button_opacity() == 0.
+            && self.buttons_opacity() == 0.
             && !self.dialog_open()
             && !self.show_settings
             && window.is_window_active()
@@ -246,11 +435,7 @@ impl MusicPlayer {
         LyricsFrame {
             view: self.lyrics_bg.view_size(),
             lines: self.lyrics_anim.scroll.bounds().size,
-            leave_button: if self.full_view.open {
-                self.leave_button_opacity()
-            } else {
-                0.
-            },
+            buttons: self.buttons_opacity(),
         }
     }
 
@@ -278,7 +463,11 @@ impl MusicPlayer {
                 if background && this.liquid_pacer.due(Instant::now()) {
                     this.redraw_backdrop(cx);
                 }
-                if background || this.is_playing() || this.full_view.open {
+                if background
+                    || this.is_playing()
+                    || this.full_view.open
+                    || this.buttons_opacity() > 0.
+                {
                     this.await_lyrics_frame(window, cx);
                 }
             })
@@ -310,7 +499,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_leave_button_stays_then_fades_out() {
+    fn buttons_stay_then_fade_out() {
         let at = |ms| button_opacity(Duration::from_millis(ms));
         assert_eq!((at(0), at(2400), at(3000)), (1., 1., 0.));
         assert!((0.1..0.9).contains(&at(2700)));
