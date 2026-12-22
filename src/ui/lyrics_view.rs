@@ -3,15 +3,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, ObjectFit, ScrollEvent, SharedString, Stateful, Window, canvas,
-    div, prelude::*, px, relative,
+    AnyElement, App, Bounds, Context, Div, ObjectFit, Pixels, ScrollEvent, SharedString, Stateful,
+    Window, canvas, div, prelude::*, px, relative,
 };
 
 use crate::{
     app::{MusicPlayer, ShownSong, lyrics::Lookup, state::NavView},
     lyrics::{
         LoadedLyrics, Lyrics, anim,
-        sweep::{self, EdgeFade},
+        sweep::{self, EdgeFade, Sweep},
     },
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
@@ -64,25 +64,32 @@ pub(crate) fn lyrics_button(id: &'static str, label: &'static str) -> Stateful<D
         .child(label)
 }
 
-/// A lyric whose rows fade near the edges of the view.
-fn fading_text(text: SharedString, fade: EdgeFade) -> Div {
+/// Takes up the room of `text`, for `paint` to paint it over that.
+fn painted_text(
+    text: SharedString,
+    paint: impl FnOnce(&SharedString, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> Div {
     div()
         .relative()
         .w_full()
-        // Takes up the room; the rows are painted over it.
         .child(div().opacity(0.).child(text.clone()))
         .child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, cx| {
-                    sweep::paint_faded(&text, fade, bounds, window, cx);
-                },
+                move |bounds, _, window, cx| paint(&text, bounds, window, cx),
             )
             .absolute()
             .top_0()
             .left_0()
             .size_full(),
         )
+}
+
+/// A lyric whose rows fade near the edges of the view.
+fn fading_text(text: SharedString, fade: EdgeFade) -> Div {
+    painted_text(text, move |text, bounds, window, cx| {
+        sweep::paint_faded(text, fade, bounds, window, cx);
+    })
 }
 
 const LYRIC_ALPHA_UPCOMING: f32 = 0.40;
@@ -362,7 +369,7 @@ impl MusicPlayer {
                         let emphasis = anim.emphasis(i);
                         let progress = match current {
                             Some(c) if i < c => 1.,
-                            Some(c) if i == c => sweep.unwrap_or(1.),
+                            Some(c) if i == c => sweep.map_or(1., Sweep::progress),
                             _ => 0.,
                         };
                         let lit = lerp(rest, 1.0, emphasis);
@@ -391,26 +398,28 @@ impl MusicPlayer {
                                             with_alpha(TEXT, lerp(unlit, lit, progress)),
                                         ),
                                     )
-                                } else if progress > 0. && progress < 1. && lit > unlit {
-                                    let text: SharedString = line.text.clone().into();
-                                    let colors = (with_alpha(TEXT, unlit), with_alpha(TEXT, lit));
-                                    d.child(
-                                        fading_text(text.clone(), edges).child(
-                                            canvas(
-                                                |_, _, _| {},
-                                                move |bounds, _, window, cx| {
-                                                    sweep::paint_lit(
-                                                        &text, progress, colors, edges, bounds,
-                                                        window, cx,
-                                                    );
-                                                },
-                                            )
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .size_full(),
-                                        ),
-                                    )
+                                } else if emphasis > 0.
+                                    && progress > 0.
+                                    && let Some(sweep) = self.sweep_of(i)
+                                {
+                                    let unlit = with_alpha(TEXT, unlit);
+                                    let lit = (progress < 1.).then(|| with_alpha(TEXT, lit));
+                                    d.child(painted_text(
+                                        line.text.clone().into(),
+                                        move |text, bounds, window, _| {
+                                            // It's another one under the pointer.
+                                            let lit = lit.unwrap_or(window.text_style().color);
+                                            sweep::paint_swept(
+                                                text,
+                                                sweep,
+                                                emphasis,
+                                                (unlit, lit),
+                                                edges,
+                                                bounds,
+                                                window,
+                                            );
+                                        },
+                                    ))
                                 } else {
                                     d.child(fading_text(line.text.clone().into(), edges))
                                 }

@@ -14,7 +14,7 @@ use crate::{
         self, LoadedLyrics, Lyrics,
         backdrop::LyricsBackdrop,
         online::{self, Match, Trouble, Wanted},
-        sweep,
+        sweep::{self, Sweep},
     },
     settings::{BackgroundStyle, LyricsLookup, palette},
 };
@@ -325,7 +325,8 @@ impl MusicPlayer {
         )
     }
 
-    pub(crate) fn current_sweep(&self) -> Option<f32> {
+    /// The wipe of line `ix`, unless it's turned off.
+    pub(crate) fn sweep_of(&self, ix: usize) -> Option<Sweep> {
         let sync = self.lyrics_sync();
         if !sync.karaoke(&self.settings) {
             return None;
@@ -333,17 +334,20 @@ impl MusicPlayer {
         let Some(Lyrics::Synced(lines)) = self.lyrics() else {
             return None;
         };
-        let ix = self.lyrics_anim.current()?;
         let line = lines.get(ix)?;
         let next = lines.get(ix + 1).map(|l| l.time).or(self.duration);
         let chars = line.text.chars().count();
-        Some(sweep::progress(
+        Some(sweep::sweep(
             self.lyrics_position(),
             line.time,
             next,
             chars,
             sync.pace(&self.settings),
         ))
+    }
+
+    pub(crate) fn current_sweep(&self) -> Option<Sweep> {
+        self.sweep_of(self.lyrics_anim.current()?)
     }
 
     /// Move the background on, when it's time for its next frame. Called as
@@ -428,7 +432,7 @@ impl MusicPlayer {
     fn lyrics_moving(&self) -> bool {
         self.lyrics_anim.moving()
             || self.song_wait.is_some()
-            || self.is_playing() && self.current_sweep().is_some_and(|p| p > 0. && p < 1.)
+            || self.is_playing() && self.current_sweep().is_some_and(Sweep::moving)
     }
 
     fn lyrics_frame_now(&self) -> LyricsFrame {

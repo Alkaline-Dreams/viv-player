@@ -1,10 +1,10 @@
 //! The karaoke-style wipe across the current lyric line.
 //!
-//! The line is drawn twice: dim underneath, bright on top. The bright copy
-//! is clipped to a rectangle whose edge moves pixel by pixel through the
-//! text, row after row when the line wraps, so letters light up gradually
-//! rather than one at a time. A few semi-transparent bands just ahead of
-//! the edge make it soft.
+//! An edge moves pixel by pixel through the text, row after row when the line
+//! wraps, so letters light up gradually rather than one at a time. A letter it's
+//! passing is drawn in slices, bright behind the edge and dim ahead of it, with
+//! a few in between to make it soft. Letters rise a little as it reaches them and
+//! sink back behind it. Those ahead of it stay still.
 //!
 //! Timing: LRC files only say when each line starts, so the wipe runs at a
 //! typical singing pace from the line's start, finishing a little before
@@ -14,8 +14,8 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, WrappedLine,
-    point, px, size,
+    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, WrapBoundary,
+    WrappedLine, point, px, size,
 };
 
 use super::anim::edge_opacity;
@@ -31,49 +31,67 @@ const GAP_FRACTION: f32 = 0.9;
 /// Never wipe faster than this, even for lines only a moment apart.
 const MIN_DURATION: f32 = 0.25;
 
-/// How far through its wipe a line is, 0..=1.
+/// How long a letter takes to rise once the edge reaches it, in seconds. Quick
+/// enough to be at the top while the soft edge is still passing.
+const RISE: f32 = 0.12;
+/// How long it then takes to sink back.
+const SINK: f32 = 0.45;
+/// How far it rises, as a fraction of the text size.
+const LIFT: f32 = 0.06;
+
+/// How far along the wipe of a line is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sweep {
+    /// Seconds since the line started. Negative before that.
+    elapsed: f32,
+    /// Seconds the wipe takes.
+    span: f32,
+}
+
+impl Sweep {
+    /// How much of the line is lit, 0..=1.
+    pub fn progress(self) -> f32 {
+        (self.elapsed / self.span).clamp(0., 1.)
+    }
+
+    /// Letters are still being lit or on the move.
+    pub fn moving(self) -> bool {
+        self.elapsed > 0. && self.elapsed < self.span + RISE + SINK
+    }
+
+    /// How high a letter is, 0..=1, if it starts `start` px into a text `total`
+    /// px long.
+    fn height(self, start: f32, total: f32) -> f32 {
+        let since = self.elapsed - self.span * start / (total + FEATHER);
+        let t = if since < RISE {
+            since / RISE
+        } else {
+            1. - (since - RISE) / SINK
+        };
+        let t = t.clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+}
+
+/// The wipe of a line at `pos` in the song.
 ///
 /// `start`: when the line begins. `next`: when the following line begins
 /// (or the track ends), if known. `chars`: letters in the line.
 /// `per_char`: seconds per letter at the pace the user picked.
-pub fn progress(
+pub fn sweep(
     pos: Duration,
     start: Duration,
     next: Option<Duration>,
     chars: usize,
     per_char: f32,
-) -> f32 {
+) -> Sweep {
     let cap = CAP_BASE + chars as f32 * per_char;
     let span = next
         .and_then(|n| n.checked_sub(start))
         .map_or(cap, |gap| (gap.as_secs_f32() * GAP_FRACTION).min(cap))
         .max(MIN_DURATION);
-    let elapsed = pos.saturating_sub(start).as_secs_f32();
-    (elapsed / span).clamp(0., 1.)
-}
-
-/// One piece of a wipe band: on wrapped row `row`, from `x0` to `x1`.
-#[derive(Debug, PartialEq)]
-pub struct Span {
-    pub row: usize,
-    pub x0: f32,
-    pub x1: f32,
-}
-
-/// Map the stretch `from..to` of the text — measured in pixels along the
-/// text as if all its wrapped rows were laid end to end — onto rows.
-pub fn spans(row_widths: &[f32], from: f32, to: f32) -> Vec<Span> {
-    let mut out = Vec::new();
-    let mut offset = 0.;
-    for (row, &width) in row_widths.iter().enumerate() {
-        let x0 = (from - offset).clamp(0., width);
-        let x1 = (to - offset).clamp(0., width);
-        if x1 > x0 {
-            out.push(Span { row, x0, x1 });
-        }
-        offset += width;
-    }
-    out
+    let elapsed = pos.as_secs_f32() - start.as_secs_f32();
+    Sweep { elapsed, span }
 }
 
 /// The bands to paint at wipe `progress` over text `total` px long:
@@ -214,95 +232,138 @@ pub fn paint_faded(
     }
 }
 
-/// Paint the lit part of `text` inside `bounds`, on top of the dim copy
-/// that `paint_faded` already drew there.
+/// Like [`paint_faded`], but as far through its wipe as `sweep` says.
 ///
-/// `unlit`/`lit` are the colours of the dim copy and of fully lit text.
-/// Uses the text style inherited from the enclosing element, so the
-/// shaping (and wrapping) matches the dim copy exactly.
-pub fn paint_lit(
+/// `unlit`/`lit` are the colors ahead of and behind the edge. Letters only
+/// go up to `raise` of the full height.
+pub fn paint_swept(
     text: &SharedString,
-    progress: f32,
+    sweep: Sweep,
+    raise: f32,
     (unlit, lit): (Hsla, Hsla),
     fade: EdgeFade,
     bounds: Bounds<Pixels>,
     window: &mut Window,
-    cx: &mut App,
 ) {
-    if text.is_empty() || progress <= 0. {
-        return;
-    }
     let line_height = window.text_style().line_height_in_pixels(window.rem_size());
-
-    // Measure the wrapped rows once.
-    let Some(layout) = shape(text, lit, bounds.size.width, window) else {
+    let Some(line) = shape(text, lit, bounds.size.width, window) else {
         return;
     };
-    let row_widths = row_widths(&layout);
-    let total: f32 = row_widths.iter().sum();
+    let layout = &line.unwrapped_layout;
+    let total = f32::from(layout.width);
+    let mut bands = bands(total, sweep.progress());
+    let lit_end = bands.last().map_or(0., |(_, to, _)| *to);
+    bands.push((lit_end, f32::INFINITY, 0.));
 
-    for (from, to, strength) in bands(total, progress) {
-        for span in spans(&row_widths, from, to) {
-            // The bright copy is drawn over the dim one, so pick its alpha such
-            // that the two together come out at the wanted brightness.
-            let opacity = fade.row_opacity(bounds.top(), line_height, span.row);
-            let dim = unlit.a * opacity;
-            let target = (unlit.a + (lit.a - unlit.a) * strength) * opacity;
-            let alpha = ((target - dim) / (1. - dim).max(1e-3)).clamp(0., 1.);
-            if alpha <= 0. {
+    let scale = window.scale_factor();
+    let lift = f32::from(layout.font_size) * LIFT * scale * raise;
+    let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+
+    let glyphs: Vec<_> = layout
+        .runs
+        .iter()
+        .enumerate()
+        .flat_map(|(run_ix, run)| {
+            let glyphs = run.glyphs.iter().enumerate();
+            glyphs.map(move |(glyph_ix, glyph)| (run_ix, glyph_ix, run.font_id, glyph))
+        })
+        .collect();
+    let mut wraps = line.wrap_boundaries.iter().peekable();
+    let mut row = 0;
+    let mut row_start = px(0.);
+
+    window.paint_layer(|window| {
+        for (i, &(run_ix, glyph_ix, font_id, glyph)) in glyphs.iter().enumerate() {
+            let starts_row = |b: &&WrapBoundary| b.run_ix == run_ix && b.glyph_ix == glyph_ix;
+            if wraps.next_if(starts_row).is_some() {
+                row += 1;
+                row_start = glyph.position.x;
+            }
+            let opacity = fade.row_opacity(bounds.top(), line_height, row);
+            if opacity <= 0. {
                 continue;
             }
-            // Reuse the line measured above when the alpha matches (the common
-            // case for the solid band once the line is fully highlighted).
-            let shaped;
-            let line = if (alpha - lit.a).abs() < 1e-3 {
-                &layout
-            } else {
-                let Some(l) = shape(text, Hsla { a: alpha, ..lit }, bounds.size.width, window)
-                else {
-                    continue;
-                };
-                shaped = l;
-                &shaped
-            };
-            let clip = Bounds::new(
-                point(
-                    bounds.origin.x + px(span.x0),
-                    bounds.origin.y + line_height * span.row as f32,
-                ),
-                size(px(span.x1 - span.x0), line_height),
+            let start = f32::from(glyph.position.x);
+            let end = glyphs
+                .get(i + 1)
+                .map_or(total, |(.., next)| f32::from(next.position.x))
+                .max(start);
+            let origin = point(
+                bounds.left() + glyph.position.x - row_start,
+                bounds.top() + line_height * row as f32 + baseline + glyph.position.y,
             );
-            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                line.paint(
-                    bounds.origin,
-                    line_height,
-                    TextAlign::Left,
-                    Some(bounds),
-                    window,
-                    cx,
-                )
-                .ok();
-            });
+            let up = lift * sweep.height(start, total);
+            let baseline_y = (f32::from(origin.y) * scale).round();
+            let at = |up: f32| point(origin.x, px((baseline_y - up) / scale));
+            if glyph.is_emoji {
+                window
+                    .paint_emoji(at(up.round()), font_id, glyph.id, layout.font_size)
+                    .ok();
+                continue;
+            }
+            let paint = |window: &mut Window, strength: f32| {
+                let alpha = (unlit.a + (lit.a - unlit.a) * strength) * opacity;
+                let (lower, upper) = between_pixels(alpha, up.fract());
+                for (up, a) in [(up.floor(), lower), (up.floor() + 1., upper)] {
+                    if a > 0. {
+                        let color = Hsla { a, ..lit };
+                        window
+                            .paint_glyph(at(up), font_id, glyph.id, layout.font_size, color)
+                            .ok();
+                    }
+                }
+            };
+
+            // Most letters are in one band as a whole.
+            let whole = bands
+                .iter()
+                .find(|(from, to, _)| start >= *from && end <= *to);
+            if let Some(&(_, _, strength)) = whole {
+                paint(window, strength);
+                continue;
+            }
+            // Slices meet at whole pixels, or they would overlap there. The outer
+            // ones have room for letters that lean out of their space.
+            let slice_x = |x: f32| {
+                let x = f32::from(bounds.left() - row_start) + x.clamp(start, end);
+                px((x * scale).round() / scale)
+            };
+            for &(from, to, strength) in &bands {
+                if to <= start || from >= end {
+                    continue;
+                }
+                let left = slice_x(from) - if from <= start { line_height } else { px(0.) };
+                let right = slice_x(to) + if to >= end { line_height } else { px(0.) };
+                if right <= left {
+                    continue;
+                }
+                let clip = Bounds::new(
+                    point(left, origin.y - line_height * 2.),
+                    size(right - left, line_height * 4.),
+                );
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    paint(window, strength);
+                });
+            }
         }
-    }
+    });
 }
 
-/// Width of each wrapped row of a shaped line, in pixels.
-fn row_widths(line: &WrappedLine) -> Vec<f32> {
-    let layout = &line.unwrapped_layout;
-    // Each wrap boundary is the glyph that starts the next row.
-    let ends = line
-        .wrap_boundaries
-        .iter()
-        .map(|b| layout.runs[b.run_ix].glyphs[b.glyph_ix].index)
-        .chain([line.len()]);
-    let mut start = 0;
-    ends.map(|end| {
-        let width = layout.x_for_index(end) - layout.x_for_index(start);
-        start = end;
-        f32::from(width).max(0.)
-    })
-    .collect()
+/// Letters can only be drawn at whole pixels, so one that's `part` of the way
+/// from a pixel to the one above is drawn at both. These are the alphas for the
+/// lower and the upper copy that make it look like one of `alpha`.
+fn between_pixels(alpha: f32, part: f32) -> (f32, f32) {
+    if part <= 0. {
+        (alpha, 0.)
+    } else if alpha < 0.99 {
+        // Where they overlap, they add up to exactly `alpha`.
+        let upper = alpha * part;
+        ((alpha - upper) / (1. - upper), upper)
+    } else {
+        // One of them has to be opaque for that.
+        let part = part * 2.;
+        (alpha * (2. - part).min(1.), alpha * part.min(1.))
+    }
 }
 
 #[cfg(test)]
@@ -313,6 +374,58 @@ mod tests {
 
     fn secs(s: f32) -> Duration {
         Duration::from_secs_f32(s)
+    }
+
+    fn progress(
+        pos: Duration,
+        start: Duration,
+        next: Option<Duration>,
+        chars: usize,
+        pace: f32,
+    ) -> f32 {
+        sweep(pos, start, next, chars, pace).progress()
+    }
+
+    #[test]
+    fn letters_rise_at_the_edge_and_sink_behind_it() {
+        let height = |elapsed, start| Sweep { elapsed, span: 2. }.height(start, 300.);
+        let per_sec = (300. + FEATHER) / 2.;
+        let edge = per_sec;
+        // Ahead of the edge, nothing has moved. Long behind it, it's all over.
+        assert_eq!(height(1., edge), 0.);
+        assert_eq!(height(1., edge + 20.), 0.);
+        assert_eq!(height(1., edge - (RISE + SINK) * per_sec - 1.), 0.);
+        let top = edge - RISE * per_sec;
+        assert!((height(1., top) - 1.).abs() < 1e-3);
+        assert!(top > edge - FEATHER);
+        assert!(height(1., top + 10.) < 1. && height(1., top - 10.) < 1.);
+        assert_eq!(height(-1., 0.), 0.);
+
+        // The last letter moves on for a bit after the wipe is done.
+        let after = |secs| Sweep {
+            elapsed: 2. + secs,
+            span: 2.,
+        };
+        assert!(after(RISE).moving() && after(RISE).height(300., 300.) > 0.);
+        assert!(!after(RISE + SINK).moving());
+        assert_eq!(after(RISE + SINK).height(300., 300.), 0.);
+    }
+
+    #[test]
+    fn a_letter_between_pixels_keeps_its_brightness() {
+        for alpha in [0.24, 0.6, 0.95, 1.] {
+            assert_eq!(between_pixels(alpha, 0.), (alpha, 0.));
+            for part in [0.1, 0.5, 0.9] {
+                let (lower, upper) = between_pixels(alpha, part);
+                let both = upper + lower * (1. - upper);
+                assert!((both - alpha).abs() < 1e-3, "{alpha} {part}: {both}");
+            }
+            let (lower, upper) = between_pixels(alpha, 0.9999);
+            assert!(
+                lower < 0.01 && (upper - alpha).abs() < 0.01,
+                "{lower} {upper}"
+            );
+        }
     }
 
     #[test]
@@ -358,40 +471,6 @@ mod tests {
         assert_eq!(row(1), edge_opacity(530., 570., 600., 56.));
         assert_eq!(fade.row_opacity(px(630.), px(40.), 1), 0.);
         assert!(fade.row_opacity(px(630.), px(40.), 0) > 0.);
-    }
-
-    #[test]
-    fn spans_follow_wrapped_rows() {
-        let rows = [100., 80., 50.];
-        assert_eq!(
-            spans(&rows, 0., 60.),
-            vec![Span {
-                row: 0,
-                x0: 0.,
-                x1: 60.
-            }]
-        );
-        // Crossing from the first row onto the second.
-        assert_eq!(
-            spans(&rows, 90., 120.),
-            vec![
-                Span {
-                    row: 0,
-                    x0: 90.,
-                    x1: 100.
-                },
-                Span {
-                    row: 1,
-                    x0: 0.,
-                    x1: 20.
-                }
-            ]
-        );
-        // Everything.
-        assert_eq!(spans(&rows, 0., 1000.).len(), 3);
-        // Before the start or past the end: nothing.
-        assert!(spans(&rows, -50., 0.).is_empty());
-        assert!(spans(&rows, 230., 300.).is_empty());
     }
 
     #[test]
