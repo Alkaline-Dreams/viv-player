@@ -323,3 +323,26 @@ impl AudioEngine {
         self.playing.borrow().levels.set_gain(gain);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plays_apple_lossless() {
+        // A quarter of a second of a 440 Hz tone, from ffmpeg.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio/testdata/alac.m4a");
+        let song = open_song(Path::new(path)).unwrap();
+        assert_eq!(
+            (song.sample_rate().get(), song.channels().get()),
+            (44_100, 1)
+        );
+        let samples: Vec<f32> = song.collect();
+        assert_eq!(samples.len(), 11_025);
+        let crossings = samples
+            .windows(2)
+            .filter(|pair| pair[0] < 0. && pair[1] >= 0.)
+            .count();
+        assert!((108..=111).contains(&crossings), "{crossings}");
+    }
+}

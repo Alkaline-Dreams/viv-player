@@ -28,7 +28,12 @@ use image::{
     metadata::Orientation,
 };
 use lofty::{
-    config::ParseOptions, file::FileType, picture::PictureType, prelude::*, probe::Probe,
+    config::ParseOptions,
+    file::FileType,
+    mp4::{Mp4Codec, Mp4File},
+    picture::PictureType,
+    prelude::*,
+    probe::Probe,
     tag::ItemKey,
 };
 
@@ -253,11 +258,25 @@ pub fn current_cover(path: &Path) -> Option<Arc<Image>> {
         .or_else(|| cover_art(&std::fs::read(folder_cover_path(path)?).ok()?))
 }
 
+/// Blocking: MP4 files can have different kinds of audio in them.
+fn mp4_codec_label(path: &Path) -> &'static str {
+    let options = ParseOptions::new().read_cover_art(false);
+    let codec = std::fs::File::open(path)
+        .ok()
+        .and_then(|mut file| Mp4File::read_from(&mut file, options).ok())
+        .and_then(|file| file.properties().codec());
+    match codec {
+        Some(Mp4Codec::ALAC) => "ALAC (Lossless)",
+        Some(Mp4Codec::AAC) => "AAC",
+        _ => "MP4 Audio",
+    }
+}
+
 fn codec_label(ft: FileType, path: &Path) -> String {
     match ft {
         FileType::Flac => "FLAC (Lossless)".into(),
         FileType::Mpeg => "MP3 (MPEG Audio)".into(),
-        FileType::Mp4 => "AAC / MP4 Audio".into(),
+        FileType::Mp4 => mp4_codec_label(path).into(),
         FileType::Aac => "AAC (ADTS)".into(),
         FileType::Vorbis => "Ogg Vorbis".into(),
         FileType::Opus => "Opus".into(),
@@ -932,6 +951,12 @@ mod tests {
         config::WriteOptions,
         tag::{Tag, TagType},
     };
+
+    #[test]
+    fn names_the_codec_in_an_mp4() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio/testdata/alac.m4a");
+        assert_eq!(mp4_codec_label(Path::new(path)), "ALAC (Lossless)");
+    }
 
     /// One second of 8kHz mono silence as a minimal WAV file.
     fn silent_wav() -> Vec<u8> {

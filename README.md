@@ -33,7 +33,7 @@
 - Tag and cover art editing
 - Your own pictures for artists
 - Media keys and Windows media controls
-- MP3, FLAC, AAC/M4A, Ogg Vorbis and WAV
+- MP3, FLAC, AAC, ALAC, Ogg Vorbis and WAV
 
 ## Screenshots
 
