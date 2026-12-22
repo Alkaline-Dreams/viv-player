@@ -10,7 +10,7 @@ use gpui::{
 use crate::{
     app::{MusicPlayer, ShownSong, lyrics::Lookup, state::NavView},
     lyrics::{
-        LoadedLyrics, Lyrics, anim,
+        LoadedLyrics, Lyrics, anim, swap,
         sweep::{self, EdgeFade, Sweep},
     },
     tags::metadata::LARGE_COVER_PX,
@@ -221,6 +221,7 @@ impl MusicPlayer {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .opacity(self.leaving_opacity() * self.line_entering(0))
                     .child(self.render_now_playing(song, window))
                     .into_any_element(),
                 // Only for a moment, so a message would just flash by.
@@ -335,6 +336,18 @@ impl MusicPlayer {
             height: height.min(f32::from(view.size.height) * MAX_FADE),
         };
 
+        let leaving = self.leaving_opacity();
+        // Each line comes in on its own. What's around it stays put, as the lines'
+        // places say how far to scroll.
+        let entering = |ix: usize, text_size: f32, line: Div| {
+            let entering = self.line_entering(ix);
+            if entering >= 1. {
+                return line;
+            }
+            let drift = px((swap::drift(entering) * text_size).round());
+            line.top(drift).opacity(entering)
+        };
+
         let list = div()
             .id("lyrics")
             .size_full()
@@ -357,7 +370,7 @@ impl MusicPlayer {
                 let lyric_size = (self.settings.lyrics_size.px() * ui_scale() * zoom).round();
                 let edges = edges(lyric_size * SYNCED_FADE);
 
-                list.when(!anim.placed(), |d| d.opacity(0.))
+                list.opacity(if anim.placed() { leaving } else { 0. })
                     .pt(view_h * anim::ANCHOR)
                     .pb(view_h * (1. - anim::ANCHOR))
                     .children(lines.iter().enumerate().map(|(i, line)| {
@@ -376,6 +389,7 @@ impl MusicPlayer {
                         let unlit = lerp(rest, LYRIC_ALPHA_UNSUNG, emphasis);
                         let base = if progress >= 1. { lit } else { unlit };
                         let time = line.time;
+                        let entering = |text: Div| entering(i, lyric_size, text);
 
                         div()
                             .id(("lyric", i))
@@ -404,7 +418,7 @@ impl MusicPlayer {
                                 {
                                     let unlit = with_alpha(TEXT, unlit);
                                     let lit = (progress < 1.).then(|| with_alpha(TEXT, lit));
-                                    d.child(painted_text(
+                                    d.child(entering(painted_text(
                                         line.text.clone().into(),
                                         move |text, bounds, window, _| {
                                             // It's another one under the pointer.
@@ -419,9 +433,9 @@ impl MusicPlayer {
                                                 window,
                                             );
                                         },
-                                    ))
+                                    )))
                                 } else {
-                                    d.child(fading_text(line.text.clone().into(), edges))
+                                    d.child(entering(fading_text(line.text.clone().into(), edges)))
                                 }
                             })
                             .on_click(
@@ -432,7 +446,8 @@ impl MusicPlayer {
             Lyrics::Plain(lines) => {
                 let plain_size = (self.settings.lyrics_size.plain_px() * ui_scale() * zoom).round();
                 let edges = edges(plain_size * PLAIN_FADE);
-                list.py(px(edges.height))
+                list.opacity(leaving)
+                    .py(px(edges.height))
                     .children(lines.iter().enumerate().map(|(i, line)| {
                         div()
                             .id(("lyric", i))
@@ -441,13 +456,17 @@ impl MusicPlayer {
                             .line_height(relative(1.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(with_alpha(TEXT, 0.85))
-                            .child(fading_text(
-                                if line.is_empty() {
-                                    " ".into()
-                                } else {
-                                    line.clone().into()
-                                },
-                                edges,
+                            .child(entering(
+                                i,
+                                plain_size,
+                                fading_text(
+                                    if line.is_empty() {
+                                        " ".into()
+                                    } else {
+                                        line.clone().into()
+                                    },
+                                    edges,
+                                ),
                             ))
                     }))
             }

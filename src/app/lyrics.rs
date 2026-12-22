@@ -14,6 +14,7 @@ use crate::{
         self, Detail, LoadedLyrics, Lyrics,
         backdrop::LyricsBackdrop,
         online::{self, Match, Trouble, Wanted},
+        swap::{self, Swap},
         sweep::{self, Sweep},
     },
     settings::{BackgroundStyle, LyricsLookup, palette},
@@ -233,7 +234,10 @@ impl MusicPlayer {
                     this.show_lyrics(track_id, own, cx);
                 }
                 this.report_lyrics_save(removed, cx);
-                this.find_missing_lyrics(cx);
+                match &mut this.lyrics_swap {
+                    Some(swap) => swap.then_find = true,
+                    None => this.find_missing_lyrics(cx),
+                }
                 cx.notify();
             })
             .ok();
@@ -248,18 +252,84 @@ impl MusicPlayer {
         }
     }
 
-    /// Replace the lyrics of a song, if it's the playing one.
+    /// Replace the lyrics of a song, if it's the playing one. If they're on
+    /// screen, that's a [`swap`].
     fn show_lyrics(&mut self, track_id: u64, lyrics: Option<LoadedLyrics>, cx: &mut Context<Self>) {
         if self.lyrics_lookup.is_some_and(|(id, _)| id == track_id) {
             self.lyrics_lookup = None;
         }
-        if self.current_track().is_some_and(|t| t.id == track_id)
+        cx.notify();
+        if self.current_track().is_none_or(|t| t.id != track_id) {
+            return;
+        }
+        let Some(meta) = &mut self.meta else {
+            return;
+        };
+        let text = |loaded: &Option<LoadedLyrics>| loaded.as_ref().map(|l| l.lyrics.clone());
+        let same = text(&meta.lyrics) == text(&lyrics);
+        if same || !self.lyrics_showing() {
+            self.lyrics_swap = None;
+            if let Some(meta) = &mut self.meta {
+                meta.lyrics = lyrics;
+            }
+            if !same {
+                self.lyrics_changed();
+            }
+            return;
+        }
+        // Full screen has nothing in their place if there are none.
+        let nothing_there = self.full_view.open && self.lyrics().is_none();
+        self.lyrics_swap = Some(Swap {
+            track_id,
+            next: lyrics,
+            started: Instant::now(),
+            then_find: false,
+        });
+        if nothing_there {
+            self.finish_lyrics_swap(cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(swap::LEAVE).await;
+            this.update(cx, Self::finish_lyrics_swap).ok();
+        })
+        .detach();
+    }
+
+    /// What was on screen is gone, so bring in the new lyrics.
+    fn finish_lyrics_swap(&mut self, cx: &mut Context<Self>) {
+        let Some(swap) = self.lyrics_swap.take() else {
+            return;
+        };
+        if self.current_track().is_some_and(|t| t.id == swap.track_id)
             && let Some(meta) = &mut self.meta
         {
-            meta.lyrics = lyrics;
+            meta.lyrics = swap.next;
             self.lyrics_changed();
+            let from = self.lyrics_anim.current().unwrap_or(0);
+            self.lyrics_entered = self.lyrics_showing().then(|| (Instant::now(), from));
+            if swap.then_find {
+                self.find_missing_lyrics(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// How visible the lyrics, or what's in their place, are while they're about
+    /// to be replaced.
+    pub(crate) fn leaving_opacity(&self) -> f32 {
+        let playing = self.current_track().map(|t| t.id);
+        self.lyrics_swap
+            .as_ref()
+            .filter(|swap| Some(swap.track_id) == playing)
+            .map_or(1., |swap| swap::leaving(swap.started.elapsed()))
+    }
+
+    /// How far line `ix` has come in, 0..=1.
+    pub(crate) fn line_entering(&self, ix: usize) -> f32 {
+        self.lyrics_entered.map_or(1., |(at, from)| {
+            swap::entering(at.elapsed(), ix.abs_diff(from))
+        })
     }
 
     /// Show the playing song's new lyrics from where it is.
@@ -438,6 +508,12 @@ impl MusicPlayer {
         if self.is_playing() {
             self.update_lyric_line();
         }
+        if self
+            .lyrics_entered
+            .is_some_and(|(at, _)| swap::entered(at.elapsed()))
+        {
+            self.lyrics_entered = None;
+        }
         if self.lyrics_anim.step() {
             self.lyrics_smooth.sync();
         }
@@ -476,6 +552,8 @@ impl MusicPlayer {
     fn lyrics_moving(&self) -> bool {
         self.lyrics_anim.moving()
             || self.song_wait.is_some()
+            || self.lyrics_swap.is_some()
+            || self.lyrics_entered.is_some()
             || self.is_playing() && self.current_sweep().is_some_and(|sweep| sweep.moving())
     }
 

@@ -17,6 +17,7 @@ pub mod backdrop;
 mod gpu;
 pub mod online;
 pub mod pace;
+pub mod swap;
 pub mod sweep;
 pub mod sync;
 mod words;
