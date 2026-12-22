@@ -98,16 +98,19 @@ impl Credit {
 }
 
 impl MusicPlayer {
-    /// Whether the playing song's bars can be drawn over the window: nothing
-    /// is open that could cover them.
+    /// Whether the playing song's bars can be drawn over the window.
     pub(crate) fn bars_can_float(&self) -> bool {
-        !(self.dialog_open()
+        !self.full_view.open && !self.page_covered()
+    }
+
+    /// Something is open that could be in front of what's on the page.
+    pub(crate) fn page_covered(&self) -> bool {
+        self.dialog_open()
             || self.show_settings
             || self.context_menu.is_some()
             || self.open_dropdown.is_some()
             || self.drag.is_some()
             || self.external_drag_over
-            || self.full_view.open)
     }
 
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {

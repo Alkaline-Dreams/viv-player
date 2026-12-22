@@ -44,6 +44,9 @@ pub(crate) enum Lookup {
     Failed(Trouble),
 }
 
+/// Time between frames of the wipe. Its edge is soft, so more wouldn't show.
+const WIPE_INTERVAL: Duration = Duration::from_micros(16_667);
+
 /// How long a song has to be the playing one before it's looked up, so that
 /// skipping through songs doesn't ask about each.
 const LOOKUP_DELAY: Duration = Duration::from_secs(1);
@@ -493,12 +496,24 @@ impl MusicPlayer {
         }
     }
 
-    /// Have the background drawn again, without the rest of the window.
-    fn redraw_backdrop(&self, cx: &mut Context<Self>) {
-        match self.backdrop_layer.as_ref().and_then(WeakEntity::upgrade) {
-            Some(layer) => layer.update(cx, |_, cx| cx.notify()),
-            None => cx.notify(),
-        }
+    /// The line being sung is drawn over the window, apart from the others. Not
+    /// while something could be in front of it, or while the lyrics come and go.
+    pub(crate) fn wipe_floats(&self) -> bool {
+        !self.page_covered()
+            && !self.lyrics_sync_open
+            && self.lyrics_swap.is_none()
+            && self.lyrics_entered.is_none()
+            && self.lyrics_anim.placed()
+            && matches!(
+                (self.lyrics(), self.lyrics_anim.current()),
+                (Some(Lyrics::Synced(lines)), Some(ix))
+                    if lines.get(ix).is_some_and(|line| !line.text.is_empty())
+            )
+    }
+
+    /// The line being sung looks different in every frame.
+    fn wipe_moving(&self) -> bool {
+        self.is_playing() && self.current_sweep().is_some_and(|sweep| sweep.moving())
     }
 
     pub(crate) fn step_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -554,7 +569,7 @@ impl MusicPlayer {
             || self.song_wait.is_some()
             || self.lyrics_swap.is_some()
             || self.lyrics_entered.is_some()
-            || self.is_playing() && self.current_sweep().is_some_and(|sweep| sweep.moving())
+            || self.wipe_moving() && !self.wipe_floats()
     }
 
     fn lyrics_frame_now(&self) -> LyricsFrame {
@@ -586,8 +601,22 @@ impl MusicPlayer {
                     cx.notify();
                     return;
                 }
-                if background && this.liquid_pacer.due(Instant::now()) {
-                    this.redraw_backdrop(cx);
+                let now = Instant::now();
+                let wipe = this.wipe_moving();
+                let wipe_due = wipe && this.wipe_pacer.due(now);
+                // Unless it's the quicker one, the background waits for the
+                // wipe, so that one frame does for both.
+                let slower = this
+                    .settings
+                    .liquid_interval()
+                    .is_some_and(|interval| interval >= WIPE_INTERVAL);
+                let together = !wipe || wipe_due || !slower;
+                if background && together && this.liquid_pacer.due(now) {
+                    redraw(this.backdrop_layer.as_ref(), cx);
+                }
+                if wipe_due {
+                    this.wipe_pacer.drew(now, Some(WIPE_INTERVAL));
+                    redraw(this.wipe_layer.as_ref(), cx);
                 }
                 if background
                     || this.is_playing()
@@ -617,6 +646,14 @@ impl MusicPlayer {
         }
         self.update_lyric_line();
         cx.notify();
+    }
+}
+
+/// Have one of the window's layers drawn again, without the rest.
+fn redraw<T: 'static>(layer: Option<&WeakEntity<T>>, cx: &mut Context<MusicPlayer>) {
+    match layer.and_then(WeakEntity::upgrade) {
+        Some(layer) => layer.update(cx, |_, cx| cx.notify()),
+        None => cx.notify(),
     }
 }
 

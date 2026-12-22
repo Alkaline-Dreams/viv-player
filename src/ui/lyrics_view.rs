@@ -18,6 +18,7 @@ use crate::{
     ui::{
         decoded_images::{large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
+        lyrics_wipe::WipedLine,
         topbar::TOPBAR_HEIGHT,
     },
 };
@@ -417,14 +418,34 @@ impl MusicPlayer {
                                     && let Some(sweep) = self.sweep_of(i)
                                 {
                                     let unlit = with_alpha(TEXT, unlit);
+                                    if current == Some(i) && self.wipe_floats() {
+                                        let layer = self.wiped_line.clone();
+                                        let colors = (unlit, with_alpha(TEXT, lit));
+                                        return d.child(painted_text(
+                                            line.text.clone().into(),
+                                            move |text, bounds, window, _| {
+                                                *layer.borrow_mut() = Some(WipedLine {
+                                                    ix: i,
+                                                    text: text.clone(),
+                                                    style: window.text_style(),
+                                                    bounds,
+                                                    fade: edges,
+                                                    emphasis,
+                                                    colors,
+                                                });
+                                            },
+                                        ));
+                                    }
                                     let lit = (progress < 1.).then(|| with_alpha(TEXT, lit));
                                     d.child(entering(painted_text(
                                         line.text.clone().into(),
                                         move |text, bounds, window, _| {
+                                            let style = window.text_style();
                                             // It's another one under the pointer.
-                                            let lit = lit.unwrap_or(window.text_style().color);
+                                            let lit = lit.unwrap_or(style.color);
                                             sweep::paint_swept(
                                                 text,
+                                                &style,
                                                 &sweep,
                                                 emphasis,
                                                 (unlit, lit),

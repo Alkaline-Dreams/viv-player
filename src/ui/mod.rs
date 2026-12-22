@@ -15,6 +15,7 @@ pub mod lyrics_editor;
 pub mod lyrics_matches;
 mod lyrics_sync;
 mod lyrics_view;
+pub mod lyrics_wipe;
 mod main_view;
 mod player_bar;
 pub mod playing_bars;

@@ -18,8 +18,8 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, WrapBoundary,
-    WrappedLine, point, px, size,
+    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, TextStyle, Window,
+    WrapBoundary, WrappedLine, point, px, size,
 };
 
 use super::{LyricLine, anim::edge_opacity};
@@ -304,18 +304,18 @@ impl EdgeFade {
     }
 }
 
-/// Shape `text` in the inherited style, wrapped to `width`.
+/// Shape `text` in this style, wrapped to `width`.
 fn shape(
     text: &SharedString,
+    style: &TextStyle,
     color: Hsla,
     width: Pixels,
     window: &mut Window,
 ) -> Option<WrappedLine> {
-    let style = window.text_style();
     let font_size = style.font_size.to_pixels(window.rem_size());
     let run = TextRun {
         color,
-        ..style.to_run(text.len())
+        ..style.clone().to_run(text.len())
     };
     window
         .text_system()
@@ -354,7 +354,7 @@ pub fn paint_faded(
         return;
     }
     if all_opaque {
-        let Some(line) = shape(text, style.color, bounds.size.width, window) else {
+        let Some(line) = shape(text, &style, style.color, bounds.size.width, window) else {
             return;
         };
         line.paint(
@@ -375,6 +375,7 @@ pub fn paint_faded(
         }
         let Some(line) = shape(
             text,
+            &style,
             style.color.opacity(opacity),
             bounds.size.width,
             window,
@@ -403,12 +404,14 @@ pub fn paint_faded(
     }
 }
 
-/// Like [`paint_faded`], but as far through its wipe as `sweep` says.
+/// Like [`paint_faded`], but in `style` and as far through its wipe as `sweep` says.
 ///
 /// `unlit`/`lit` are the colors ahead of and behind the edge. Letters only
 /// go up to `raise` of the full height.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_swept(
     text: &SharedString,
+    style: &TextStyle,
     sweep: &Sweep,
     raise: f32,
     (unlit, lit): (Hsla, Hsla),
@@ -416,8 +419,8 @@ pub fn paint_swept(
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let line_height = window.text_style().line_height_in_pixels(window.rem_size());
-    let Some(line) = shape(text, lit, bounds.size.width, window) else {
+    let line_height = style.line_height_in_pixels(window.rem_size());
+    let Some(line) = shape(text, style, lit, bounds.size.width, window) else {
         return;
     };
     let layout = &line.unwrapped_layout;

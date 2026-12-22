@@ -98,6 +98,8 @@ impl Render for MusicPlayer {
         // The song list says again where the playing song's bars are, if it
         // shows them.
         *self.playing_bars.borrow_mut() = Default::default();
+        // And the lyrics where the one being sung is.
+        *self.wiped_line.borrow_mut() = None;
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
         }
