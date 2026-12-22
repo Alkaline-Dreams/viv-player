@@ -22,10 +22,11 @@ impl Render for BackdropLayer {
         self.player
             .update(cx, |player, _| {
                 player.step_backdrop(window);
-                if !player.lyrics_showing() {
-                    return div().into_any_element();
+                if player.lyrics_showing() {
+                    player.lyrics_bg.render()
+                } else {
+                    player.lyrics_bg.render_idle()
                 }
-                player.lyrics_bg.render()
             })
             .unwrap_or_else(|_| div().into_any_element())
     }

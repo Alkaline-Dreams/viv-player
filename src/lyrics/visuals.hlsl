@@ -183,7 +183,7 @@ float3 lanterns(float2 p) {
 }
 
 // Clouds of glowing dust, which shines where its part of the music is loud. The
-// stars are drawn over it at full size: see `paint_stars` in backdrop.rs.
+// stars are drawn over it at full size: see `add_stars`.
 float3 nebula(float2 p) {
     float2 q = p * 1.7 + 3;
     float2 bend = float2(clouds(q + hand(0) * 0.25), clouds(q + 5.2 + hand(1) * 0.25));
@@ -340,7 +340,7 @@ float3 look(int style, float2 at) {
     float2 p = (at / pixels - 0.5) * float2(aspect, 1);
     float3 light = to_linear(night.xyz);
     if (style == 0) {
-        return encode(to_linear(liquid(p, at)));
+        return add_orbs(encode(to_linear(liquid(p, at))), p);
     } else if (style == 1) {
         light = tame(aurora(p));
     } else if (style == 2) {
@@ -367,22 +367,93 @@ float4 pixel(float4 at : SV_Position) : SV_Target {
     return float4(color, 1);
 }
 
-// What `pixel` drew, for `finish`.
+// What `pixel` drew, for `window`.
 Texture2D<float4> drawn : register(t0);
+SamplerState blended : register(s0);
 
-// The image is shown stretched, which blurs it. Sharpen it first by about as
-// much, so it looks drawn at full size, minus the finest detail.
-float4 finish(float4 at : SV_Position) : SV_Target {
-    int2 i = int2(at.xy);
-    int2 last = int2(pixels) - 1;
-    float3 color = drawn.Load(int3(i, 0)).rgb;
-    float3 across = drawn.Load(int3(max(i - int2(1, 0), 0), 0)).rgb
-        + drawn.Load(int3(min(i + int2(1, 0), last), 0)).rgb;
-    float3 down = drawn.Load(int3(max(i - int2(0, 1), 0), 0)).rgb
-        + drawn.Load(int3(min(i + int2(0, 1), last), 0)).rgb;
-    float2 amount = clamp(0.11 * (stretch - 1), 0, 0.3);
-    color = saturate(color + amount.x * (2 * color - across) + amount.y * (2 * color - down));
+// The image at `at` of its pixels, enlarged along a smooth curve through them
+// instead of straight lines, which looks blurred.
+float3 enlarged(float2 at) {
+    static const float CRISP = 0.6;
+    float2 middle = floor(at - 0.5) + 0.5;
+    float2 f = at - middle;
+    float2 w0 = CRISP * f * (f * (2 - f) - 1);
+    float2 w1 = 1 + f * f * ((CRISP - 3) + (2 - CRISP) * f);
+    float2 w3 = CRISP * f * f * (f - 1);
+    float2 w2 = 1 - w0 - w1 - w3;
+    // The two in the middle are read at once, by where the light between them
+    // falls.
+    float2 inner = w1 + w2;
+    float2 a = (middle - 1) / pixels;
+    float2 b = (middle + w2 / inner) / pixels;
+    float2 c = (middle + 2) / pixels;
+    float3 sum =
+        (drawn.SampleLevel(blended, float2(a.x, a.y), 0).rgb * w0.x
+            + drawn.SampleLevel(blended, float2(b.x, a.y), 0).rgb * inner.x
+            + drawn.SampleLevel(blended, float2(c.x, a.y), 0).rgb * w3.x) * w0.y
+        + (drawn.SampleLevel(blended, float2(a.x, b.y), 0).rgb * w0.x
+            + drawn.SampleLevel(blended, float2(b.x, b.y), 0).rgb * inner.x
+            + drawn.SampleLevel(blended, float2(c.x, b.y), 0).rgb * w3.x) * inner.y
+        + (drawn.SampleLevel(blended, float2(a.x, c.y), 0).rgb * w0.x
+            + drawn.SampleLevel(blended, float2(b.x, c.y), 0).rgb * inner.x
+            + drawn.SampleLevel(blended, float2(c.x, c.y), 0).rgb * w3.x) * w3.y;
+    return saturate(sum);
+}
+
+float chance(int2 cell, int salt) {
+    return hash(cell + salt * int2(131, 57));
+}
+
+// Stars behind the nebula's dust, one in most cells of a grid, as sharp as the
+// window can show. `seen` is how much of them to show.
+float3 add_stars(float3 color, float2 uv, float seen) {
+    static const int2 CELLS = int2(29, 17);
+    float treble = bands[BANDS - 1].x;
+    int2 first = (int2)floor(uv * CELLS - 0.5);
+    float cell_side = min(extent.x / CELLS.x, extent.y / CELLS.y) / scale;
+    for (int n = 0; n < 4; n++) {
+        int2 cell = first + int2(n % 2, n / 2);
+        if (any(cell < 0) || any(cell >= CELLS) || chance(cell, 0) > 0.77) {
+            continue;
+        }
+        float2 star = (cell + float2(chance(cell, 1), chance(cell, 2))) / CELLS;
+        float far = length((uv - star) * extent) / scale;
+        float big = pow(chance(cell, 3), 9);
+        float wide = 1.3 + 1.7 * big;
+        // Only a few have a glow around them.
+        float blur = min(5 + 4 * treble, 0.2 * cell_side);
+        if (far > (big > 0.35 ? 3 * blur + 2 : 3)) {
+            continue;
+        }
+        // It hides where there's dust in front of it.
+        float3 dust = drawn.SampleLevel(blended, star, 0).rgb;
+        float clear = 1 - smoothstep(0.094, 0.369, max(dust.r, max(dust.g, dust.b)));
+        float twinkle = 0.75 + 0.25 * sin(seconds * (1.1 + 2 * chance(cell, 4)) + chance(cell, 5) * 40);
+        float bright = saturate((0.25 + 0.55 * chance(cell, 6) + 0.6 * big)
+            * (0.75 + 0.5 * treble) * twinkle * clear * seen);
+        float3 tint = chance(cell, 7) < 0.5 ? float3(0.875, 0.910, 1) : float3(1, 0.945, 0.878);
+        if (big > 0.35) {
+            color = lerp(color, tint, bright * 0.45 * blurred_disc(far, wide + 1, blur));
+        }
+        color = lerp(color, tint, bright * saturate(0.5 + (0.5 * wide - far) * scale));
+    }
+    return color;
+}
+
+// How much of one background there is, part way through a change or not.
+float share(int of) {
+    return (style == of ? style_mix : 0) + (style_from == of ? 1 - style_mix : 0);
+}
+
+// The image on the window, at the window's own size.
+float4 window(float4 at : SV_Position) : SV_Target {
+    float2 uv = (at.xy - origin) / extent;
+    float3 color = enlarged(uv * pixels);
+    float seen = share(4);
+    if (seen > 0) {
+        color = add_stars(color, uv, seen);
+    }
     // Speckle by less than one step, so slow blends don't show bands.
     float speckle = frac(52.9829189 * frac(dot(floor(at.xy), float2(0.06711056, 0.00583715))));
-    return float4(color + (speckle - 0.5) / 255, 1);
+    return float4(color + (speckle - 0.5) / 255, opacity);
 }

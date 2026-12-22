@@ -8,14 +8,14 @@ shared, changed and sold, as long as their notices are kept.
 
 | Library | What it does here | License |
 | --- | --- | --- |
-| [GPUI](https://github.com/zed-industries/gpui) (`gpui`, `gpui_platform`) | The window, layout, text and GPU drawing | Apache-2.0 |
+| [GPUI](https://github.com/zed-industries/gpui) (`gpui`, `gpui_platform`) | The window, layout, text and GPU drawing. Changed here to also run the shaders of the lyrics and the moving backgrounds | Apache-2.0 |
 | [rodio](https://github.com/RustAudio/rodio) | Playing audio, mixing and the output device | MIT OR Apache-2.0 |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) (through rodio) | Decoding MP3, FLAC, AAC, ALAC, Ogg Vorbis and WAV | MPL-2.0 |
 | [cpal](https://github.com/RustAudio/cpal) (through rodio) | Talking to Windows' audio devices | Apache-2.0 |
 | [Lofty](https://github.com/Serial-ATA/lofty-rs) | Reading and writing tags and cover art | MIT OR Apache-2.0 |
 | [ebur128](https://github.com/sdroege/ebur128) | Measuring how loud songs are, to even out volume | MIT |
 | [image](https://github.com/image-rs/image) | Decoding and resizing cover art and playlist images | MIT OR Apache-2.0 |
-| [windows-rs](https://github.com/microsoft/windows-rs) | Media keys, the Windows media controls, and Direct3D 11 for the moving backgrounds | MIT OR Apache-2.0 |
+| [windows-rs](https://github.com/microsoft/windows-rs) | Media keys, the Windows media controls, and compiling the shaders of the lyrics and the moving backgrounds | MIT OR Apache-2.0 |
 | [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | Saving settings and the library | MIT OR Apache-2.0 |
 | [anyhow](https://github.com/dtolnay/anyhow) | Error messages | MIT OR Apache-2.0 |
 | [raw-window-handle](https://github.com/rust-windowing/raw-window-handle) | Reaching the window for the media controls | MIT OR Apache-2.0 OR Zlib |
@@ -39,6 +39,13 @@ The MPL-2.0 applies per file: it only asks that changes to Symphonia's own
 files are shared under the MPL-2.0 too. V.IV Player uses Symphonia unchanged,
 from crates.io, and its source is available at the link above, which meets
 the license for both this source code and the built `.exe`.
+
+## Lyrics shader
+
+Three short functions in `src/lyrics/wipe.hlsl`, which make the letters look like
+the rest of the text, are adapted from
+[Windows Terminal](https://github.com/microsoft/terminal): Copyright (c) Microsoft
+Corporation. MIT License.
 
 ## Icons
 

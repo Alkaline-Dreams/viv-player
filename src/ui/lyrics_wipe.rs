@@ -1,5 +1,5 @@
-//! The lyric being sung. It moves in every frame, so it's drawn over the rest of
-//! the window in a view of its own: the rest is reused as it was last drawn. See
+//! The lyric being sung, drawn over the rest of the window in a view of its own.
+//! Once painted, the graphics card moves it through its wipe by itself. See
 //! [`super::layers`].
 
 use std::{cell::RefCell, rc::Rc};
@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::{
     app::MusicPlayer,
-    lyrics::sweep::{self, EdgeFade},
+    lyrics::sweep::{self, EdgeFade, Swept},
 };
 
 /// The line to draw and where. The lyrics fill this in as they're drawn; it's
@@ -27,6 +27,8 @@ pub(crate) struct WipedLine {
     pub(crate) emphasis: f32,
     /// Its colors before and after the wipe.
     pub(crate) colors: (Hsla, Hsla),
+    /// Once it's painted.
+    pub(crate) swept: Option<Swept>,
 }
 
 pub(crate) type SharedLine = Rc<RefCell<Option<WipedLine>>>;
@@ -51,8 +53,8 @@ impl Render for WipeLayer {
             |_, _, _| {},
             // The player has been drawn by now, so the line is where it belongs.
             move |_, (), window, cx| {
-                let line = line.borrow();
-                let Some(line) = line.as_ref() else {
+                let mut line = line.borrow_mut();
+                let Some(line) = line.as_mut() else {
                     return;
                 };
                 let sweep = player
@@ -64,7 +66,7 @@ impl Render for WipeLayer {
                 let clip = ContentMask {
                     bounds: line.fade.view,
                 };
-                window.with_content_mask(Some(clip), |window| {
+                line.swept = window.with_content_mask(Some(clip), |window| {
                     sweep::paint_swept(
                         &line.text,
                         &line.style,
@@ -74,7 +76,7 @@ impl Render for WipeLayer {
                         line.fade,
                         line.bounds,
                         window,
-                    );
+                    )
                 });
             },
         )

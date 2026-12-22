@@ -45,7 +45,7 @@ pub(crate) enum Lookup {
 }
 
 /// Time between frames of the wipe. Its edge is soft, so more wouldn't show.
-const WIPE_INTERVAL: Duration = Duration::from_micros(16_667);
+const WIPE_INTERVAL: Duration = Duration::from_nanos(16_666_666);
 
 /// How long a song has to be the playing one before it's looked up, so that
 /// skipping through songs doesn't ask about each.
@@ -467,14 +467,11 @@ impl MusicPlayer {
         self.sweep_of(self.lyrics_anim.current()?)
     }
 
-    /// Move the background on, when it's time for its next frame. Called as
-    /// it's drawn, under the rest of the window, which needn't be drawn again
-    /// for it.
-    pub(crate) fn step_backdrop(&mut self, window: &mut Window) {
+    /// Move the background on, when it's time for its next frame. The rest of the
+    /// window needn't be drawn again for it.
+    pub(crate) fn step_backdrop(&mut self, window: &Window) {
         if !self.lyrics_showing() {
-            if let Some(image) = self.lyrics_bg.pause() {
-                let _ = window.drop_image(image);
-            }
+            self.lyrics_bg.pause();
             return;
         }
         self.lyrics_bg.sync_accent_fallback(palette().accent);
@@ -489,10 +486,8 @@ impl MusicPlayer {
             let style = self.settings.background;
             let bands = self.music_levels(liquid && style != BackgroundStyle::Liquid);
             self.lyrics_bg.set_scene(style, bands);
-            let scale = window.scale_factor();
-            if let Some(retired) = self.lyrics_bg.step(self.is_playing(), scale) {
-                let _ = window.drop_image(retired);
-            }
+            self.lyrics_bg
+                .step(self.is_playing(), window.scale_factor());
         }
     }
 
@@ -509,6 +504,23 @@ impl MusicPlayer {
                 (Some(Lyrics::Synced(lines)), Some(ix))
                     if lines.get(ix).is_some_and(|line| !line.text.is_empty())
             )
+    }
+
+    /// Move the wipe on without drawing anything again. Returns whether that's
+    /// possible.
+    fn step_wipe(&self) -> bool {
+        let line = self.wiped_line.borrow();
+        let Some((line, swept)) = line.as_ref().and_then(|l| Some((l, l.swept.as_ref()?))) else {
+            return false;
+        };
+        if self.lyrics_anim.current() != Some(line.ix) || !self.wipe_floats() {
+            return false;
+        }
+        let sweep = self.sweep_of(line.ix);
+        if let Some(sweep) = &sweep {
+            swept.move_to(sweep);
+        }
+        sweep.is_some()
     }
 
     /// The line being sung looks different in every frame.
@@ -612,11 +624,20 @@ impl MusicPlayer {
                     .is_some_and(|interval| interval >= WIPE_INTERVAL);
                 let together = !wipe || wipe_due || !slower;
                 if background && together && this.liquid_pacer.due(now) {
-                    redraw(this.backdrop_layer.as_ref(), cx);
+                    if this.lyrics_bg.in_shader() {
+                        this.step_backdrop(window);
+                        window.present_again();
+                    } else {
+                        redraw(this.backdrop_layer.as_ref(), cx);
+                    }
                 }
                 if wipe_due {
                     this.wipe_pacer.drew(now, Some(WIPE_INTERVAL));
-                    redraw(this.wipe_layer.as_ref(), cx);
+                    if this.step_wipe() {
+                        window.present_again();
+                    } else {
+                        redraw(this.wipe_layer.as_ref(), cx);
+                    }
                 }
                 if background
                     || this.is_playing()

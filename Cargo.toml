@@ -18,7 +18,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.157"
 
-# Media keys, the media flyout and the lyrics background. Same versions GPUI already uses.
+# Media keys and the media flyout. Same versions GPUI already uses.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows = { version = "0.62", features = [
@@ -26,8 +26,6 @@ windows = { version = "0.62", features = [
     "Media",
     "Storage_Streams",
     "Win32_Foundation",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dxgi_Common",
     "Win32_Networking_WinHttp",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -46,6 +44,14 @@ serde_json = "1.0.157"
 # Compiles the lyrics background's shader, so the app doesn't have to.
 [target.'cfg(windows)'.build-dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Direct3D_Fxc"] }
+
+# Tests draw the lyrics background without a window.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }
 
 [lints.clippy]
 dbg_macro = "warn"
@@ -69,6 +75,8 @@ strip = true
 
 [profile.release.package."*"]
 codegen-units = 16
+# As it is for downloaded ones. GPUI comes from a folder, and is slower with it.
+incremental = false
 
 [profile.dist]
 # What package.ps1 gives to others: slow to build, but smaller and a bit faster.
@@ -79,3 +87,25 @@ incremental = false
 
 [profile.dist.package."*"]
 codegen-units = 1
+
+# GPUI 0.3.0 with one addition: it can run shaders of ours, for the lyrics
+# and their background. All of its crates have to come from the same place.
+[patch.crates-io]
+gpui = { path = "../gpui-viv/crates/gpui" }
+gpui-macros = { path = "../gpui-viv/crates/gpui_macros" }
+gpui_derive_refineable = { path = "../gpui-viv/crates/refineable/derive_refineable" }
+gpui_http_client = { path = "../gpui-viv/crates/http_client" }
+gpui_platform = { path = "../gpui-viv/crates/gpui_platform" }
+gpui_platform_apple = { path = "../gpui-viv/crates/gpui_platform_apple" }
+gpui_platform_ios = { path = "../gpui-viv/crates/gpui_platform_ios" }
+gpui_platform_linux = { path = "../gpui-viv/crates/gpui_platform_linux" }
+gpui_platform_macos = { path = "../gpui-viv/crates/gpui_platform_macos" }
+gpui_platform_web = { path = "../gpui-viv/crates/gpui_platform_web" }
+gpui_platform_windows = { path = "../gpui-viv/crates/gpui_platform_windows" }
+gpui_refineable = { path = "../gpui-viv/crates/refineable" }
+gpui_renderer_d3d11 = { path = "../gpui-viv/crates/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "../gpui-viv/crates/gpui_renderer_wgpu" }
+gpui_scheduler = { path = "../gpui-viv/crates/gpui_scheduler" }
+gpui_shared_string = { path = "../gpui-viv/crates/gpui_shared_string" }
+gpui_sum_tree = { path = "../gpui-viv/crates/sum_tree" }
+gpui_util = { path = "../gpui-viv/crates/gpui_util" }

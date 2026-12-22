@@ -1,36 +1,31 @@
-//! Draws the moving background of the Lyrics view on the graphics card.
+//! The shaders that draw the moving background of the Lyrics view, and what
+//! they're told.
 //!
-//! GPUI has no way to run a shader of our own, so this has its own small
-//! Direct3D device: it draws into an image no one sees and copies that back.
-//! The shaders are compiled along with the app, by build.rs.
+//! GPUI runs them itself, in two steps: `image` draws the background, often
+//! smaller than the view, and `window` enlarges that and adds what has to be
+//! sharp. They are compiled along with the app, by build.rs.
 
-use anyhow::{Context as _, Result};
-use image::RgbaImage;
-use windows::Win32::{
-    Foundation::HMODULE,
-    Graphics::{
-        Direct3D::{
-            D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-        },
-        Direct3D11::*,
-        Dxgi::Common::{
-            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_SAMPLE_DESC,
-        },
-    },
+use gpui::{ShaderSurface, ShaderSurfaceProgram};
+
+use super::backdrop::{
+    LIGHTS, Lab, Motion, ORBS, RIPPLES, SHEEN, SOFTNESS, SPOTS, Scene, night, orbs,
 };
-
-use super::backdrop::{LIGHTS, Lab, Motion, RIPPLES, SOFTNESS, SPOTS, Scene, night};
 use crate::audio::spectrum::BANDS;
 
-/// swirl.hlsl and visuals.hlsl, compiled. `PIXEL` draws the background, and
-/// `FINISH` sharpens it into the image that is copied back.
-const VERTEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vertex.cso"));
-const PIXEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixel.cso"));
-const FINISH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/finish.cso"));
+/// swirl.hlsl and visuals.hlsl, compiled.
+const PROGRAM: ShaderSurfaceProgram = ShaderSurfaceProgram {
+    vertex: include_bytes!(concat!(env!("OUT_DIR"), "/vertex.cso")),
+    image: include_bytes!(concat!(env!("OUT_DIR"), "/pixel.cso")),
+    window: include_bytes!(concat!(env!("OUT_DIR"), "/window.cso")),
+};
 
-/// What the shader is told for each image. Matches `Params` in swirl.hlsl.
+pub(super) fn surface() -> ShaderSurface {
+    ShaderSurface::new(PROGRAM)
+}
+
+/// What the shaders are told for each frame. Matches `Params` in swirl.hlsl.
 #[repr(C)]
-struct Params {
+pub(super) struct Params {
     spots: [[f32; 4]; SPOTS],
     glows: [[f32; 4]; SPOTS],
     places: [[f32; 4]; SPOTS],
@@ -47,188 +42,24 @@ struct Params {
     pixels: [f32; 2],
     style_from: i32,
     style: i32,
-    stretch: [f32; 2],
+    seconds: f32,
+    scale: f32,
     unused: [f32; 2],
+    orbs: [[f32; 4]; ORBS],
+    orb_colors: [[f32; 4]; ORBS],
 }
 
-pub struct GpuSwirl {
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
-    params: ID3D11Buffer,
-    pixel: ID3D11PixelShader,
-    finish: ID3D11PixelShader,
-    target: Option<Target>,
-}
-
-/// What the shaders draw into, and a copy the processor can read.
-struct Target {
-    /// The background, before it is sharpened. Finer than 8 bits, so that
-    /// sharpening doesn't bring out steps, yet no bigger.
-    first: ID3D11RenderTargetView,
-    first_read: ID3D11ShaderResourceView,
-    last: ID3D11RenderTargetView,
-    drawn: ID3D11Texture2D,
-    readable: ID3D11Texture2D,
-    width: u32,
-    height: u32,
-}
-
-impl GpuSwirl {
-    /// Takes a moment, so call this off the main thread.
-    pub fn new() -> Result<Self> {
-        Self::with_driver(D3D_DRIVER_TYPE_HARDWARE)
-    }
-
-    fn with_driver(driver: D3D_DRIVER_TYPE) -> Result<Self> {
-        let (mut device, mut context) = (None, None);
-        // SAFETY: plain Direct3D calls. The pointers are to locals that
-        // outlive each call, and everything stays on this one thread.
-        unsafe {
-            D3D11CreateDevice(
-                None,
-                driver,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_SINGLETHREADED,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let device: ID3D11Device = device.context("no graphics device")?;
-            let context: ID3D11DeviceContext = context.context("no graphics device")?;
-
-            let (mut vertex, mut pixel, mut finish) = (None, None, None);
-            device.CreateVertexShader(VERTEX, None, Some(&mut vertex))?;
-            device.CreatePixelShader(PIXEL, None, Some(&mut pixel))?;
-            device.CreatePixelShader(FINISH, None, Some(&mut finish))?;
-
-            let mut params = None;
-            let desc = D3D11_BUFFER_DESC {
-                ByteWidth: size_of::<Params>() as u32,
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                ..Default::default()
-            };
-            device.CreateBuffer(&desc, None, Some(&mut params))?;
-            let params: ID3D11Buffer = params.context("no buffer")?;
-
-            // Nothing else uses this device, so it can all stay set.
-            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.VSSetShader(vertex.as_ref(), None);
-            context.PSSetConstantBuffers(0, Some(&[Some(params.clone())]));
-
-            Ok(Self {
-                device,
-                context,
-                params,
-                pixel: pixel.context("no shader")?,
-                finish: finish.context("no shader")?,
-                target: None,
-            })
-        }
-    }
-
-    /// Free the images it draws into, keeping the device ready for more.
-    pub fn rest(&mut self) {
-        self.target = None;
-        // SAFETY: unbinds any lingering pipeline references and flushes deferred frees.
-        unsafe {
-            self.context.OMSetRenderTargets(None, None);
-            self.context.Flush();
-        }
-    }
-
-    /// Make the images to draw into, and draw there from now on.
-    fn make_target(&self, (width, height): (u32, u32)) -> Result<Target> {
-        // SAFETY: as in `with_driver`.
-        unsafe {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                // What GPUI wants, so the copy can go straight to it.
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
-                ..Default::default()
-            };
-            let mut target = None;
-            self.device
-                .CreateTexture2D(&desc, None, Some(&mut target))?;
-            let drawn: ID3D11Texture2D = target.context("no image")?;
-            let desc = D3D11_TEXTURE2D_DESC {
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                ..desc
-            };
-            let mut readable = None;
-            self.device
-                .CreateTexture2D(&desc, None, Some(&mut readable))?;
-            let readable = readable.context("no image")?;
-
-            let mut last = None;
-            self.device
-                .CreateRenderTargetView(&drawn, None, Some(&mut last))?;
-
-            let desc = D3D11_TEXTURE2D_DESC {
-                Format: DXGI_FORMAT_R10G10B10A2_UNORM,
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-                CPUAccessFlags: 0,
-                ..desc
-            };
-            let mut first = None;
-            self.device.CreateTexture2D(&desc, None, Some(&mut first))?;
-            let first: ID3D11Texture2D = first.context("no image")?;
-            let (mut first_view, mut first_read) = (None, None);
-            self.device
-                .CreateRenderTargetView(&first, None, Some(&mut first_view))?;
-            self.device
-                .CreateShaderResourceView(&first, None, Some(&mut first_read))?;
-
-            self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
-                Width: width as f32,
-                Height: height as f32,
-                MaxDepth: 1.,
-                ..Default::default()
-            }]));
-            Ok(Target {
-                first: first_view.context("no image")?,
-                first_read: first_read.context("no image")?,
-                last: last.context("no image")?,
-                drawn,
-                readable,
-                width,
-                height,
-            })
-        }
-    }
-
-    /// Draw one image and wait for it. The pixels are blue first, for GPUI.
-    /// `sheen` is how strongly the liquid catches the light, from 0.
-    pub fn draw(
-        &mut self,
-        size: (u32, u32),
+impl Params {
+    /// For an image of `pixels`.
+    pub(super) fn new(
+        (width, height): (u32, u32),
         spots: &[Lab; SPOTS],
         motion: &Motion,
         scene: &Scene,
-        sheen: f32,
-    ) -> Result<RgbaImage> {
-        let target = match self.target.take() {
-            Some(target) if (target.width, target.height) == size => target,
-            // The old images are freed before the new ones are made.
-            _ => self.make_target(size)?,
-        };
-        let target = self.target.insert(target);
+    ) -> Self {
         let dark = night(spots);
-        let params = Params {
+        let (orbs, orb_colors) = orbs(spots, scene);
+        Self {
             spots: spots.map(|c| [c.l, c.a, c.b, 0.]),
             glows: spots.map(glow_linear),
             places: motion.places.map(|(x, y)| [x, y, 0., 0.]),
@@ -240,57 +71,26 @@ impl GpuSwirl {
             night: [dark.l, dark.a, dark.b, 0.],
             aspect: motion.aspect,
             softness: SOFTNESS,
-            sheen,
+            sheen: SHEEN,
             style_mix: scene.mix,
-            pixels: [target.width as f32, target.height as f32],
+            pixels: [width as f32, height as f32],
             style_from: scene.from.map_or(-1, |style| style as i32),
             style: scene.style as i32,
-            stretch: scene.stretch,
+            seconds: scene.seconds,
+            scale: scene.scale,
             unused: [0.; 2],
-        };
-        let row = target.width as usize * 4;
-        let total = row * target.height as usize;
-        let mut pixels = Vec::with_capacity(total);
-        // SAFETY: `params` is as big as the buffer it fills. While mapped, the
-        // image has `height` rows, `RowPitch` apart, of at least `row` bytes.
-        unsafe {
-            let source = (&raw const params).cast();
-            self.context
-                .UpdateSubresource(&self.params, 0, None, source, 0, 0);
-            // Draw the background, then sharpen it into the image to copy.
-            let context = &self.context;
-            context.OMSetRenderTargets(Some(&[Some(target.first.clone())]), None);
-            context.PSSetShader(&self.pixel, None);
-            context.Draw(3, 0);
-            context.OMSetRenderTargets(Some(&[Some(target.last.clone())]), None);
-            context.PSSetShaderResources(0, Some(&[Some(target.first_read.clone())]));
-            context.PSSetShader(&self.finish, None);
-            context.Draw(3, 0);
-            // It can't be read from while it's drawn into next time, and
-            // unbinding the RTV lets `rest()` / resize free GPU memory at once.
-            context.PSSetShaderResources(0, Some(&[None]));
-            context.OMSetRenderTargets(None, None);
-            self.context.CopyResource(&target.readable, &target.drawn);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context
-                .Map(&target.readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            if mapped.RowPitch as usize == row {
-                pixels.extend_from_slice(std::slice::from_raw_parts(
-                    mapped.pData.cast::<u8>(),
-                    total,
-                ));
-            } else {
-                for y in 0..target.height as usize {
-                    let from = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
-                    pixels.extend_from_slice(std::slice::from_raw_parts(from, row));
-                }
-            }
-            self.context.Unmap(&target.readable, 0);
+            orbs,
+            orb_colors,
         }
-        RgbaImage::from_raw(target.width, target.height, pixels).context("wrong image size")
+    }
+
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        // Shaders take whole rows of four numbers, so there are no gaps.
+        const { assert!(size_of::<Params>().is_multiple_of(16) && align_of::<Params>() == 4) };
+        // SAFETY: it's all numbers of 4 bytes, one right after the other.
+        unsafe { std::slice::from_raw_parts((&raw const *self).cast(), size_of::<Self>()) }
     }
 }
-
 /// Precompute a cover spot's linear RGB light color (matches `glow()` in HLSL)
 /// once per frame on CPU instead of hundreds of times per pixel in the shader.
 fn glow_linear(lab: Lab) -> [f32; 4] {
@@ -314,49 +114,321 @@ fn glow_linear(lab: Lab) -> [f32; 4] {
 }
 
 #[cfg(test)]
-mod tests {
-    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+pub(super) mod tests {
+    use image::RgbaImage;
+    use windows::Win32::{
+        Foundation::HMODULE,
+        Graphics::{
+            Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST},
+            Direct3D11::*,
+            Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC},
+        },
+    };
 
     use super::{super::backdrop::*, *};
     use crate::settings::BackgroundStyle;
 
     const LIQUID: Scene = Scene::only(BackgroundStyle::Liquid, [0.; BANDS]);
+    const SMALL: (u32, u32) = (128, 80);
+
+    /// Draws what GPUI would, with Windows' own software driver, so this runs on
+    /// any computer.
+    pub(in crate::lyrics) struct Easel {
+        pub(in crate::lyrics) device: ID3D11Device,
+        pub(in crate::lyrics) context: ID3D11DeviceContext,
+        image: Option<ID3D11PixelShader>,
+        window: Option<ID3D11PixelShader>,
+    }
+
+    impl Easel {
+        pub(in crate::lyrics) fn new() -> Self {
+            let (mut device, mut context) = (None, None);
+            // SAFETY: plain Direct3D calls here and below. The pointers are to
+            // locals that outlive each call.
+            unsafe {
+                D3D11CreateDevice(
+                    None,
+                    D3D_DRIVER_TYPE_WARP,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_FLAG(0),
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )
+                .unwrap();
+            }
+            let (device, context): (ID3D11Device, ID3D11DeviceContext) =
+                (device.unwrap(), context.unwrap());
+            let (mut vertex, mut image, mut window) = (None, None, None);
+            let mut sampler = None;
+            let smooth = D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                MaxLOD: D3D11_FLOAT32_MAX,
+                ComparisonFunc: D3D11_COMPARISON_ALWAYS,
+                ..Default::default()
+            };
+            unsafe {
+                device
+                    .CreateVertexShader(PROGRAM.vertex, None, Some(&mut vertex))
+                    .unwrap();
+                device
+                    .CreatePixelShader(PROGRAM.image, None, Some(&mut image))
+                    .unwrap();
+                device
+                    .CreatePixelShader(PROGRAM.window, None, Some(&mut window))
+                    .unwrap();
+                device
+                    .CreateSamplerState(&smooth, Some(&mut sampler))
+                    .unwrap();
+                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                context.VSSetShader(vertex.as_ref(), None);
+                context.PSSetSamplers(0, Some(&[sampler]));
+            }
+            Self {
+                device,
+                context,
+                image,
+                window,
+            }
+        }
+
+        pub(in crate::lyrics) fn constants(&self, bytes: &[u8]) -> Option<ID3D11Buffer> {
+            let desc = D3D11_BUFFER_DESC {
+                ByteWidth: bytes.len() as u32,
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                ..Default::default()
+            };
+            let mut buffer = None;
+            unsafe {
+                self.device
+                    .CreateBuffer(&desc, None, Some(&mut buffer))
+                    .unwrap();
+                let source = bytes.as_ptr().cast();
+                self.context
+                    .UpdateSubresource(buffer.as_ref().unwrap(), 0, None, source, 0, 0);
+            }
+            buffer
+        }
+
+        /// Runs one of the pixel shaders, over `from` if there is one.
+        fn run(
+            &self,
+            shader: &Option<ID3D11PixelShader>,
+            params: &Params,
+            (width, height): (u32, u32),
+            from: Option<&ID3D11Texture2D>,
+        ) -> ID3D11Texture2D {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            };
+            let placement: Vec<u8> = [0., 0., width as f32, height as f32, 1., 0., 0., 0.]
+                .iter()
+                .flat_map(|v: &f32| v.to_ne_bytes())
+                .collect();
+            let (device, context) = (&self.device, &self.context);
+            let (mut texture, mut target, mut read) = (None, None, None);
+            unsafe {
+                device
+                    .CreateTexture2D(&desc, None, Some(&mut texture))
+                    .unwrap();
+                let texture: ID3D11Texture2D = texture.unwrap();
+                device
+                    .CreateRenderTargetView(&texture, None, Some(&mut target))
+                    .unwrap();
+                if let Some(from) = from {
+                    device
+                        .CreateShaderResourceView(from, None, Some(&mut read))
+                        .unwrap();
+                }
+                context.PSSetShader(shader.as_ref(), None);
+                let buffers = [params.as_bytes(), &placement].map(|bytes| self.constants(bytes));
+                context.PSSetConstantBuffers(0, Some(&buffers));
+                context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                    Width: width as f32,
+                    Height: height as f32,
+                    MaxDepth: 1.,
+                    ..Default::default()
+                }]));
+                context.OMSetRenderTargets(Some(&[target]), None);
+                context.PSSetShaderResources(0, Some(&[read]));
+                context.Draw(3, 0);
+                context.PSSetShaderResources(0, Some(&[None]));
+                context.OMSetRenderTargets(None, None);
+                texture
+            }
+        }
+
+        pub(in crate::lyrics) fn read(&self, image: &ID3D11Texture2D) -> RgbaImage {
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            let mut readable = None;
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: while mapped, the image has `Height` rows, `RowPitch`
+            // apart, of at least 4 bytes for each pixel.
+            unsafe {
+                image.GetDesc(&mut desc);
+                let copy = D3D11_TEXTURE2D_DESC {
+                    Usage: D3D11_USAGE_STAGING,
+                    BindFlags: 0,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..desc
+                };
+                self.device
+                    .CreateTexture2D(&copy, None, Some(&mut readable))
+                    .unwrap();
+                let readable: ID3D11Texture2D = readable.unwrap();
+                self.context.CopyResource(&readable, image);
+                self.context
+                    .Map(&readable, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                    .unwrap();
+                let mut pixels = Vec::new();
+                for y in 0..desc.Height as usize {
+                    let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+                    pixels.extend_from_slice(std::slice::from_raw_parts(
+                        row,
+                        desc.Width as usize * 4,
+                    ));
+                }
+                self.context.Unmap(&readable, 0);
+                RgbaImage::from_raw(desc.Width, desc.Height, pixels).unwrap()
+            }
+        }
+
+        /// The image alone, with red first.
+        fn draw(
+            &self,
+            size: (u32, u32),
+            spots: &[Lab; SPOTS],
+            motion: &Motion,
+            scene: &Scene,
+        ) -> RgbaImage {
+            let params = Params::new(size, spots, motion, scene);
+            self.read(&self.run(&self.image, &params, size, None))
+        }
+
+        /// The image as it looks on a window of size `shown`.
+        fn draw_on_window(
+            &self,
+            size: (u32, u32),
+            shown: (u32, u32),
+            spots: &[Lab; SPOTS],
+            motion: &Motion,
+            scene: &Scene,
+        ) -> RgbaImage {
+            let params = Params::new(size, spots, motion, scene);
+            let image = self.run(&self.image, &params, size, None);
+            self.read(&self.run(&self.window, &params, shown, Some(&image)))
+        }
+    }
+
+    fn lab([r, g, b]: [u8; 3]) -> Lab {
+        Lab::from_rgb([r, g, b].map(|c| f32::from(c) / 255.))
+    }
+
+    fn plain_cover(color: [u8; 3]) -> LyricsBackdrop {
+        let cover = image::RgbImage::from_pixel(64, 64, image::Rgb(color));
+        LyricsBackdrop::from_image(&image::DynamicImage::ImageRgb8(cover), 1)
+    }
 
     #[test]
-    fn draws_the_same_as_without_a_graphics_card() {
-        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
-        // Windows' own software driver, so this runs on any computer.
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
-        for (t, aspect) in [(3., 1.6), (500., 0.8), (90_000., 2.4)] {
-            let motion = Motion::at(t, aspect);
-            let a = gpu
-                .draw((FIELD_W, FIELD_H), &spots, &motion, &LIQUID, 0.)
-                .unwrap();
-            let b = draw_swirl(&spots, &motion);
-            for (a, b) in a.as_raw().iter().zip(b.as_raw()) {
-                assert!(a.abs_diff(*b) <= 2, "{a} and {b} at {t}");
+    fn colors_stay_dark_enough_for_white_lyrics() {
+        let easel = Easel::new();
+        for color in [[255, 255, 255], [255, 240, 0], [0, 255, 255], [255, 0, 255]] {
+            let spots = plain_cover(color).spots;
+            let image = easel.draw(SMALL, &spots, &Motion::at(3., 1.6), &LIQUID);
+            for pixel in image.pixels() {
+                let [r, g, b, _] = pixel.0;
+                assert!(lab([r, g, b]).l < 0.70, "{color:?} gave {:?}", pixel.0);
             }
         }
     }
 
     #[test]
+    fn the_liquid_shows_all_colors_and_moves() {
+        let colors = [[160, 20, 30], [20, 60, 150], [20, 120, 40]];
+        let spots = std::array::from_fn(|i| lab(colors[i % 3]));
+        let easel = Easel::new();
+        let first = easel.draw(SMALL, &spots, &Motion::at(10., 1.6), &LIQUID);
+        for want in colors {
+            let near = first
+                .pixels()
+                .filter(|p| lab([p[0], p[1], p[2]]).distance(lab(want)) < 0.09)
+                .count();
+            assert!(near > 60, "only {near} pixels of {want:?}");
+        }
+        assert_ne!(
+            first,
+            easel.draw(SMALL, &spots, &Motion::at(11., 1.6), &LIQUID)
+        );
+    }
+
+    #[test]
+    fn the_window_gets_the_same_picture_enlarged() {
+        let spots = LyricsBackdrop::from_accent(0xf06292).spots;
+        let motion = Motion::at(3., 1.6);
+        let easel = Easel::new();
+        for (shown, most) in [(SMALL, 1), ((SMALL.0 * 3, SMALL.1 * 3), 3)] {
+            let small = easel.draw(SMALL, &spots, &motion, &LIQUID);
+            let big = easel.draw_on_window(SMALL, shown, &spots, &motion, &LIQUID);
+            let times = shown.0 / SMALL.0;
+            for (x, y, pixel) in small.enumerate_pixels() {
+                // The middle one of those that this one turned into.
+                let there = big.get_pixel(x * times + times / 2, y * times + times / 2);
+                for (a, b) in pixel.0.iter().zip(there.0) {
+                    assert!(a.abs_diff(b) <= most, "{pixel:?} became {there:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stars_are_sharp_and_hide_behind_dust() {
+        let spots = LyricsBackdrop::from_accent(0x3366cc).spots;
+        let motion = Motion::at(40., 1.6);
+        let easel = Easel::new();
+        let shown = (1280, 800);
+        let stars = |level: f32| {
+            let scene = Scene::only(BackgroundStyle::Nebula, [level; BANDS]);
+            let image = easel.draw_on_window((320, 200), shown, &spots, &motion, &scene);
+            let light = |x: u32, y: u32| i32::from(image.get_pixel(x, y).0[1]);
+            // Much brighter than what's three pixels away on both sides.
+            let mut dust = Vec::new();
+            for y in 0..shown.1 {
+                for x in 3..shown.0 - 3 {
+                    let around = light(x - 3, y).max(light(x + 3, y));
+                    if light(x, y) > around + 40 {
+                        dust.push(around);
+                    }
+                }
+            }
+            dust
+        };
+        let (quiet, loud) = (stars(0.), stars(1.));
+        assert!(quiet.len() > 150, "{} star pixels", quiet.len());
+        assert!(!loud.is_empty());
+        assert!(loud.iter().all(|dust| *dust < 100), "{loud:?}");
+    }
+    #[test]
     fn sheen_keeps_colors_dark_enough_for_white_lyrics() {
-        let white = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-            64,
-            64,
-            image::Rgb([255; 3]),
-        ));
-        let spots = LyricsBackdrop::from_image(&white, 1).spots;
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
-        let image = gpu
-            .draw(
-                (FIELD_W, FIELD_H),
-                &spots,
-                &Motion::at(3., 1.6),
-                &LIQUID,
-                SHEEN,
-            )
-            .unwrap();
+        let spots = plain_cover([255; 3]).spots;
+        let easel = Easel::new();
+        let image = easel.draw(SMALL, &spots, &Motion::at(3., 1.6), &LIQUID);
         let brightest = image.pixels().map(|p| p[1]).max().unwrap();
         assert!((90..160).contains(&brightest), "{brightest}");
     }
@@ -364,11 +436,9 @@ mod tests {
     #[test]
     fn draws_at_any_size() {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let easel = Easel::new();
         for size in [(64, 40), (333, 217), (64, 40)] {
-            let image = gpu
-                .draw(size, &spots, &Motion::at(3., 1.6), &LIQUID, SHEEN)
-                .unwrap();
+            let image = easel.draw(size, &spots, &Motion::at(3., 1.6), &LIQUID);
             assert_eq!(image.dimensions(), size);
             let corner = image.get_pixel(size.0 - 1, size.1 - 1);
             assert!(corner.0[..3].iter().any(|c| *c > 10), "{corner:?}");
@@ -378,7 +448,7 @@ mod tests {
     #[test]
     fn sheen_is_continuous_when_phases_wrap_mod_tau() {
         let spots = LyricsBackdrop::from_accent(0x4fc3f7).spots;
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let easel = Easel::new();
         let mut before = Motion::at(10., 1.6);
         let mut after = Motion::at(10., 1.6);
         for r in &mut before.ripples {
@@ -389,8 +459,8 @@ mod tests {
             r.across = 1e-4;
             r.down = 1e-4;
         }
-        let a = gpu.draw((64, 40), &spots, &before, &LIQUID, SHEEN).unwrap();
-        let b = gpu.draw((64, 40), &spots, &after, &LIQUID, SHEEN).unwrap();
+        let a = easel.draw((64, 40), &spots, &before, &LIQUID);
+        let b = easel.draw((64, 40), &spots, &after, &LIQUID);
         let max_diff = a
             .as_raw()
             .iter()
@@ -403,19 +473,12 @@ mod tests {
 
     #[test]
     fn every_style_moves_with_the_music_and_leaves_lyrics_readable() {
-        let white = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-            64,
-            64,
-            image::Rgb([255; 3]),
-        ));
-        let spots = LyricsBackdrop::from_image(&white, 1).spots;
+        let spots = plain_cover([255; 3]).spots;
         let motion = Motion::at(40., 1.6);
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
-        let mut draw = |style, level| {
+        let easel = Easel::new();
+        let draw = |style, level| {
             let scene = Scene::only(style, [level; BANDS]);
-            let image = gpu
-                .draw((FIELD_W, FIELD_H), &spots, &motion, &scene, SHEEN)
-                .unwrap();
+            let image = easel.draw(SMALL, &spots, &motion, &scene);
             let greens: Vec<u32> = image.pixels().map(|p| u32::from(p[1])).collect();
             let most = greens.iter().copied().max().unwrap();
             (greens.iter().sum::<u32>() / greens.len() as u32, most)
@@ -430,7 +493,7 @@ mod tests {
     #[test]
     fn no_style_jumps_when_a_clock_goes_around() {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let easel = Easel::new();
         // Right before and after each of them does. So close together, nothing
         // gets far by just moving.
         const STEP: f64 = 0.001;
@@ -445,9 +508,9 @@ mod tests {
         for style in BackgroundStyle::ALL {
             let scene = Scene::only(style, [0.6; BANDS]);
             for &t in &wraps {
-                let mut at = |t| {
+                let at = |t| {
                     let motion = Motion::at(t, 1.6);
-                    gpu.draw((64, 40), &spots, &motion, &scene, SHEEN).unwrap()
+                    easel.draw((64, 40), &spots, &motion, &scene)
                 };
                 let (was, is) = (at(t), at(t + STEP));
                 let pairs = was.as_raw().iter().zip(is.as_raw());
@@ -460,18 +523,16 @@ mod tests {
     #[test]
     fn a_style_starts_from_one_dark_color() {
         let spots = LyricsBackdrop::from_accent(0xf06292).spots;
-        let mut gpu = GpuSwirl::with_driver(D3D_DRIVER_TYPE_WARP).unwrap();
+        let easel = Easel::new();
         let scene = Scene {
             from: None,
             mix: 0.,
             ..Scene::only(BackgroundStyle::Aurora, [1.; BANDS])
         };
-        let image = gpu
-            .draw((64, 40), &spots, &Motion::at(3., 1.6), &scene, SHEEN)
-            .unwrap();
-        let first = plain_image(night(&spots));
+        let image = easel.draw((64, 40), &spots, &Motion::at(3., 1.6), &scene);
+        let dark = night(&spots).to_rgb().map(|c| (c * 255.).round() as u8);
         for pixel in image.pixels() {
-            for (a, b) in pixel.0.iter().zip(first.get_pixel(0, 0).0) {
+            for (a, b) in pixel.0.iter().zip(dark) {
                 assert!(a.abs_diff(b) <= 1, "{pixel:?}");
             }
         }

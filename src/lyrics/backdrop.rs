@@ -2,52 +2,34 @@
 //! together like liquid.
 //!
 //! [`LyricsBackdrop`] holds the colors, picked once per cover on a background
-//! thread. [`LyricsBgState`] moves them: every frame it has a small image of
-//! the swirl drawn, which is stretched smoothly over the view. The
-//! graphics card draws it, on a thread of its own so nothing waits for it;
-//! without one that works, the processor draws a smaller image. The thread
-//! starts with the app, so its graphics device is ready by the time it's first
-//! shown, and stays for good, waiting while there's nothing to draw.
+//! thread. [`LyricsBgState`] moves them: for every frame it tells the shaders in
+//! gpu.rs where everything is, and GPUI runs those as it puts the window on
+//! screen. The rest of the window needn't be drawn again for that.
 //!
-//! The graphics card can also draw other styles from the same colors, which
-//! move with the music. Those are in visuals.hlsl.
+//! There are other styles made from the same colors, which move with the music.
+//! Those are in visuals.hlsl.
 
 use std::{
     cell::Cell,
     rc::Rc,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
-    },
-    thread,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, ContentMask, Corners, Hsla, Pixels, RenderImage, Rgba, Size,
-    Window, canvas, fill, point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Hsla, Pixels, Rgba, Size, Window, canvas, fill, prelude::*, px, rgb,
 };
-use image::{DynamicImage, Frame, RgbaImage, imageops};
+use image::{DynamicImage, imageops};
 
+use super::gpu;
 use crate::{audio::spectrum::BANDS, settings::BackgroundStyle};
 
-#[cfg(windows)]
-use super::gpu::GpuSwirl;
-
-/// Size of the swirl image when the processor draws it.
-pub(super) const FIELD_W: u32 = 128;
-pub(super) const FIELD_H: u32 = 80;
-/// The least long edge of the one that the graphics card draws, and the most
-/// pixels it has: a 1080p screen's worth. Every one drawn is copied a few
-/// times on its way to the screen, so this is what keeps memory down. How much
-/// of the screen's own size it is depends on the style.
-const GPU_MIN_SIDE: u32 = 512;
-const GPU_MAX_PIXELS: u32 = 1920 * 1080;
-/// How strongly the liquid catches the light. Only the graphics card draws it.
-#[cfg(windows)]
+/// The least long edge of the image that is drawn, and the most pixels it has:
+/// a 1440p screen's worth. How much of the view's own size it is depends on the
+/// style.
+const MIN_SIDE: u32 = 512;
+const MAX_PIXELS: u32 = 2560 * 1440;
+/// How strongly the liquid catches the light.
 pub(super) const SHEEN: f32 = 1.;
-/// After this long without drawing, the images drawn into are freed.
-const IDLE: Duration = Duration::from_secs(10);
 /// Spots of color that get swirled. Main colors cover several.
 pub(super) const SPOTS: usize = 18;
 /// How softly one color gives way to the next.
@@ -56,6 +38,8 @@ pub(super) const SOFTNESS: f32 = 0.015;
 pub(super) const RIPPLES: usize = 4;
 /// Lights that drift upward in the Lanterns style.
 pub(super) const LIGHTS: usize = 56;
+/// Glows that drift about over the liquid.
+pub(super) const ORBS: usize = 4;
 /// How many lanterns a 16:9 view has. Wider ones have more, up to [`LIGHTS`].
 const LANTERNS: f32 = 28.;
 /// The most colors to pick from a cover.
@@ -82,7 +66,7 @@ pub(super) struct Lab {
 
 impl Lab {
     /// From sRGB channels in `0..=1`.
-    fn from_rgb([r, g, b]: [f32; 3]) -> Self {
+    pub(super) fn from_rgb([r, g, b]: [f32; 3]) -> Self {
         let linear = |c: f32| {
             if c <= 0.04045 {
                 c / 12.92
@@ -113,7 +97,7 @@ impl Lab {
     }
 
     /// To sRGB channels in `0..=1`.
-    fn to_rgb(self) -> [f32; 3] {
+    pub(super) fn to_rgb(self) -> [f32; 3] {
         self.to_linear().map(|c| {
             let c = c.clamp(0., 1.);
             if c <= 0.003_130_8 {
@@ -138,7 +122,7 @@ impl Lab {
     }
 
     /// How different two colors look, minding hue more than brightness.
-    fn distance(self, other: Self) -> f32 {
+    pub(super) fn distance(self, other: Self) -> f32 {
         self.distance_sq(other).sqrt()
     }
 
@@ -419,12 +403,6 @@ pub(super) fn night(spots: &[Lab; SPOTS]) -> Lab {
     }
 }
 
-/// An image of one color, as small as the processor's.
-pub(super) fn plain_image(color: Lab) -> RgbaImage {
-    let [r, g, b] = color.to_rgb().map(|c| (c * 255.).round() as u8);
-    RgbaImage::from_pixel(FIELD_W, FIELD_H, image::Rgba([b, g, r, 255]))
-}
-
 /// Which style to draw, part way through a change or not, and to what music.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Scene {
@@ -436,8 +414,12 @@ pub(super) struct Scene {
     pub(super) mix: f32,
     /// How loud the music is, from bass to treble.
     pub(super) bands: [f32; BANDS],
-    /// How many times bigger it's shown than drawn, across and down.
-    pub(super) stretch: [f32; 2],
+    /// How long it has moved for.
+    pub(super) seconds: f32,
+    /// How wide and tall the view is, and how many pixels on screen each of its
+    /// own is.
+    pub(super) view: (f32, f32),
+    pub(super) scale: f32,
 }
 
 impl Scene {
@@ -447,11 +429,14 @@ impl Scene {
             style,
             mix: 1.,
             bands,
-            stretch: [1.; 2],
+            seconds: 0.,
+            view: (1280., 800.),
+            scale: 1.,
         }
     }
 
     /// How much of `style` there is in it.
+    #[cfg(test)]
     fn share(&self, style: BackgroundStyle) -> f32 {
         let part = |is: bool, share: f32| if is { share } else { 0. };
         part(self.style == style, self.mix) + part(self.from == Some(style), 1. - self.mix)
@@ -472,6 +457,10 @@ pub(super) struct Ripple {
     pub(super) down: f32,
 }
 
+/// Views past these are drawn stretched.
+const NARROWEST: f32 = 0.4;
+const WIDEST: f32 = 4.;
+
 /// Where everything is at one moment.
 pub(super) struct Motion {
     pub(super) places: [(f32, f32); SPOTS],
@@ -487,7 +476,7 @@ pub(super) struct Motion {
 impl Motion {
     pub(super) fn at(t: f64, aspect: f32) -> Self {
         let wave = |speed: f64, start: f64| (t * speed + start).sin() as f32;
-        let aspect = aspect.clamp(0.4, 4.);
+        let aspect = aspect.clamp(NARROWEST, WIDEST);
 
         // Spots start spread out evenly, like sunflower seeds. Each wanders on its
         // own; the speeds never line up, so the paths don't repeat.
@@ -564,122 +553,88 @@ impl Motion {
     }
 }
 
-/// Draw the swirl without the graphics card. The same as swirl.hlsl, minus the
-/// sheen; keep the two in step.
-pub(super) fn draw_swirl(spots: &[Lab; SPOTS], motion: &Motion) -> RgbaImage {
-    let aspect = motion.aspect;
-    RgbaImage::from_fn(FIELD_W, FIELD_H, |px, py| {
-        let mut x = ((px as f32 + 0.5) / FIELD_W as f32 - 0.5) * aspect;
-        let mut y = (py as f32 + 0.5) / FIELD_H as f32 - 0.5;
-        for r in &motion.ripples {
-            let (u, v) = (x * r.cos + y * r.sin, y * r.cos - x * r.sin);
-            let du = r.push * (v * r.tight + r.across).sin();
-            let dv = r.push * (u * r.tight + r.down).sin();
-            x += du * r.cos - dv * r.sin;
-            y += du * r.sin + dv * r.cos;
-        }
-        let mut sum = Lab::default();
-        let mut total = 1e-9;
-        for (spot, (sx, sy)) in spots.iter().zip(motion.places) {
-            let (dx, dy) = (x - sx, y - sy);
-            let weight = (SOFTNESS / (SOFTNESS + dx * dx + dy * dy)).powi(4);
-            sum.l += spot.l * weight;
-            sum.a += spot.a * weight;
-            sum.b += spot.b * weight;
-            total += weight;
-        }
-        let color = Lab {
-            l: sum.l / total,
-            a: sum.a / total,
-            b: sum.b / total,
-        };
-        // Speckle by less than one step, so slow blends don't show bands.
-        let speckle = ((px * 37 + py * 91) % 16) as f32 / 16.;
-        let [r, g, b] = color.to_rgb().map(|c| (c * 255. + speckle) as u8);
-        // GPUI wants blue first.
-        image::Rgba([b, g, r, 255])
-    })
-}
-
-/// What to draw.
-struct Request {
-    spots: [Lab; SPOTS],
-    scene: Scene,
-    phase: f64,
-    aspect: f32,
-    /// In pixels. The processor draws its own size instead.
-    size: (u32, u32),
-}
-
-/// Draws images on its own thread, one at a time. When there has been nothing
-/// to draw for a while, it frees what it drew into and waits.
-struct Painter {
-    requests: Sender<Request>,
-    images: Receiver<RgbaImage>,
-    busy: bool,
-}
-
-impl Painter {
-    fn start() -> Self {
-        let (requests, to_draw) = mpsc::channel::<Request>();
-        let (done, images) = mpsc::channel();
-        thread::spawn(move || {
-            #[cfg(windows)]
-            let mut gpu = GpuSwirl::new().ok();
-            loop {
-                let request = match to_draw.recv_timeout(IDLE) {
-                    Ok(request) => request,
-                    Err(RecvTimeoutError::Timeout) => {
-                        #[cfg(windows)]
-                        if let Some(gpu) = &mut gpu {
-                            gpu.rest();
-                        }
-                        match to_draw.recv() {
-                            Ok(request) => request,
-                            Err(_) => break,
-                        }
-                    }
-                    Err(RecvTimeoutError::Disconnected) => break,
-                };
-                let Request {
-                    spots,
-                    scene,
-                    phase,
-                    aspect,
-                    size,
-                } = request;
-                let motion = Motion::at(phase, aspect);
-                #[cfg(windows)]
-                let image = {
-                    let drawn = gpu
-                        .as_mut()
-                        .and_then(|gpu| gpu.draw(size, &spots, &motion, &scene, SHEEN).ok());
-                    if drawn.is_none() && gpu.is_some() {
-                        // The driver may have restarted. This one is drawn
-                        // without it, and the next thread tries it again.
-                        let image = draw_swirl(&spots, &motion);
-                        let _ = done.send(image);
-                        break;
-                    }
-                    drawn
-                };
-                #[cfg(not(windows))]
-                let image = {
-                    let _ = (size, scene);
-                    None
-                };
-                let image = image.unwrap_or_else(|| draw_swirl(&spots, &motion));
-                if done.send(image).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            requests,
-            images,
-            busy: false,
-        }
+/// Where the liquid's glows are, and their colors, as swirl.hlsl wants them.
+/// They're measured in heights of the view, from its middle.
+pub(super) fn orbs(spots: &[Lab; SPOTS], scene: &Scene) -> ([[f32; 4]; ORBS], [[f32; 4]; ORBS]) {
+    /// One that wanders around `x` and `y`, which go from 0 to 1.
+    struct Orb {
+        spot: usize,
+        x: f32,
+        y: f32,
+        /// How far it gets, and how fast.
+        reach: (f32, f32),
+        speed: (f32, f32),
+        start: (f32, f32),
+        wide: f32,
+        blur: f32,
+        opaque: f32,
     }
+    const ALL: [Orb; ORBS] = [
+        Orb {
+            spot: 0,
+            x: 0.25,
+            y: 0.30,
+            reach: (0.28, 0.24),
+            speed: (0.27, 0.19),
+            start: (0.4, 1.3),
+            wide: 0.42,
+            blur: 0.34,
+            opaque: 0.22,
+        },
+        Orb {
+            spot: 2,
+            x: 0.74,
+            y: 0.32,
+            reach: (0.26, 0.26),
+            speed: (0.21, 0.29),
+            start: (2.1, 0.5),
+            wide: 0.46,
+            blur: 0.38,
+            opaque: 0.20,
+        },
+        Orb {
+            spot: 5,
+            x: 0.30,
+            y: 0.72,
+            reach: (0.30, 0.22),
+            speed: (0.31, 0.17),
+            start: (4.0, 2.9),
+            wide: 0.44,
+            blur: 0.36,
+            opaque: 0.21,
+        },
+        Orb {
+            spot: 11,
+            x: 0.72,
+            y: 0.70,
+            reach: (0.27, 0.25),
+            speed: (0.18, 0.26),
+            start: (1.5, 4.4),
+            wide: 0.40,
+            blur: 0.34,
+            opaque: 0.19,
+        },
+    ];
+    let t = scene.seconds;
+    let (w, h) = (scene.view.0.max(1.), scene.view.1.max(1.));
+    let longest = w.max(h);
+    let places = ALL.map(|orb| {
+        let x = orb.x + orb.reach.0 * (t * orb.speed.0 + orb.start.0).sin();
+        let y = orb.y + orb.reach.1 * (t * orb.speed.1 + orb.start.1).cos();
+        let breathe = 1. + 0.10 * (t * 0.23 + orb.start.0).sin();
+        [
+            (x - 0.5) * (w / h).clamp(NARROWEST, WIDEST),
+            y - 0.5,
+            (longest * orb.wide * breathe).max(120.) / h,
+            (longest * orb.blur).max(110.) / h,
+        ]
+    });
+    let colors = ALL.map(|orb| {
+        let [r, g, b] = spots[orb.spot].to_rgb();
+        let opaque = orb.opaque + 0.04 * (t * 0.29 + orb.start.1).cos();
+        [r, g, b, opaque.clamp(0.12, 0.28)]
+    });
+    (places, colors)
 }
 
 /// Live animation & crossfade state for the Lyrics background.
@@ -700,14 +655,15 @@ pub struct LyricsBgState {
     /// The style to change to once any earlier change is done.
     wanted: BackgroundStyle,
     scene: Scene,
-    painter: Option<Painter>,
+    /// What GPUI runs the shaders for.
+    surface: gpui::ShaderSurface,
+    /// It hasn't been shown with these colors yet, so there's nothing for
+    /// another style to fade in from.
+    fresh: bool,
     /// How big the view was when last drawn.
     view: Rc<Cell<Size<Pixels>>>,
     /// Where in the window to draw it, while it's on screen.
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
-    image: Option<Arc<RenderImage>>,
-    /// The image before that, kept until the new one is on screen.
-    retired: Option<Arc<RenderImage>>,
 }
 
 impl LyricsBgState {
@@ -724,12 +680,10 @@ impl LyricsBgState {
             pace: 1.,
             wanted: BackgroundStyle::Liquid,
             scene: Scene::only(BackgroundStyle::Liquid, [0.; BANDS]),
-            // Started now, so that the graphics device is ready before it's needed.
-            painter: Some(Painter::start()),
+            surface: gpu::surface(),
+            fresh: true,
             view: Rc::default(),
             area: Rc::default(),
-            image: None,
-            retired: None,
         }
     }
 
@@ -758,10 +712,7 @@ impl LyricsBgState {
         self.from = next.spots;
         self.current = next;
         self.mix = 1.0;
-        // It has the old colors. [`Self::pause`] hands it over to be freed.
-        if let Some(image) = self.image.take() {
-            self.retired = Some(image);
-        }
+        self.fresh = true;
     }
 
     /// If currently displaying a fallback accent backdrop, keep it synced with
@@ -786,24 +737,29 @@ impl LyricsBgState {
         self.scene.bands = bands;
     }
 
-    /// Whether it has anything new to draw.
+    /// Whether it looks different in every frame.
     pub fn moving(&self) -> bool {
-        self.liquid || self.mix < 1. || self.retired.is_some()
+        self.liquid || self.mix < 1.
+    }
+
+    /// Whether a new frame shows as soon as the window is presented again,
+    /// without anything being drawn for it.
+    pub fn in_shader(&self) -> bool {
+        self.liquid && self.surface.is_usable()
     }
 
     /// Call while the background isn't shown. Returning then doesn't cause a
-    /// large time jump. The thread that draws stays, ready for then. The last
-    /// image is kept to show on returning, until there's a new one. Returns an
-    /// image that can be freed.
-    pub fn pause(&mut self) -> Option<Arc<RenderImage>> {
+    /// large time jump.
+    pub fn pause(&mut self) {
         self.last_tick = None;
-        self.retired.take()
     }
 
-    /// Move on to the current frame. Returns an image that is no longer shown
-    /// and can be freed. `scale` is the number of pixels on screen per pixel of
-    /// the view.
-    pub fn step(&mut self, playing: bool, scale: f32) -> Option<Arc<RenderImage>> {
+    /// Move on to the current frame. `scale` is the number of pixels on screen
+    /// per pixel of the view.
+    pub fn step(&mut self, playing: bool, scale: f32) {
+        if std::mem::take(&mut self.fresh) {
+            self.scene = Scene::only(self.wanted, self.scene.bands);
+        }
         let view = self.view.get();
         let aspect = if view.height > px(0.) {
             view.width / view.height
@@ -820,35 +776,9 @@ impl LyricsBgState {
         self.last_tick = Some(now);
         self.advance_dt(dt, playing);
 
-        if !self.liquid {
-            return std::mem::replace(&mut self.retired, self.image.take());
+        if !self.in_shader() {
+            return;
         }
-        let drawn = match self.painter.as_mut().map(|p| p.images.try_recv()) {
-            Some(Ok(image)) => {
-                if let Some(painter) = &mut self.painter {
-                    painter.busy = false;
-                }
-                Some(image)
-            }
-            Some(Err(TryRecvError::Disconnected)) => {
-                self.painter = None;
-                None
-            }
-            Some(Err(TryRecvError::Empty)) | None => None,
-        };
-        // Starting up takes a moment, so the very first one is drawn here. The
-        // styles that only the graphics card draws light up from the dark.
-        let drawn = drawn.or_else(|| {
-            self.image.is_none().then(|| {
-                self.scene = Scene::only(self.wanted, self.scene.bands);
-                if self.wanted == BackgroundStyle::Liquid {
-                    draw_swirl(&self.spots(), &Motion::at(self.phase, aspect))
-                } else {
-                    self.scene.mix = 0.;
-                    plain_image(night(&self.spots()))
-                }
-            })
-        });
         // While one style changes into another, both get the size that the more
         // detailed one needs.
         let from = self.scene.from.filter(|_| self.scene.mix < 1.);
@@ -857,43 +787,21 @@ impl LyricsBgState {
             self.scene.style.detail(),
         );
         let size = pixel_size(view, scale, (was.0.max(is.0), was.1.max(is.1)));
-        let stretch = [
-            f32::from(view.width) * scale / size.0 as f32,
-            f32::from(view.height) * scale / size.1 as f32,
-        ];
-        self.request_image(aspect, size, stretch);
-        self.show(drawn?)
-    }
-
-    /// Have the next image drawn, if the last one is done.
-    fn request_image(&mut self, aspect: f32, size: (u32, u32), stretch: [f32; 2]) {
-        if self.painter.as_ref().is_some_and(|p| p.busy) {
-            return;
-        }
-        let request = Request {
-            spots: self.spots(),
-            scene: Scene {
-                mix: smoothstep(self.scene.mix),
-                stretch,
-                ..self.scene
-            },
-            phase: self.phase,
-            aspect,
-            size,
+        let scene = Scene {
+            mix: smoothstep(self.scene.mix),
+            seconds: self.phase as f32,
+            view: (view.width.into(), view.height.into()),
+            scale,
+            ..self.scene
         };
-        let painter = self.painter.get_or_insert_with(Painter::start);
-        if painter.requests.send(request).is_ok() {
-            painter.busy = true;
-        } else {
-            // It just ended. Start another next time.
-            self.painter = None;
-        }
+        self.draw(size, &Motion::at(self.phase, aspect), &scene);
     }
 
-    /// Switch to a new image. Returns one that can be freed.
-    fn show(&mut self, image: RgbaImage) -> Option<Arc<RenderImage>> {
-        let next = Arc::new(RenderImage::new(vec![Frame::new(image)]));
-        std::mem::replace(&mut self.retired, self.image.replace(next))
+    /// Tell the shaders what to draw next.
+    fn draw(&self, size: (u32, u32), motion: &Motion, scene: &Scene) {
+        let params = gpu::Params::new(size, &self.spots(), motion, scene);
+        let size = Size::new(size.0 as i32, size.1 as i32).map(gpui::DevicePixels);
+        self.surface.set_frame(params.as_bytes(), size);
     }
 
     /// Pure deterministic step helper (used by unit tests as well as `step`).
@@ -936,25 +844,14 @@ impl LyricsBgState {
     }
 
     /// The background, to go under the whole window, drawn where
-    /// [`Self::place`] says: the capped HLSL image stretched smoothly by the
-    /// GPU. The liquid is layered with native analytical GPU Gaussian glow orbs
-    /// for depth.
+    /// [`Self::place`] says.
     pub fn render(&self) -> AnyElement {
         let area = self.area.clone();
-        let image = self.image.clone();
         let view = self.view.clone();
-        let phase = self.phase as f32;
-        let orb_share = smoothstep(self.scene.share(BackgroundStyle::Liquid));
-        let stars = smoothstep(self.scene.share(BackgroundStyle::Nebula));
-        let treble = self.scene.bands[BANDS - 1];
-        let spots = self.spots();
-        let spot_color = |i: usize| -> Hsla {
-            let [r, g, b] = spots[i].to_rgb();
-            Rgba { r, g, b, a: 1.0 }.into()
-        };
-        let orb_colors: [Hsla; 4] = [0, 2, 5, 11].map(spot_color);
         // The cover's main color.
-        let plain = (!self.liquid).then(|| spot_color(0));
+        let [r, g, b] = self.spots()[0].to_rgb();
+        let plain: Hsla = Rgba { r, g, b, a: 1. }.into();
+        let surface = self.in_shader().then(|| self.surface.clone());
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
@@ -962,140 +859,10 @@ impl LyricsBgState {
                     return;
                 };
                 view.set(bounds.size);
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                if w <= 1.0 || h <= 1.0 {
-                    return;
+                match surface {
+                    Some(surface) => window.paint_shader_surface(bounds, surface),
+                    None => window.paint_quad(fill(bounds, plain)),
                 }
-                if let Some(color) = plain {
-                    window.paint_quad(fill(bounds, color));
-                    return;
-                }
-                let corners = Corners::all(px(0.));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    if let Some(image) = image {
-                        // Slightly oversized so bilinear sampling never pulls
-                        // from the outer atlas edge.
-                        let edge_x = bounds.size.width / FIELD_W as f32;
-                        let edge_y = bounds.size.height / FIELD_H as f32;
-                        let stretched = Bounds {
-                            origin: point(bounds.origin.x - edge_x, bounds.origin.y - edge_y),
-                            size: size(
-                                bounds.size.width + edge_x * 2.,
-                                bounds.size.height + edge_y * 2.,
-                            ),
-                        };
-                        let nebula = (stars > 0.).then(|| image.clone());
-                        let _ = window.paint_image(stretched, stretched, corners, image, 0, false);
-                        if let Some(nebula) = nebula {
-                            paint_stars(bounds, &nebula, phase, treble, stars, window);
-                        }
-                    }
-
-                    // Native GPUI analytical GPU Gaussian glow orbs with zero
-                    // CPU/PCIe readback.
-                    struct GlowOrb {
-                        cx: f32,
-                        cy: f32,
-                        ax: f32,
-                        ay: f32,
-                        fx: f32,
-                        fy: f32,
-                        px_phase: f32,
-                        py_phase: f32,
-                        size_frac: f32,
-                        blur_frac: f32,
-                        alpha_base: f32,
-                    }
-                    const ORBS: [GlowOrb; 4] = [
-                        GlowOrb {
-                            cx: 0.25,
-                            cy: 0.30,
-                            ax: 0.28,
-                            ay: 0.24,
-                            fx: 0.27,
-                            fy: 0.19,
-                            px_phase: 0.4,
-                            py_phase: 1.3,
-                            size_frac: 0.42,
-                            blur_frac: 0.34,
-                            alpha_base: 0.22,
-                        },
-                        GlowOrb {
-                            cx: 0.74,
-                            cy: 0.32,
-                            ax: 0.26,
-                            ay: 0.26,
-                            fx: 0.21,
-                            fy: 0.29,
-                            px_phase: 2.1,
-                            py_phase: 0.5,
-                            size_frac: 0.46,
-                            blur_frac: 0.38,
-                            alpha_base: 0.20,
-                        },
-                        GlowOrb {
-                            cx: 0.30,
-                            cy: 0.72,
-                            ax: 0.30,
-                            ay: 0.22,
-                            fx: 0.31,
-                            fy: 0.17,
-                            px_phase: 4.0,
-                            py_phase: 2.9,
-                            size_frac: 0.44,
-                            blur_frac: 0.36,
-                            alpha_base: 0.21,
-                        },
-                        GlowOrb {
-                            cx: 0.72,
-                            cy: 0.70,
-                            ax: 0.27,
-                            ay: 0.25,
-                            fx: 0.18,
-                            fy: 0.26,
-                            px_phase: 1.5,
-                            py_phase: 4.4,
-                            size_frac: 0.40,
-                            blur_frac: 0.34,
-                            alpha_base: 0.19,
-                        },
-                    ];
-                    if orb_share == 0. {
-                        return;
-                    }
-                    let max_dim = w.max(h);
-                    for (i, orb) in ORBS.iter().enumerate() {
-                        let breathe = 1.0 + 0.10 * (phase * 0.23 + orb.px_phase).sin();
-                        let diam = (max_dim * orb.size_frac * breathe).max(120.0);
-                        let blur = (max_dim * orb.blur_frac).max(110.0);
-                        let x = w * (orb.cx + orb.ax * (phase * orb.fx + orb.px_phase).sin());
-                        let y = h * (orb.cy + orb.ay * (phase * orb.fy + orb.py_phase).cos());
-                        let orb_bounds = Bounds {
-                            origin: point(
-                                bounds.origin.x + px(x - diam * 0.5),
-                                bounds.origin.y + px(y - diam * 0.5),
-                            ),
-                            size: size(px(diam), px(diam)),
-                        };
-                        let mut color = orb_colors[i];
-                        color.a = (orb.alpha_base + 0.04 * (phase * 0.29 + orb.py_phase).cos())
-                            .clamp(0.12, 0.28)
-                            * orb_share;
-                        let shadow = BoxShadow {
-                            color,
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(blur),
-                            spread_radius: px(0.),
-                            inset: false,
-                        };
-                        window.paint_drop_shadows(
-                            orb_bounds,
-                            Corners::all(px(diam * 0.5)),
-                            &[shadow],
-                        );
-                    }
-                });
             },
         )
         .absolute()
@@ -1103,108 +870,42 @@ impl LyricsBgState {
         .size_full()
         .into_any_element()
     }
-}
 
-/// Stars to look at behind the dust of the Nebula style.
-const STARS: u32 = 380;
-
-struct StarSpec {
-    x: f32,
-    y: f32,
-    big: f32,
-    speed: f32,
-    offset: f32,
-    base_alpha: f32,
-    side: f32,
-    color: Hsla,
-}
-
-static STAR_FIELD: std::sync::LazyLock<Box<[StarSpec]>> = std::sync::LazyLock::new(|| {
-    (0..STARS)
-        .map(|star| {
-            // Scattered at random, the same every time.
-            let chance = |salt: u32| {
-                let mut n = star.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
-                n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
-                n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
-                (n ^ (n >> 15)) as f32 / u32::MAX as f32
-            };
-            let big = chance(3).powi(9);
-            StarSpec {
-                x: chance(1),
-                y: chance(2),
-                big,
-                speed: 1.1 + 2. * chance(4),
-                offset: chance(5) * 40.,
-                base_alpha: 0.25 + 0.55 * chance(6) + 0.6 * big,
-                side: 1.3 + 1.7 * big,
-                color: Hsla::from(rgb(if chance(7) < 0.5 { 0xdfe8ff } else { 0xfff1e0 })),
-            }
-        })
-        .collect::<Vec<_>>()
-        .into_boxed_slice()
-});
-
-/// Draw the stars over `nebula`, right on the window, so that they're as sharp
-/// as it gets. Each hides where there's dust in front of it. `strength` is how
-/// much of them to show and `treble` how loud that is, both from 0 to 1.
-fn paint_stars(
-    bounds: Bounds<Pixels>,
-    nebula: &RenderImage,
-    phase: f32,
-    treble: f32,
-    strength: f32,
-    window: &mut Window,
-) {
-    let (Some(pixels), size_px) = (nebula.as_bytes(0), nebula.size(0)) else {
-        return;
-    };
-    let (w, h) = (size_px.width.0 as usize, size_px.height.0 as usize);
-    let (view_w, view_h) = (bounds.size.width, bounds.size.height);
-    let treble_scale = (0.75 + 0.5 * treble) * strength;
-    let glow_blur = px(5. + 4. * treble);
-    for spec in STAR_FIELD.iter() {
-        let at = (((spec.y * h as f32) as usize).min(h - 1) * w
-            + ((spec.x * w as f32) as usize).min(w - 1))
-            * 4;
-        let dust = pixels[at].max(pixels[at + 1]).max(pixels[at + 2]);
-        let clear = 1. - smoothstep((f32::from(dust) - 24.) / 70.);
-        let twinkle = 0.75 + 0.25 * (phase * spec.speed + spec.offset).sin();
-        let alpha = (spec.base_alpha * treble_scale * twinkle * clear).min(1.);
-        if alpha < 0.02 {
-            continue;
+    /// In its place while it isn't shown: a pixel of it, under the player. The
+    /// graphics driver can take a while over new shaders, so this gets that done
+    /// before the page is opened. It stays the same, so it's only drawn once,
+    /// and frees the image that the page had.
+    pub fn render_idle(&self) -> AnyElement {
+        const SIDE: u32 = 16;
+        let drawn = |frame: &gpui::ShaderSurfaceFrame| frame.image_size.width.0 == SIDE as i32;
+        if !self.surface.with_frame(drawn) {
+            self.draw((SIDE, SIDE), &Motion::at(self.phase, 1.), &self.scene);
         }
-        let side = px(spec.side);
-        let middle = point(
-            bounds.origin.x + view_w * spec.x,
-            bounds.origin.y + view_h * spec.y,
-        );
-        let star = Bounds::centered_at(middle, size(side, side));
-        let corners = Corners::all(side / 2.);
-        if spec.big > 0.35 {
-            let glow = BoxShadow {
-                color: spec.color.opacity(alpha * 0.45),
-                offset: point(px(0.), px(0.)),
-                blur_radius: glow_blur,
-                spread_radius: px(0.5),
-                inset: false,
-            };
-            window.paint_drop_shadows(star, corners, &[glow]);
-        }
-        window.paint_quad(fill(star, spec.color.opacity(alpha)).corner_radii(corners));
+        let surface = self.surface.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window: &mut Window, _| {
+                window.paint_shader_surface(bounds, surface);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(1.))
+        .into_any_element()
     }
 }
 
 /// How big an image to draw for the view: `detail` of its size on screen across
-/// and down, with a long edge of at least [`GPU_MIN_SIDE`], at most
-/// [`GPU_MAX_PIXELS`], and never bigger than the view.
+/// and down, with a long edge of at least [`MIN_SIDE`], at most
+/// [`MAX_PIXELS`], and never bigger than the view.
 fn pixel_size(view: Size<Pixels>, scale: f32, (across, down): (f32, f32)) -> (u32, u32) {
     let w = (f32::from(view.width) * scale).max(1.);
     let h = (f32::from(view.height) * scale).max(1.);
     let (dw, dh) = (w * across, h * down);
-    let ratio = (GPU_MIN_SIDE as f32 / dw.max(dh))
+    let ratio = (MIN_SIDE as f32 / dw.max(dh))
         .max(1.)
-        .min((GPU_MAX_PIXELS as f32 / (dw * dh)).sqrt());
+        .min((MAX_PIXELS as f32 / (dw * dh)).sqrt());
     (
         (dw * ratio).min(w).round().max(1.) as u32,
         (dh * ratio).min(h).round().max(1.) as u32,
@@ -1217,6 +918,9 @@ fn smoothstep(t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use gpui::size;
+    use image::RgbaImage;
+
     use super::*;
 
     /// A cover with vertical stripes of these colors and widths, 64 in all.
@@ -1267,17 +971,6 @@ mod tests {
     }
 
     #[test]
-    fn colors_stay_dark_enough_for_white_lyrics() {
-        for color in [[255, 255, 255], [255, 240, 0], [0, 255, 255], [255, 0, 255]] {
-            let backdrop = LyricsBackdrop::from_image(&striped(&[(color, 64)]), 1);
-            for pixel in draw_swirl(&backdrop.spots, &Motion::at(3., 1.6)).pixels() {
-                let [b, g, r, _] = pixel.0;
-                assert!(lab([r, g, b]).l < 0.66, "{color:?} gave {:?}", pixel.0);
-            }
-        }
-    }
-
-    #[test]
     fn gray_covers_stay_gray() {
         let cover = striped(&[([255; 3], 20), ([128; 3], 24), ([5; 3], 20)]);
         for spot in LyricsBackdrop::from_image(&cover, 1).spots {
@@ -1310,24 +1003,6 @@ mod tests {
     }
 
     #[test]
-    fn the_swirl_shows_all_colors_and_moves() {
-        let spots = fill_spots(&[
-            (lab([160, 20, 30]), 0.6),
-            (lab([20, 60, 150]), 0.3),
-            (lab([20, 120, 40]), 0.1),
-        ]);
-        let first = draw_swirl(&spots, &Motion::at(10., 1.6));
-        for want in [[160, 20, 30], [20, 60, 150], [20, 120, 40]] {
-            let near = first
-                .pixels()
-                .filter(|p| lab([p[2], p[1], p[0]]).distance(lab(want)) < 0.05)
-                .count();
-            assert!(near > 60, "only {near} pixels of {want:?}");
-        }
-        assert_ne!(first, draw_swirl(&spots, &Motion::at(11., 1.6)));
-    }
-
-    #[test]
     fn crossfade_is_smooth_even_when_interrupted() {
         let mut state = LyricsBgState::new(0x7c3aed);
         let cover = |rgb, key| LyricsBackdrop::from_image(&striped(&[(rgb, 64)]), key);
@@ -1346,46 +1021,64 @@ mod tests {
         assert_eq!(state.mix, 1.);
     }
 
-    #[test]
-    fn an_image_is_freed_only_after_the_next_one_is_up() {
-        let mut state = LyricsBgState::new(0x7c3aed);
-        let mut redraw = || {
-            let freed = state.show(RgbaImage::new(4, 4)).map(|i| i.id);
-            (state.image.as_ref().unwrap().id, freed)
-        };
-        let (first, freed) = redraw();
-        assert_eq!(freed, None);
-        assert_eq!(redraw().1, None);
-        assert_eq!(redraw().1, Some(first));
+    /// How many frames the shaders have been given.
+    fn frames(state: &LyricsBgState) -> u64 {
+        state.surface.with_frame(|frame| frame.number)
     }
 
     #[test]
-    fn leaving_keeps_only_the_last_image() {
+    fn every_step_gives_the_shaders_a_frame_that_fits_the_view() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, 1.);
-        let first = state.image.as_ref().unwrap().id;
-        state.show(RgbaImage::new(4, 4));
-        let last = state.image.as_ref().unwrap().id;
-        assert_eq!(state.pause().unwrap().id, first);
-        assert!(state.painter.is_some() && state.pause().is_none());
-        // It's still there on returning, rather than a plain one.
-        state.step(true, 1.);
-        assert_eq!(state.image.as_ref().unwrap().id, last);
+        state.view.set(size(px(1920.), px(1080.)));
+        for number in 1..4 {
+            state.step(true, 1.);
+            assert_eq!(frames(&state), number);
+        }
+        state.surface.with_frame(|frame| {
+            assert_eq!(frame.params.len(), size_of::<gpu::Params>());
+            assert!(frame.image_size.width.0 >= 480 && frame.image_size.width.0 <= 1920);
+        });
+        assert!(state.moving() && state.in_shader());
     }
 
     #[test]
-    fn turned_off_it_frees_its_images_and_still_changes_color() {
+    fn unseen_it_draws_one_tiny_image() {
         let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, 1.);
-        let image = state.image.as_ref().unwrap().id;
+        state.view.set(size(px(1920.), px(1080.)));
+        for before in [0, 2] {
+            state.render_idle();
+            state.render_idle();
+            assert_eq!(frames(&state), before + 1);
+            state.step(true, 1.);
+        }
+    }
+
+    #[test]
+    fn turned_off_it_is_one_color_that_still_changes() {
+        let mut state = LyricsBgState::new(0x7c3aed);
         assert!(state.set_liquid(false, 1.) && !state.set_liquid(false, 1.));
-        assert!(state.step(true, 1.).is_none());
-        assert_eq!(state.step(true, 1.).unwrap().id, image);
-        assert!(state.image.is_none() && !state.moving());
+        state.step(true, 1.);
+        assert!(frames(&state) == 0 && !state.moving() && !state.in_shader());
         state.set_backdrop(LyricsBackdrop::from_accent(0x3fbf7f));
         assert!(state.moving());
         state.advance_dt(1., true);
         assert!(!state.moving());
+    }
+
+    #[test]
+    fn opening_with_other_colors_starts_with_the_chosen_style() {
+        use BackgroundStyle::{Aurora, Waves};
+        let mut state = LyricsBgState::new(0x7c3aed);
+        state.set_scene(Aurora, [0.; BANDS]);
+        state.step(true, 1.);
+        assert_eq!((state.scene.from, state.scene.style), (None, Aurora));
+        // The same page changes it slowly.
+        state.set_scene(Waves, [0.; BANDS]);
+        state.step(true, 1.);
+        assert_eq!(state.scene.from, Some(Aurora));
+        state.jump_to(LyricsBackdrop::from_accent(0x3fbf7f));
+        state.step(true, 1.);
+        assert_eq!((state.scene.from, state.scene.style), (None, Waves));
     }
 
     #[test]
@@ -1401,27 +1094,6 @@ mod tests {
     }
 
     #[test]
-    fn the_background_thread_keeps_new_images_coming() {
-        let mut state = LyricsBgState::new(0x7c3aed);
-        state.step(true, 1.);
-        let first = state.image.as_ref().unwrap().id;
-        let started = Instant::now();
-        while state.image.as_ref().unwrap().id == first {
-            assert!(started.elapsed() < Duration::from_secs(20), "nothing drawn");
-            thread::sleep(Duration::from_millis(5));
-            state.step(true, 1.);
-        }
-        // One that ended is replaced.
-        state.painter = Some(Painter {
-            requests: mpsc::channel().0,
-            images: mpsc::channel().1,
-            busy: true,
-        });
-        state.step(true, 1.);
-        assert!(state.painter.as_ref().is_none_or(|p| p.busy));
-    }
-
-    #[test]
     fn image_size_follows_the_screen_and_the_style() {
         // 4K, upright and on its side.
         let wide = size(px(1920.), px(1080.));
@@ -1434,14 +1106,14 @@ mod tests {
         assert_eq!(pixel_size(wide, 1., (0.25, 0.25)), (512, 288));
         assert_eq!(pixel_size(wide, 1., (0.75, 0.75)), (1440, 810));
         // Never too big, nor bigger than the view.
-        assert_eq!(pixel_size(wide, 2., (1., 1.)), (1920, 1080));
+        assert_eq!(pixel_size(wide, 2., (1., 1.)), (2560, 1440));
         assert_eq!(
             pixel_size(size(px(400.), px(300.)), 1., (0.75, 0.75)),
             (400, 300)
         );
         // Ribbons on an ultrawide screen: half across, all the way down.
         let ultrawide = size(px(3440.), px(1440.));
-        assert_eq!(pixel_size(ultrawide, 1., (0.5, 1.)), (1574, 1318));
+        assert_eq!(pixel_size(ultrawide, 1., (0.5, 1.)), (1720, 1440));
         assert_eq!(pixel_size(ultrawide, 1., (0.25, 0.25)), (860, 360));
         assert_eq!(
             pixel_size(size(px(1920.), px(1080.)), 1., (0.5, 1.)),

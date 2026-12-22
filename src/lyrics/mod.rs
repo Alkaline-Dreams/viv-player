@@ -13,13 +13,13 @@
 
 pub mod anim;
 pub mod backdrop;
-#[cfg(windows)]
 mod gpu;
 pub mod online;
 pub mod pace;
 pub mod swap;
 pub mod sweep;
 pub mod sync;
+mod wipe;
 mod words;
 
 use std::{path::Path, time::Duration};

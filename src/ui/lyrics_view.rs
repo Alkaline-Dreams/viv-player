@@ -432,6 +432,7 @@ impl MusicPlayer {
                                                     fade: edges,
                                                     emphasis,
                                                     colors,
+                                                    swept: None,
                                                 });
                                             },
                                         ));

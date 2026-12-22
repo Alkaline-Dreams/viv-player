@@ -1,10 +1,11 @@
 // The liquid background of the Lyrics view, and what every background shares;
-// the rest are in visuals.hlsl. `draw_swirl` in backdrop.rs does the same without a graphics card, minus the sheen; keep the two in step.
+// the rest are in visuals.hlsl.
 
 static const int SPOTS = 18;
 static const int RIPPLES = 4;
 static const int BANDS = 8;
 static const int LIGHTS = 56;
+static const int ORBS = 4;
 
 cbuffer Params : register(b0) {
     float4 spots[SPOTS];     // Oklab color
@@ -23,8 +24,18 @@ cbuffer Params : register(b0) {
     float2 pixels;
     int style_from;          // -1 is just the color behind the lights
     int style;
-    float2 stretch;          // how many times bigger it's shown than drawn
+    float seconds;           // of movement so far
+    float scale;             // pixels on the window per pixel of the view
     float2 unused;
+    float4 orbs[ORBS];       // x, y, how wide, how blurred
+    float4 orb_colors[ORBS]; // sRGB, how opaque
+};
+
+// Where it goes on the window. Given by GPUI.
+cbuffer Placement : register(b1) {
+    float2 origin;
+    float2 extent;
+    float opacity;
 };
 
 float4 vertex(uint id : SV_VertexID) : SV_Position {
@@ -66,6 +77,29 @@ float3 to_linear(float3 lab) {
         4.0767417 * lms.x - 3.3077116 * lms.y + 0.23096994 * lms.z,
         -1.268438 * lms.x + 2.6097574 * lms.y - 0.3413194 * lms.z,
         -0.0041960863 * lms.x - 0.7034186 * lms.y + 1.7076147 * lms.z);
+}
+
+// How much of the light of a blurred disc gets as far as `far` from its middle.
+// The same way that GPUI blurs shadows.
+float erf_near(float x) {
+    x = clamp(x, -10, 10) * 1.1283792;
+    float x2 = x * x;
+    x += (0.24295 + (0.03395 + 0.0104 * x2) * x2) * (x * x2);
+    return x / sqrt(1 + x * x);
+}
+float blurred_disc(float far, float wide, float blur) {
+    float sharp = 1 / (max(blur, 1e-6) * 1.4142136);
+    float peak = 0.5 * erf_near(sharp * 0.375 * wide);
+    return peak * (erf_near(sharp * (far + 0.5 * wide)) - erf_near(sharp * (far - 0.5 * wide)));
+}
+
+// Soft glows that drift about over the liquid, for depth.
+float3 add_orbs(float3 color, float2 p) {
+    for (int i = 0; i < ORBS; i++) {
+        float there = blurred_disc(length(p - orbs[i].xy), orbs[i].z, orbs[i].w);
+        color = lerp(color, orb_colors[i].rgb, orb_colors[i].a * there);
+    }
+    return color;
 }
 
 float3 encode(float3 light) {

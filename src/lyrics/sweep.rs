@@ -1,11 +1,11 @@
 //! The karaoke-style wipe across the current lyric line.
 //!
 //! An edge moves pixel by pixel through the text, row after row when the line
-//! wraps, so letters light up gradually rather than one at a time. A letter it's
-//! passing is drawn in slices, bright behind the edge and dim ahead of it, with
-//! a few in between to make it soft. Letters rise a little as it reaches them and
-//! sink back behind it, slowly in words that are held and quickly in fast ones.
-//! Those ahead of it stay still.
+//! wraps, so letters light up gradually rather than one at a time. It's soft:
+//! bright behind it and dim ahead of it. Letters rise a little as it reaches them
+//! and sink back behind it, slowly in words that are held and quickly in fast
+//! ones. Those ahead of it stay still. The graphics card draws all that: see
+//! wipe.rs.
 //!
 //! Timing: some lyrics say when each word is sung, and then the edge is at each
 //! word on time. Most only say when each line starts, so the wipe runs at a
@@ -18,15 +18,15 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, TextStyle, Window,
-    WrapBoundary, WrappedLine, point, px, size,
+    App, Bounds, ContentMask, Hsla, Pixels, ShaderTextRun, SharedString, TextAlign, TextRun,
+    TextStyle, Window, WrapBoundary, WrappedLine, point, px, size,
 };
 
+pub use super::wipe::Swept;
 use super::{LyricLine, anim::edge_opacity};
 
-/// Width of the soft leading edge, in pixels, and how many bands draw it.
-const FEATHER: f32 = 28.0;
-const FEATHER_BANDS: usize = 4;
+/// Width of the soft leading edge, in pixels.
+pub(super) const FEATHER: f32 = 28.0;
 /// How long a line's wipe usually takes: a short lead-in plus a per-letter
 /// allowance (the user's pace setting; ~0.075s is normal singing speed).
 const CAP_BASE: f32 = 0.4;
@@ -43,9 +43,9 @@ const MIN_DURATION: f32 = 0.25;
 /// How long a letter takes to rise once the edge reaches it, in seconds, if it's
 /// sung at [`USUAL_PACE`]. Quick enough to be at the top while the soft edge is
 /// still passing.
-const RISE: f32 = 0.12;
+pub(super) const RISE: f32 = 0.12;
 /// How long it then takes to sink back.
-const SINK: f32 = 0.45;
+pub(super) const SINK: f32 = 0.45;
 /// Seconds per letter that singing usually takes.
 const USUAL_PACE: f32 = 1. / 13.;
 /// How many times as long as usual those two can take, at the least and at the
@@ -60,7 +60,7 @@ const LIFT: f32 = 0.06;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sweep {
     /// Seconds since the line started. Negative before that.
-    elapsed: f32,
+    pub(super) elapsed: f32,
     /// At least the start and the end.
     stops: Vec<Stop>,
 }
@@ -85,6 +85,14 @@ impl Stop {
 }
 
 impl Sweep {
+    /// Through text of `letters`, at the same pace all the way.
+    #[cfg(test)]
+    pub(super) fn steady(elapsed: f32, span: f32, letters: usize) -> Self {
+        let pace = span / letters as f32;
+        let stops = vec![Stop::new(0., 0, pace), Stop::new(span, letters, pace)];
+        Self { elapsed, stops }
+    }
+
     /// Seconds the wipe takes.
     fn span(&self) -> f32 {
         self.stops.last().map_or(0., |stop| stop.time)
@@ -104,7 +112,7 @@ impl Sweep {
 
     /// Its way through text that's `total` px long, with byte `at` of it
     /// `x_of(at)` px in.
-    fn path(&self, total: f32, x_of: impl Fn(usize) -> f32) -> Path {
+    pub(super) fn path(&self, total: f32, x_of: impl Fn(usize) -> f32) -> Path {
         let mut furthest = 0.;
         let last = self.stops.len().saturating_sub(1);
         let points = self.stops.iter().enumerate().map(|(i, stop)| {
@@ -135,7 +143,7 @@ struct Point {
 }
 
 /// Where the edge is when. Neither ever goes back.
-struct Path(Vec<Point>);
+pub(super) struct Path(Vec<Point>);
 
 impl Path {
     /// Where the edge is at `time`.
@@ -150,7 +158,7 @@ impl Path {
 
     /// When the edge goes past `x`, and the tempo there. If it waits there, that's
     /// after the wait.
-    fn passes(&self, x: f32) -> (f32, f32) {
+    pub(super) fn passes(&self, x: f32) -> (f32, f32) {
         let next = self.0.partition_point(|p| p.x <= x);
         match (next.checked_sub(1).map(|i| self.0[i]), self.0.get(next)) {
             (Some(a), Some(b)) => {
@@ -163,7 +171,7 @@ impl Path {
     }
 
     /// The start and end of the soft edge at `time`.
-    fn soft_edge(&self, time: f32) -> (f32, f32) {
+    pub(super) fn soft_edge(&self, time: f32) -> (f32, f32) {
         let edge = self.x_at(time);
         let mut width = FEATHER;
         for (from, to) in self.0.iter().zip(self.0.iter().skip(1)) {
@@ -177,8 +185,10 @@ impl Path {
         (edge - width, edge)
     }
 
-    /// How high a letter that starts at `x` is at `time`, 0..=1.
-    fn height(&self, time: f32, x: f32) -> f32 {
+    /// How high a letter that starts at `x` is at `time`, 0..=1. As in wipe.hlsl,
+    /// which works it out for every letter.
+    #[cfg(test)]
+    pub(super) fn height(&self, time: f32, x: f32) -> f32 {
         let (passed, tempo) = self.passes(x);
         let since = (time - passed) / tempo;
         let t = if since < RISE {
@@ -267,21 +277,6 @@ fn word_stops(line: &LyricLine, time: Option<f32>, per_char: f32) -> Vec<Stop> {
         stops.push(Stop::new(start + length, at_end, pace));
     }
     stops
-}
-
-/// The bands to paint for a soft edge from `solid_end` to `edge`, in pixels along
-/// the text as if all its rows were laid end to end: `(from, to, strength)`,
-/// strength 1 for the fully lit part, fading toward 0 across the soft edge.
-fn bands((solid_end, edge): (f32, f32)) -> Vec<(f32, f32, f32)> {
-    let mut out = vec![(0., solid_end.max(0.), 1.)];
-    let step = (edge - solid_end) / FEATHER_BANDS as f32;
-    for j in 0..FEATHER_BANDS {
-        let from = solid_end + j as f32 * step;
-        let strength = 1. - (j as f32 + 0.5) / FEATHER_BANDS as f32;
-        out.push((from.max(0.), (from + step).max(0.), strength));
-    }
-    out.retain(|(from, to, _)| to > from);
-    out
 }
 
 /// How rows of lyrics fade near the top and bottom of the view. Each row goes by
@@ -404,7 +399,8 @@ pub fn paint_faded(
     }
 }
 
-/// Like [`paint_faded`], but in `style` and as far through its wipe as `sweep` says.
+/// Like [`paint_faded`], but in `style` and as far through its wipe as `sweep`
+/// says. That can be changed later, without painting it again.
 ///
 /// `unlit`/`lit` are the colors ahead of and behind the edge. Letters only
 /// go up to `raise` of the full height.
@@ -418,21 +414,17 @@ pub fn paint_swept(
     fade: EdgeFade,
     bounds: Bounds<Pixels>,
     window: &mut Window,
-) {
+) -> Option<Swept> {
     let line_height = style.line_height_in_pixels(window.rem_size());
-    let Some(line) = shape(text, style, lit, bounds.size.width, window) else {
-        return;
-    };
+    let line = shape(text, style, lit, bounds.size.width, window)?;
     let layout = &line.unwrapped_layout;
     let total = f32::from(layout.width);
     let path = sweep.path(total, |at| f32::from(layout.x_for_index(at)));
-    let mut bands = bands(path.soft_edge(sweep.elapsed));
-    let lit_end = bands.last().map_or(0., |(_, to, _)| *to);
-    bands.push((lit_end, f32::INFINITY, 0.));
 
     let scale = window.scale_factor();
     let lift = f32::from(layout.font_size) * LIFT * scale * raise;
     let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+    let swept = Swept::new(path, sweep, (unlit, lit), lift, scale);
 
     let glyphs: Vec<_> = layout
         .runs
@@ -446,99 +438,38 @@ pub fn paint_swept(
     let mut wraps = line.wrap_boundaries.iter().peekable();
     let mut row = 0;
     let mut row_start = px(0.);
-
-    window.paint_layer(|window| {
-        for (i, &(run_ix, glyph_ix, font_id, glyph)) in glyphs.iter().enumerate() {
-            let starts_row = |b: &&WrapBoundary| b.run_ix == run_ix && b.glyph_ix == glyph_ix;
-            if wraps.next_if(starts_row).is_some() {
-                row += 1;
-                row_start = glyph.position.x;
-            }
-            let opacity = fade.row_opacity(bounds.top(), line_height, row);
-            if opacity <= 0. {
-                continue;
-            }
-            let start = f32::from(glyph.position.x);
-            let end = glyphs
-                .get(i + 1)
-                .map_or(total, |(.., next)| f32::from(next.position.x))
-                .max(start);
-            let origin = point(
+    let mut letters = Vec::with_capacity(glyphs.len());
+    for (i, &(run_ix, glyph_ix, font_id, glyph)) in glyphs.iter().enumerate() {
+        let starts_row = |b: &&WrapBoundary| b.run_ix == run_ix && b.glyph_ix == glyph_ix;
+        if wraps.next_if(starts_row).is_some() {
+            row += 1;
+            row_start = glyph.position.x;
+        }
+        let opacity = fade.row_opacity(bounds.top(), line_height, row);
+        if opacity <= 0. {
+            continue;
+        }
+        let start = f32::from(glyph.position.x);
+        let end = glyphs
+            .get(i + 1)
+            .map_or(total, |(.., next)| f32::from(next.position.x))
+            .max(start);
+        letters.push(ShaderTextRun {
+            origin: point(
                 bounds.left() + glyph.position.x - row_start,
                 bounds.top() + line_height * row as f32 + baseline + glyph.position.y,
-            );
-            let up = lift * path.height(sweep.elapsed, start);
-            let baseline_y = (f32::from(origin.y) * scale).round();
-            let at = |up: f32| point(origin.x, px((baseline_y - up) / scale));
-            if glyph.is_emoji {
-                window
-                    .paint_emoji(at(up.round()), font_id, glyph.id, layout.font_size)
-                    .ok();
-                continue;
-            }
-            let paint = |window: &mut Window, strength: f32| {
-                let alpha = (unlit.a + (lit.a - unlit.a) * strength) * opacity;
-                let (lower, upper) = between_pixels(alpha, up.fract());
-                for (up, a) in [(up.floor(), lower), (up.floor() + 1., upper)] {
-                    if a > 0. {
-                        let color = Hsla { a, ..lit };
-                        window
-                            .paint_glyph(at(up), font_id, glyph.id, layout.font_size, color)
-                            .ok();
-                    }
-                }
-            };
-
-            // Most letters are in one band as a whole.
-            let whole = bands
-                .iter()
-                .find(|(from, to, _)| start >= *from && end <= *to);
-            if let Some(&(_, _, strength)) = whole {
-                paint(window, strength);
-                continue;
-            }
-            // Slices meet at whole pixels, or they would overlap there. The outer
-            // ones have room for letters that lean out of their space.
-            let slice_x = |x: f32| {
-                let x = f32::from(bounds.left() - row_start) + x.clamp(start, end);
-                px((x * scale).round() / scale)
-            };
-            for &(from, to, strength) in &bands {
-                if to <= start || from >= end {
-                    continue;
-                }
-                let left = slice_x(from) - if from <= start { line_height } else { px(0.) };
-                let right = slice_x(to) + if to >= end { line_height } else { px(0.) };
-                if right <= left {
-                    continue;
-                }
-                let clip = Bounds::new(
-                    point(left, origin.y - line_height * 2.),
-                    size(right - left, line_height * 4.),
-                );
-                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                    paint(window, strength);
-                });
-            }
-        }
-    });
-}
-
-/// Letters can only be drawn at whole pixels, so one that's `part` of the way
-/// from a pixel to the one above is drawn at both. These are the alphas for the
-/// lower and the upper copy that make it look like one of `alpha`.
-fn between_pixels(alpha: f32, part: f32) -> (f32, f32) {
-    if part <= 0. {
-        (alpha, 0.)
-    } else if alpha < 0.99 {
-        // Where they overlap, they add up to exactly `alpha`.
-        let upper = alpha * part;
-        ((alpha - upper) / (1. - upper), upper)
-    } else {
-        // One of them has to be opaque for that.
-        let part = part * 2.;
-        (alpha * (2. - part).min(1.), alpha * part.min(1.))
+            ),
+            font_id,
+            glyph_id: glyph.id,
+            font_size: layout.font_size,
+            is_emoji: glyph.is_emoji,
+            data: swept.letter(start, end, f32::from(row_start - bounds.left()), opacity),
+        });
     }
+    // With room for letters that lean out of their space or go up.
+    let area = bounds.dilate(line_height);
+    window.paint_shader_text(area, swept.text(), letters).ok()?;
+    Some(swept)
 }
 
 #[cfg(test)]
@@ -618,7 +549,6 @@ mod tests {
         let usual = 3. * PACE;
         assert!(near(path.x_at(usual), 40.) && near(path.x_at(8.), 40.));
         assert_eq!(path.soft_edge(8.), (40., 40.));
-        assert_eq!(bands(path.soft_edge(8.)), [(0., 40., 1.)]);
         assert!(near(path.passes(40.).0, 9.));
         // The soft edge opens again as it goes on, up to its full width.
         let (from, to) = path.soft_edge(9.1);
@@ -691,23 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn a_letter_between_pixels_keeps_its_brightness() {
-        for alpha in [0.24, 0.6, 0.95, 1.] {
-            assert_eq!(between_pixels(alpha, 0.), (alpha, 0.));
-            for part in [0.1, 0.5, 0.9] {
-                let (lower, upper) = between_pixels(alpha, part);
-                let both = upper + lower * (1. - upper);
-                assert!((both - alpha).abs() < 1e-3, "{alpha} {part}: {both}");
-            }
-            let (lower, upper) = between_pixels(alpha, 0.9999);
-            assert!(
-                lower < 0.01 && (upper - alpha).abs() < 0.01,
-                "{lower} {upper}"
-            );
-        }
-    }
-
-    #[test]
     fn progress_runs_at_singing_pace_from_line_start() {
         // 10 letters: cap is 0.4 + 0.75 = 1.15s, shorter than the gap.
         assert_eq!(
@@ -768,23 +681,9 @@ mod tests {
     }
 
     #[test]
-    fn bands_light_nothing_at_start_everything_at_end() {
-        assert!(bands((-FEATHER, 0.)).is_empty());
-        let end = bands((300., 300. + FEATHER));
-        // Fully lit across the whole text, and every faint band past it.
-        assert_eq!(end[0], (0., 300., 1.));
-        assert!(end[1..].iter().all(|(from, _, _)| *from >= 300.));
-    }
-
-    #[test]
-    fn bands_fade_and_tile_without_gaps() {
-        let bs = bands((136., 164.));
-        for w in bs.windows(2) {
-            assert!((w[0].1 - w[1].0).abs() < 1e-3, "gap between {w:?}");
-            assert!(w[0].2 > w[1].2, "strength should fall: {w:?}");
-        }
-        // Midway the soft edge sits around the middle of the text.
-        let edge = bs.last().unwrap().1;
-        assert!((edge - 164.).abs() < 1., "{edge}");
+    fn the_soft_edge_is_outside_the_text_at_the_start_and_end() {
+        let path = Sweep::steady(0., 2., 10).path(300., |at| at as f32 * 30.);
+        assert!(path.soft_edge(0.).1 <= 0.);
+        assert!(near(path.soft_edge(2.).0, 300.) && near(path.soft_edge(9.).0, 300.));
     }
 }

@@ -28,7 +28,7 @@ fn main() {
     shaders::compile();
 }
 
-/// Compile the lyrics background's shaders now, which takes a couple of
+/// Compile the shaders of the lyrics and their background now, which takes a couple of
 /// seconds, so the app starts with them ready.
 #[cfg(windows)]
 mod shaders {
@@ -42,33 +42,47 @@ mod shaders {
         core::{PCSTR, s},
     };
 
-    const PARTS: [&str; 2] = ["src/lyrics/swirl.hlsl", "src/lyrics/visuals.hlsl"];
-
     pub fn compile() {
+        program(
+            &["src/lyrics/swirl.hlsl", "src/lyrics/visuals.hlsl"],
+            &[
+                (s!("vertex"), s!("vs_4_0"), "vertex.cso"),
+                (s!("pixel"), s!("ps_4_0"), "pixel.cso"),
+                (s!("window"), s!("ps_4_0"), "window.cso"),
+            ],
+        );
+        program(
+            &["src/lyrics/wipe.hlsl"],
+            &[
+                (s!("vertex"), s!("vs_4_1"), "wipe_vertex.cso"),
+                (s!("pixel"), s!("ps_4_1"), "wipe_pixel.cso"),
+            ],
+        );
+    }
+
+    /// Compile what these files are together: each entry point, for what, and the
+    /// name for the result.
+    fn program(parts: &[&str], entries: &[(PCSTR, PCSTR, &str)]) {
         let mut source = String::new();
-        for part in PARTS {
+        for part in parts {
             println!("cargo:rerun-if-changed={part}");
             source += &fs::read_to_string(part).unwrap();
         }
         let out = std::env::var("OUT_DIR").unwrap();
-        for (entry, target, file) in [
-            (s!("vertex"), s!("vs_4_0"), "vertex.cso"),
-            (s!("pixel"), s!("ps_4_0"), "pixel.cso"),
-            (s!("finish"), s!("ps_4_0"), "finish.cso"),
-        ] {
-            let code = one(&source, entry, target);
+        for &(entry, target, file) in entries {
+            let code = one(&source, &parts.join(" + "), entry, target);
             fs::write(Path::new(&out).join(file), bytes(&code)).unwrap();
         }
     }
 
-    fn one(source: &str, entry: PCSTR, target: PCSTR) -> ID3DBlob {
+    fn one(source: &str, name: &str, entry: PCSTR, target: PCSTR) -> ID3DBlob {
         let (mut code, mut errors) = (None, None);
         // SAFETY: the source is passed with its length, and the rest are locals.
         let done = unsafe {
             D3DCompile(
                 source.as_ptr().cast(),
                 source.len(),
-                s!("swirl.hlsl"),
+                None,
                 None,
                 None,
                 entry,
@@ -83,10 +97,7 @@ mod shaders {
             let why = errors
                 .as_ref()
                 .map(|e| String::from_utf8_lossy(bytes(e)).into_owned());
-            panic!(
-                "the shader doesn't compile: {err}\n{}",
-                why.unwrap_or_default()
-            );
+            panic!("{name} doesn't compile: {err}\n{}", why.unwrap_or_default());
         }
         code.expect("no shader code")
     }

@@ -67,7 +67,12 @@ pub struct Settings {
     /// In percent.
     pub liquid_speed: u32,
     /// One of [`LIQUID_FPS`].
+    #[serde(rename = "background_fps")]
     pub liquid_fps: u32,
+    /// Where that used to be saved, when frames cost more and it was 30 unless
+    /// changed.
+    #[serde(rename = "liquid_fps", skip_serializing)]
+    pub old_liquid_fps: Option<u32>,
 
     // ---- appearance ----
     pub accent: Accent,
@@ -132,6 +137,7 @@ impl Default for Settings {
             liquid: true,
             liquid_speed: 100,
             liquid_fps: LIQUID_FPS_DEFAULT,
+            old_liquid_fps: None,
             accent: Accent::Blue,
             custom_accent: 0x5b8cff,
             sidebar_width: SIDEBAR_DEFAULT,
@@ -159,7 +165,7 @@ pub const LIQUID_SPEED_STEP: u32 = 10;
 /// The most frames a second it can be held to. 0 is every one the monitor
 /// shows.
 pub const LIQUID_FPS: [u32; 5] = [15, 30, 60, 120, 0];
-const LIQUID_FPS_DEFAULT: u32 = 30;
+const LIQUID_FPS_DEFAULT: u32 = 60;
 
 impl Settings {
     /// The time between frames of the moving background, if they're limited.
@@ -205,6 +211,9 @@ impl Settings {
         // Whole steps, so stepping always comes back to 100%.
         self.liquid_speed = (self.liquid_speed / LIQUID_SPEED_STEP * LIQUID_SPEED_STEP)
             .clamp(LIQUID_SPEED_MIN, LIQUID_SPEED_MAX);
+        if let Some(fps) = self.old_liquid_fps.take().filter(|fps| *fps != 30) {
+            self.liquid_fps = fps;
+        }
         if !LIQUID_FPS.contains(&self.liquid_fps) {
             self.liquid_fps = LIQUID_FPS_DEFAULT;
         }
@@ -324,12 +333,13 @@ impl BackgroundStyle {
     ];
 
     /// How much of the screen's resolution it needs, across and down. Soft ones
-    /// look the same stretched from a small image. Ribbons' threads run across,
+    /// look the same enlarged from a small image. Ribbons' threads run across,
     /// so only need it all downward.
     pub fn detail(self) -> (f32, f32) {
         match self {
             BackgroundStyle::Ribbons => (0.5, 1.),
-            BackgroundStyle::Bloom => (0.5, 0.5),
+            BackgroundStyle::Bloom => (1., 1.),
+            BackgroundStyle::Nebula => (0.5, 0.5),
             _ => (0.25, 0.25),
         }
     }
@@ -450,6 +460,24 @@ mod tests {
     }
 
     #[test]
+    fn the_old_frame_rate_only_carries_over_if_it_was_chosen() {
+        let read = |json: &str| {
+            let s: Settings = serde_json::from_str(json).unwrap();
+            s.sanitized().liquid_fps
+        };
+        assert_eq!(read("{}"), 60);
+        assert_eq!(read(r#"{ "liquid_fps": 30 }"#), 60);
+        assert_eq!(read(r#"{ "liquid_fps": 120 }"#), 120);
+        assert_eq!(read(r#"{ "liquid_fps": 0 }"#), 0);
+        // Choosing it now sticks.
+        let s = Settings {
+            liquid_fps: 30,
+            ..Settings::default()
+        };
+        assert_eq!(read(&serde_json::to_string(&s).unwrap()), 30);
+    }
+
+    #[test]
     fn crossfade_reads_whole_seconds_and_keeps_to_steps() {
         let read = |secs: &str| {
             let json = format!(r#"{{ "crossfade_secs": {secs} }}"#);
@@ -467,7 +495,7 @@ mod tests {
     fn out_of_range_values_are_clamped() {
         let s: Settings = serde_json::from_str(
             r#"{ "volume": 7, "karaoke_pace": 9, "lyrics_offset_ms": -99999, "crossfade_secs": 99,
-                "liquid_speed": 0, "liquid_fps": 7 }"#,
+                "liquid_speed": 0, "background_fps": 7 }"#,
         )
         .unwrap();
         let s = s.sanitized();
@@ -476,7 +504,7 @@ mod tests {
         assert_eq!(s.crossfade_secs, CROSSFADE_MAX);
         assert_eq!(s.lyrics_offset_ms, -OFFSET_LIMIT_MS);
         assert_eq!(s.liquid_speed, LIQUID_SPEED_MIN);
-        assert_eq!(s.liquid_interval(), Some(Duration::from_secs(1) / 30));
+        assert_eq!(s.liquid_interval(), Some(Duration::from_secs(1) / 60));
         let s = Settings {
             liquid_fps: 0,
             liquid_speed: 125,
