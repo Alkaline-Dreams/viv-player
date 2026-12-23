@@ -38,7 +38,7 @@ use crate::{
 };
 
 /// Playlist page cover art (square, logical px).
-const PLAYLIST_HERO_ART: f32 = 216.;
+pub(super) const PLAYLIST_HERO_ART: f32 = 216.;
 /// The most icons side by side in the cover picker: half of them, so they
 /// make two even rows.
 const ICONS_PER_ROW: f32 = PlaylistIcon::ALL.len().div_ceil(2) as f32;
@@ -360,7 +360,12 @@ impl MusicPlayer {
                                     }))
                                     .into_any_element(),
                             })
-                            .child(div().text_sm().text_color(rgb(MUTED)).child(meta_line))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(with_alpha(TEXT, 0.8))
+                                    .child(meta_line),
+                            )
                             .when(row_count > 0, |d| {
                                 d.child(
                                     div()

@@ -15,7 +15,7 @@ use crate::{
     format::{format_count, format_duration_long},
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale},
+    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale, with_alpha},
     ui::{
         decoded_images::art_at,
         icons::{Icon, icon},
@@ -40,7 +40,9 @@ pub(super) fn card_min_width(usable: f32, min_w: f32, gap: f32) -> f32 {
 /// are covers above them.
 const SONGS_ROOM: f32 = 254.;
 /// Space above and below the cover at the top of a page.
-const HEADER_PADDING: f32 = 50.;
+pub(super) const HEADER_PADDING: f32 = 50.;
+/// Cover at the top of an album's page (square, logical px).
+pub(super) const ALBUM_HERO_ART: f32 = 176.;
 /// Smallest the cover at the top of a page gets: as tall as what's beside it.
 const MIN_HEADER_COVER: f32 = 104.;
 
@@ -313,34 +315,38 @@ impl MusicPlayer {
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(with_alpha(TEXT, 0.8))
                     .child(details.join(", ")),
             );
 
         let buttons = play_buttons(album.track_indices, cx);
 
         // Like a playlist's: point at the cover to change it.
-        let cover = cover_tile(album.thumb, scaled(self.header_cover(176., 0.)), Icon::Disc)
-            .id("album-cover-edit")
-            .group("album-cover")
-            .cursor_pointer()
-            .tooltip(|_, cx| cx.new(|_| TextTooltip("Change cover".into())).into())
-            .on_click(cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)))
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(scaled(8.)))
-                    .right(px(scaled(8.)))
-                    .size(px(scaled(36.)))
-                    .rounded(px(CORNER))
-                    .bg(rgb(PANEL))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(0.)
-                    .group_hover("album-cover", |s| s.opacity(1.))
-                    .child(icon(Icon::Edit, scaled(17.), TEXT)),
-            );
+        let cover = cover_tile(
+            album.thumb,
+            scaled(self.header_cover(ALBUM_HERO_ART, 0.)),
+            Icon::Disc,
+        )
+        .id("album-cover-edit")
+        .group("album-cover")
+        .cursor_pointer()
+        .tooltip(|_, cx| cx.new(|_| TextTooltip("Change cover".into())).into())
+        .on_click(cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)))
+        .child(
+            div()
+                .absolute()
+                .bottom(px(scaled(8.)))
+                .right(px(scaled(8.)))
+                .size(px(scaled(36.)))
+                .rounded(px(CORNER))
+                .bg(rgb(PANEL))
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(0.)
+                .group_hover("album-cover", |s| s.opacity(1.))
+                .child(icon(Icon::Edit, scaled(17.), TEXT)),
+        );
 
         div()
             .flex_1()

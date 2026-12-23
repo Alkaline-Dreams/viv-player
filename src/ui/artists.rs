@@ -14,7 +14,7 @@ use crate::{
     },
     format::{format_count, format_duration_long},
     library::{self, AlbumSummary, ArtistSummary},
-    theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, scaled, with_alpha},
+    theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, TEXT, scaled, with_alpha},
     ui::{
         albums::{
             card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
@@ -28,6 +28,12 @@ use crate::{
 
 /// Narrowest an artist gets before a column is dropped (unscaled).
 const MIN_ARTIST_W: f32 = 280.;
+
+pub(super) struct ArtistHeader {
+    /// Unscaled.
+    pub(super) picture: f32,
+    small_albums: bool,
+}
 
 fn render_artist(
     ix: usize,
@@ -229,6 +235,26 @@ impl MusicPlayer {
         self.with_scrollbar(grid.into_any_element(), ScrollTarget::Grid, cx)
     }
 
+    /// How large the open artist's picture and albums are.
+    pub(super) fn artist_header(&self) -> ArtistHeader {
+        let albums = self.view_cache.artist_albums.as_ref();
+        let show_albums = self.settings.artist_albums
+            && albums.is_some_and(|(key, albums)| {
+                !albums.is_empty() && self.nav == NavView::ArtistDetail(key.clone())
+            });
+        let below = if show_albums { ALBUMS_HEIGHT } else { 0. };
+        let beside_large = self.header_cover(PICTURE, below);
+        let small_albums = show_albums && beside_large < SMALL_PICTURE;
+        ArtistHeader {
+            picture: if small_albums {
+                self.header_cover(SMALL_PICTURE, SMALL_ALBUMS_HEIGHT)
+            } else {
+                beside_large
+            },
+            small_albums,
+        }
+    }
+
     pub(crate) fn render_artist_detail(
         &self,
         key: String,
@@ -266,12 +292,15 @@ impl MusicPlayer {
             })
             .unwrap_or_default();
 
-        let facts = div().text_sm().text_color(rgb(MUTED)).child(format!(
-            "{}, {}, {}",
-            format_count(artist.album_count, "album"),
-            format_count(artist.track_indices.len(), "song"),
-            format_duration_long(artist.total_duration)
-        ));
+        let facts = div()
+            .text_sm()
+            .text_color(with_alpha(TEXT, 0.8))
+            .child(format!(
+                "{}, {}, {}",
+                format_count(artist.album_count, "album"),
+                format_count(artist.track_indices.len(), "song"),
+                format_duration_long(artist.total_duration)
+            ));
 
         let show_albums = self.settings.artist_albums;
         let buttons = play_buttons(songs, cx).when(!artist_albums.is_empty(), |buttons| {
@@ -290,17 +319,11 @@ impl MusicPlayer {
         });
 
         let show_albums = show_albums && !artist_albums.is_empty();
-        let below = if show_albums { ALBUMS_HEIGHT } else { 0. };
-        let beside_large = self.header_cover(PICTURE, below);
-        let small_albums = show_albums && beside_large < SMALL_PICTURE;
-        let picture_px = if small_albums {
-            self.header_cover(SMALL_PICTURE, SMALL_ALBUMS_HEIGHT)
-        } else {
-            beside_large
-        };
+        let header = self.artist_header();
+        let small_albums = header.small_albums;
         let picture = cover_tile(
             self.artist_picture(&artist),
-            scaled(picture_px),
+            scaled(header.picture),
             Icon::Users,
         )
         .id("artist-picture")

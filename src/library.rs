@@ -239,7 +239,7 @@ impl PlaylistGradient {
     /// The colors of the tile's top left and bottom right corners.
     pub fn stops(self, accent: u32) -> (u32, u32) {
         match self {
-            PlaylistGradient::Accent => (accent & 0x00ff_ffff, shade(accent, 40., 0.42)),
+            PlaylistGradient::Accent => (accent & 0x00ff_ffff, gradient_end(accent)),
             PlaylistGradient::Ocean => (0x2fb4c8, 0x1a2f78),
             PlaylistGradient::Sunset => (0xffa04f, 0x6a2a86),
             PlaylistGradient::Aurora => (0x45d6a0, 0x46309a),
@@ -268,6 +268,11 @@ impl PlaylistGradient {
             PlaylistGradient::Custom { .. } => return None,
         })
     }
+}
+
+/// What a gradient that starts with `color` ends in.
+pub fn gradient_end(color: u32) -> u32 {
+    shade(color, 40., 0.42)
 }
 
 /// `color` at `value` times its brightness, with its hue turned by `degrees`

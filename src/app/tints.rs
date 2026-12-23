@@ -14,8 +14,8 @@ use crate::{
         MusicPlayer,
         state::{NavView, QueueSource},
     },
-    library::{PlaylistCoverMode, UserPlaylist},
-    lyrics::backdrop::{LyricsBackdrop, tint_of},
+    library::{PlaylistCoverMode, UserPlaylist, gradient_end},
+    lyrics::backdrop::{LyricsBackdrop, tint_of, vivid_tint_of},
     settings::palette,
     theme::{PANEL, lerp},
     ui::{color_picker::blend_rgb, decoded_images::prepare_large_art},
@@ -96,12 +96,9 @@ pub(crate) struct Tints {
     changed: Option<Instant>,
     /// The playing song's color.
     pub(crate) song: Tint,
-    /// The color of the album, artist or playlist whose page is open, if it
-    /// has a cover.
-    pub(crate) page: Option<Tint>,
-    /// What the page's color turns into across the top, for a playlist whose
-    /// icon is on a gradient.
-    pub(crate) page_end: Option<u32>,
+    /// The colors on the left and right of the album, artist or playlist whose
+    /// page is open, from its cover or its icon's gradient.
+    pub(crate) page: Option<(u32, u32)>,
     /// The playing song's cover in the sidebar.
     pub(crate) cover: Option<Arc<Image>>,
     /// Since when the next one has been waited for.
@@ -120,7 +117,6 @@ impl Default for Tints {
             changed: None,
             song: Tint::NONE,
             page: None,
-            page_end: None,
             cover: None,
             cover_wait: None,
             cover_opened: None,
@@ -225,34 +221,35 @@ impl MusicPlayer {
             window.request_animation_frame();
         }
 
-        self.tints.page_end = None;
-        self.tints.page = match &self.nav {
+        let cover = match &self.nav {
             NavView::AlbumDetail(key) => {
                 let album = self.view_cache.all_albums.iter().find(|a| a.key == *key);
-                let cover = album.and_then(|a| a.thumb.clone());
-                cover.and_then(|c| self.tints.now(&c))
+                album.and_then(|a| a.thumb.clone())
             }
             NavView::ArtistDetail(key) => {
                 let artist = self.view_cache.all_artists.iter().find(|a| a.key == *key);
-                let cover = artist.and_then(|a| self.artist_picture(a));
-                cover.and_then(|c| self.tints.now(&c))
+                artist.and_then(|a| self.artist_picture(a))
             }
             NavView::Playlist(ix) => {
                 let playlist = self.library_store.playlists.get(*ix);
-                let cover = playlist.and_then(|pl| self.playlist_cover_image(*ix, pl));
-                match cover.and_then(|c| self.tints.now(&c)) {
-                    Some(color) => Some(color),
-                    // The icon's tile, from one corner to the other.
-                    None => playlist.map(|pl| {
-                        let (start, end) = pl.gradient.stops(palette().accent);
-                        self.tints.page_end = Some(tint_of(end));
-                        tint_of(start)
-                    }),
-                }
+                playlist.and_then(|pl| self.playlist_cover_image(*ix, pl))
             }
             _ => None,
-        }
-        .map(|color| Tint::new(Some(color)));
+        };
+        self.tints.page = match (cover.and_then(|c| self.tints.now(&c)), &self.nav) {
+            // Its end is darker too: blues and grays have next to no other hue
+            // to turn to.
+            (Some(color), _) => {
+                let end = vivid_tint_of(gradient_end(color));
+                Some((vivid_tint_of(color), blend_rgb(end, 0x000000, 0.3)))
+            }
+            // The icon's tile, from one corner to the other.
+            (None, NavView::Playlist(ix)) => self.library_store.playlists.get(*ix).map(|pl| {
+                let (start, end) = pl.gradient.stops(palette().accent);
+                (vivid_tint_of(start), vivid_tint_of(end))
+            }),
+            _ => None,
+        };
         self.step_sidebar_cover(window, cx);
     }
 

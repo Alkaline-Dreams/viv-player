@@ -25,7 +25,12 @@ use crate::{
         BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled, ui_scale,
         ui_scale_for, with_alpha,
     },
-    ui::widgets::fraction_in,
+    ui::{
+        albums::{ALBUM_HERO_ART, HEADER_PADDING},
+        playlist_page::PLAYLIST_HERO_ART,
+        topbar::TOPBAR_HEIGHT,
+        widgets::fraction_in,
+    },
 };
 
 /// What a keyboard shortcut does, while shortcuts are `free` to be used.
@@ -415,40 +420,54 @@ impl Render for MusicPlayer {
 }
 
 impl MusicPlayer {
-    /// The color at the top of a page: its cover's, or a hint of the
-    /// accent color without one. A playlist's icon on a gradient gives the
-    /// gradient, from left to right, as on its tile.
+    /// The color at the top of a page: a gradient from left to right, made from
+    /// its cover or its icon's, or a hint of the accent color without either.
     fn render_page_wash(&self) -> impl IntoElement + use<> {
-        let (tint, amount, height) = match self.tints.page {
-            Some(tint) => (tint, 0.85, 440.),
-            None => (Tint::accent(), 0.16, 320.),
+        // In enough parts that none of them shows.
+        const PARTS: u8 = 10;
+        let (start, end, height) = match self.tints.page {
+            Some((start, end)) => (start, end, self.page_header_height() + 130.),
+            None => {
+                let accent = Tint::accent().over(BG, 0.16);
+                (accent, accent, 320.)
+            }
         };
-        let start = rgb(tint.over(BG, amount));
-        let end = self
-            .tints
-            .page_end
-            .filter(|_| self.tints.page.is_some())
-            .map_or(start, |end| {
-                rgb(Tint { color: end, ..tint }.over(BG, amount))
-            });
+        // Most of the color is in the upper half, and it's nearly gone by the
+        // songs.
+        let dark = |part: u8| {
+            let t = f32::from(part) / f32::from(PARTS);
+            with_alpha(BG, (t * t * (3. - 2. * t)).powf(1.3))
+        };
+        let part_height = scaled(height / f32::from(PARTS));
         div()
             .absolute()
             .top_0()
             .left_0()
             .w_full()
-            .h(px(scaled(height)))
+            .h(px(part_height * f32::from(PARTS)))
             .bg(linear_gradient(
                 90.,
-                linear_color_stop(start, 0.),
-                linear_color_stop(end, 1.),
+                linear_color_stop(rgb(start), 0.),
+                linear_color_stop(rgb(end), 1.),
             ))
-            .child(div().size_full().bg(linear_gradient(
-                180.,
-                linear_color_stop(with_alpha(BG, 0.), 0.),
-                linear_color_stop(rgb(BG), 1.),
-            )))
+            .children((0..PARTS).map(|part| {
+                div().w_full().h(px(part_height)).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(dark(part), 0.),
+                    linear_color_stop(dark(part + 1), 1.),
+                ))
+            }))
     }
 
+    /// From the top of the view to what's under the page's header (unscaled).
+    fn page_header_height(&self) -> f32 {
+        let cover = match &self.nav {
+            NavView::AlbumDetail(_) => self.header_cover(ALBUM_HERO_ART, 0.),
+            NavView::ArtistDetail(_) => self.artist_header().picture,
+            _ => self.header_cover(PLAYLIST_HERO_ART, 0.),
+        };
+        TOPBAR_HEIGHT + cover + HEADER_PADDING
+    }
     /// Follow the pointer during a drag, wherever it goes. An open dialog
     /// keeps the pointer from everything under it, so this listens to the
     /// window itself.

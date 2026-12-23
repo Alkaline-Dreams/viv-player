@@ -164,7 +164,12 @@ impl MusicPlayer {
                 .min_w_0()
                 .truncate()
                 .text_sm()
-                .text_color(rgb(DIM))
+                .text_color(if self.tints.page.is_some() {
+                    // Shows on any cover's color.
+                    with_alpha(TEXT, 0.7)
+                } else {
+                    rgb(DIM).into()
+                })
                 .child(placeholder)
                 .into_any_element()
         } else {

@@ -387,6 +387,32 @@ pub fn tint_of(color: u32) -> u32 {
     Lab::from_rgb([c.r, c.g, c.b]).tint()
 }
 
+/// `color` as lively as white text on it allows, for the top of a page.
+pub fn vivid_tint_of(color: u32) -> u32 {
+    const LIGHT: f32 = 0.55;
+    const MOST_CHROMA: f32 = 0.19;
+    let c = rgb(color);
+    let lab = Lab::from_rgb([c.r, c.g, c.b]);
+    let chroma = lab.chroma();
+    // Grays stay gray.
+    let wanted = (chroma * 1.5).min(MOST_CHROMA);
+    let mut scale = wanted / chroma.max(0.001);
+    loop {
+        let vivid = Lab {
+            l: LIGHT,
+            a: lab.a * scale,
+            b: lab.b * scale,
+        };
+        // Colors the screen can't show would change their hue.
+        let fits = |c: f32| (-0.001..=1.).contains(&c);
+        if scale < 0.05 || vivid.to_linear().into_iter().all(fits) {
+            let [r, g, b] = vivid.to_rgb().map(|c| (c * 255.).round() as u32);
+            return (r << 16) | (g << 8) | b;
+        }
+        scale *= 0.95;
+    }
+}
+
 /// What's behind the lights in the styles other than liquid: all of the cover's
 /// colors together, nearly black.
 pub(super) fn night(spots: &[Lab; SPOTS]) -> Lab {
@@ -991,6 +1017,23 @@ mod tests {
         let cover = LyricsBackdrop::from_image(&striped(&[([200, 30, 40], 64)]), 1);
         let red = rgb(cover.tint());
         assert!(red.r > red.g * 2. && red.r > red.b * 1.5);
+    }
+
+    #[test]
+    fn playlist_colors_are_livelier_but_white_text_shows_on_them() {
+        for color in [0xffe000, 0x0000ff, 0xf06292, 0x45d6a0, 0xff8340] {
+            let lab = |color| {
+                let c = rgb(color);
+                Lab::from_rgb([c.r, c.g, c.b])
+            };
+            let (tint, vivid) = (lab(tint_of(color)), lab(vivid_tint_of(color)));
+            assert!((vivid.l - 0.55).abs() < 0.02, "{color:06x} gives {vivid:?}");
+            assert!(vivid.chroma() > tint.chroma(), "{color:06x}");
+            let turned = vivid.a * tint.b - vivid.b * tint.a;
+            assert!(turned.abs() < 0.2 * vivid.chroma() * tint.chroma());
+        }
+        let gray = vivid_tint_of(0x808080);
+        assert!((gray >> 16).abs_diff(gray & 0xff) < 4);
     }
 
     #[test]
