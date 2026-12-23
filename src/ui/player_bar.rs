@@ -51,10 +51,7 @@ impl MusicPlayer {
     /// The cover is large, so it isn't in the bar. It can still be hidden: see
     /// [`Self::page_shows_cover`].
     pub(crate) fn large_cover_fits(&self) -> bool {
-        // Next to lyrics it's always large, whatever is chosen elsewhere.
-        (self.settings.large_cover || self.page_shows_lyrics())
-            && self.large_cover_possible()
-            && !self.full_view.open
+        self.settings.large_cover && self.large_cover_possible() && !self.full_view.open
     }
 
     /// The album of the playing song, if it's in the library.
@@ -133,9 +130,7 @@ impl MusicPlayer {
                 .justify_center()
                 .child(icon(Icon::Music, (side * 0.28).round(), DIM)),
         };
-        Some(frame.when(self.nav != NavView::Lyrics, |d| {
-            d.child(self.cover_size_button(true, cx))
-        }))
+        Some(frame.child(self.cover_size_button(true, cx)))
     }
 
     fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -179,8 +174,8 @@ impl MusicPlayer {
                 .justify_center()
                 .child(icon(Icon::Music, 26., MUTED)),
         };
-        // The Lyrics page decides for itself.
-        let can_grow = self.large_cover_possible() && self.nav != NavView::Lyrics;
+        // It would only disappear while the page has it.
+        let can_grow = self.large_cover_possible() && !self.page_shows_cover();
         frame.when(can_grow, |d| d.child(self.cover_size_button(false, cx)))
     }
 

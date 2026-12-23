@@ -182,13 +182,6 @@ impl MusicPlayer {
             && self.shown_song.as_ref().is_some_and(|s| !s.has_lyrics)
     }
 
-    /// The Lyrics page is open and shows lyrics. Stays true while the next
-    /// song loads, until that turns out to have none.
-    pub(crate) fn page_shows_lyrics(&self) -> bool {
-        self.nav == NavView::Lyrics
-            && (self.lyrics().is_some() || self.shown_song.as_ref().is_some_and(|s| s.has_lyrics))
-    }
-
     pub(crate) fn render_lyrics(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let wrap = |content: AnyElement| {
             div()
