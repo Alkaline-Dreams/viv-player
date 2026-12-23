@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit,
-    Pixels, Point, SharedString, Stateful, TextAlign, Window, canvas, div, fill, point, prelude::*,
-    px, relative, rgb, size,
+    Pixels, Point, ShapedLine, SharedString, Stateful, TextAlign, Window, canvas, div, fill, point,
+    prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
@@ -308,6 +308,35 @@ pub(crate) fn playing_marker(t: f32, color: u32, spot: Option<SharedSpot>) -> Di
         }))
 }
 
+/// Lay out one line of text in the font it's drawn in, and how large that is.
+fn shape_field(text: SharedString, window: &Window) -> (ShapedLine, Pixels) {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text, font_size, &[run], None);
+    (line, font_size)
+}
+
+/// Goes over text that turns into a [`name_field`] when it's clicked, so that
+/// the click can already put the caret where it was.
+pub(crate) fn field_measure(
+    text: SharedString,
+    layout: Rc<RefCell<FieldLayout>>,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut l = layout.borrow_mut();
+            l.origin_x = f32::from(bounds.origin.x);
+            l.line = Some(shape_field(text, window).0);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Draw a [`TextEdit`] as a one-line field `height` tall: the text with its
 /// selection and caret, scrolled sideways to keep the caret in view. Font
 /// size, weight and colour come from the parent. What it measures goes into
@@ -327,12 +356,7 @@ pub(crate) fn name_field(
         canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
-                let style = window.text_style();
-                let font_size = style.font_size.to_pixels(window.rem_size());
-                let run = style.to_run(text.len());
-                let line = window
-                    .text_system()
-                    .shape_line(text.clone(), font_size, &[run], None);
+                let (line, font_size) = shape_field(text, window);
                 let caret_x = f32::from(line.x_for_index(cursor));
                 let mut l = layout.borrow_mut();
                 l.origin_x = f32::from(bounds.origin.x);

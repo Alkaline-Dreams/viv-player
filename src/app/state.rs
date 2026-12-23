@@ -100,6 +100,8 @@ pub(crate) enum SliderKind {
     SearchSelect,
     /// Drag-selecting text in a box of the song editor.
     TagSelect(usize),
+    /// Drag-selecting text in a line of the Lyrics Editor.
+    LyricSelect,
     /// Scrubbing the zoomable waveform inside the Lyrics Editor.
     LyricsWaveform,
 }

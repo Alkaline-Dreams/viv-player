@@ -36,7 +36,7 @@ use crate::{
         icons::{Icon, icon},
         smooth_scroll::SmoothScroll,
         text_edit::{EditOutcome, FieldLayout, TextEdit},
-        widgets::{action_btn, fraction_in, name_field, text_btn},
+        widgets::{action_btn, field_measure, fraction_in, name_field, text_btn},
     },
 };
 
@@ -407,28 +407,17 @@ impl MusicPlayer {
                     }
                     EditOutcome::Copy(text) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.notify();
                         return true;
                     }
                     EditOutcome::Paste => {
                         if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                             edit.insert(text.trim());
-                            if let Some(line) = ed.lines.get_mut(ix) {
-                                line.set_text(edit.text());
-                                ed.dirty = true;
-                            }
                             cx.notify();
                         }
                         return true;
                     }
-                    EditOutcome::Changed => {
-                        if let Some(line) = ed.lines.get_mut(ix) {
-                            line.set_text(edit.text());
-                            ed.dirty = true;
-                        }
-                        cx.notify();
-                        return true;
-                    }
-                    EditOutcome::Moved => {
+                    EditOutcome::Changed | EditOutcome::Moved => {
                         cx.notify();
                         return true;
                     }
@@ -532,6 +521,50 @@ impl MusicPlayer {
         if let Some(ed) = &mut self.lyrics_editor {
             change(ed);
             ed.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Edit a line from where its text was clicked, which `layout` knows.
+    fn lyric_mouse_down(
+        &mut self,
+        ix: usize,
+        layout: &RefCell<FieldLayout>,
+        ev: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ed) = &mut self.lyrics_editor else {
+            return;
+        };
+        let typing = self.active_input == Some(ActiveInput::LyricLine)
+            && ed.editing.as_ref().is_some_and(|(e, _, _)| *e == ix);
+        if !typing {
+            ed.begin_inline_edit(ix);
+            self.active_input = Some(ActiveInput::LyricLine);
+        }
+        let at = layout.borrow().index_at(f32::from(ev.position.x));
+        if let (Some(i), Some((_, edit, _))) = (at, &mut ed.editing) {
+            match ev.click_count {
+                0 | 1 => {
+                    edit.set_cursor(i, typing && ev.modifiers.shift);
+                    self.dragging = Some(SliderKind::LyricSelect);
+                }
+                2 => edit.select_word_at(i),
+                _ => edit.select_all(),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn lyric_drag_select(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let editing = self
+            .lyrics_editor
+            .as_mut()
+            .and_then(|ed| ed.editing.as_mut());
+        if let Some((_, edit, layout)) = editing
+            && let Some(i) = layout.borrow().index_at(f32::from(pos.x))
+        {
+            edit.set_cursor(i, true);
             cx.notify();
         }
     }
@@ -974,26 +1007,28 @@ impl MusicPlayer {
             None => "[--:--.--]".into(),
         };
         let jump_time = line.time;
-        let text_cell: AnyElement = if is_editing && let Some((_, edit, layout)) = &ed.editing {
-            name_field(edit, layout.clone(), p.accent, scaled(20.), true).into_any_element()
+        let (text_cell, layout) = if is_editing && let Some((_, edit, layout)) = &ed.editing {
+            let field = name_field(edit, layout.clone(), p.accent, scaled(26.), true);
+            (field, layout.clone())
         } else {
             let display = if line.text.is_empty() {
                 "Click to edit line…".to_string()
             } else {
                 line.text.clone()
             };
-            div()
-                .flex_1()
-                .min_w_0()
+            let layout = Rc::new(RefCell::new(FieldLayout::default()));
+            let text = div()
+                .relative()
+                .w_full()
                 .truncate()
-                .text_sm()
                 .text_color(if line.text.is_empty() {
                     rgb(DIM)
                 } else {
                     rgb(TEXT)
                 })
                 .child(display)
-                .into_any_element()
+                .child(field_measure(line.text.clone().into(), layout.clone()));
+            (text, layout)
         };
 
         div()
@@ -1092,29 +1127,29 @@ impl MusicPlayer {
                     .id(("le-text", ix))
                     .flex_1()
                     .min_w_0()
+                    .h(px(scaled(28.)))
+                    .flex()
+                    .items_center()
                     .px_1p5()
-                    .py_0p5()
                     .rounded(px(CORNER))
+                    // Always there, so that the text stays put.
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .text_sm()
                     .cursor_text()
                     .when(is_editing, |d| {
-                        d.bg(rgb(PANEL))
-                            .border_1()
-                            .border_color(Hsla::from(rgb(p.accent)))
+                        d.bg(rgb(PANEL)).border_color(Hsla::from(rgb(p.accent)))
                     })
                     .child(text_cell)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(ed) = &mut this.lyrics_editor {
-                            let already = this.active_input == Some(ActiveInput::LyricLine)
-                                && ed.editing.as_ref().is_some_and(|(e, _, _)| *e == ix);
-                            if !already {
-                                ed.begin_inline_edit(ix);
-                                this.active_input = Some(ActiveInput::LyricLine);
-                                window.focus(&this.focus_handle, cx);
-                                cx.notify();
-                            }
-                        }
-                    })),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            // The dialog would take it for a click elsewhere.
+                            cx.stop_propagation();
+                            window.focus(&this.focus_handle, cx);
+                            this.lyric_mouse_down(ix, &layout, ev, cx);
+                        }),
+                    ),
             )
             .child(
                 line_button(("le-del", ix), "×", ERROR)

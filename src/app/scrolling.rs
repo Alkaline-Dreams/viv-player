@@ -257,6 +257,7 @@ impl MusicPlayer {
             Some(SliderKind::TagSelect(ix)) => {
                 self.tag_drag_select(ix, f32::from(position.x), cx);
             }
+            Some(SliderKind::LyricSelect) => self.lyric_drag_select(position, cx),
             Some(SliderKind::SearchSelect) => {
                 let at = self.search_layout.borrow().index_at(f32::from(position.x));
                 if let Some(i) = at {
