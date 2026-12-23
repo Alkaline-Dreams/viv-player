@@ -3,9 +3,9 @@
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use gpui::{
-    Context, DispatchPhase, DragMoveEvent, ExternalPaths, Hsla, MouseButton, MouseMoveEvent,
-    NavigationDirection, Window, WindowBounds, canvas, div, linear_color_stop, linear_gradient,
-    prelude::*, px, rgb,
+    BoxShadow, Context, DispatchPhase, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
+    MouseMoveEvent, NavigationDirection, Window, WindowBounds, canvas, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -479,17 +479,39 @@ impl MusicPlayer {
             with_alpha(BG, (t * t * (3. - 2. * t)).powf(1.3))
         };
         let part_height = scaled(height / f32::from(PARTS));
+        let height = part_height * f32::from(PARTS);
+        // Large soft shadows, so that one color isn't flat: a hill coming up
+        // from the right, and a smaller one in front of it on the left. What
+        // casts them is see-through.
+        let hill = |left: f32, top: f32, width: f32, alpha: f32| {
+            div()
+                .absolute()
+                .left(relative(left))
+                .top(px(height * top))
+                .w(relative(width))
+                .h(px(height * 1.4))
+                .rounded_full()
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), with_alpha(0x000000, alpha))
+                        .blur_radius(px(height * 0.13)),
+                ])
+        };
         div()
             .absolute()
             .top_0()
             .left_0()
             .w_full()
-            .h(px(part_height * f32::from(PARTS)))
+            .h(px(height))
+            .overflow_hidden()
             .bg(linear_gradient(
                 90.,
                 linear_color_stop(rgb(start), 0.),
                 linear_color_stop(rgb(end), 1.),
             ))
+            .when(self.tints.page.is_some(), |d| {
+                d.child(hill(0.52, 0.06, 0.9, 0.3))
+                    .child(hill(0.24, 0.36, 1., 0.3))
+            })
             .children((0..PARTS).map(|part| {
                 div().w_full().h(px(part_height)).bg(linear_gradient(
                     180.,
@@ -508,6 +530,7 @@ impl MusicPlayer {
         };
         TOPBAR_HEIGHT + cover + HEADER_PADDING
     }
+
     /// Follow the pointer during a drag, wherever it goes. An open dialog
     /// keeps the pointer from everything under it, so this listens to the
     /// window itself.

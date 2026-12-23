@@ -20,6 +20,7 @@ use crate::{
         with_alpha,
     },
     ui::{
+        albums::cover_shadow,
         decoded_images,
         icons::{Icon, icon},
         widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, repeat_look, slider},
@@ -110,6 +111,7 @@ impl MusicPlayer {
             .flex_none()
             .size(px(side))
             .rounded(px(CORNER))
+            .shadow(cover_shadow(side))
             .overflow_hidden()
             .when_some(self.playing_album(), |d, album| {
                 d.cursor_pointer()
@@ -153,6 +155,7 @@ impl MusicPlayer {
             .flex_none()
             .size(px(art_px))
             .rounded(px(CORNER))
+            .shadow(cover_shadow(art_px))
             .overflow_hidden()
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()

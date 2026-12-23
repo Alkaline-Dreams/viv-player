@@ -17,7 +17,8 @@ use crate::{
     theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, TEXT, scaled, with_alpha},
     ui::{
         albums::{
-            card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
+            card_min_width, cover_shadow, cover_tile, edit_badge, grid_columns, page_header,
+            playable_cover,
         },
         crop_editor::PictureOf,
         icons::Icon,
@@ -326,6 +327,7 @@ impl MusicPlayer {
             scaled(header.picture),
             Icon::Users,
         )
+        .shadow(cover_shadow(scaled(header.picture)))
         .id("artist-picture")
         .group("artist-picture")
         .cursor_pointer()

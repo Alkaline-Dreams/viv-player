@@ -14,7 +14,7 @@ use crate::{
         MusicPlayer,
         state::{NavView, QueueSource},
     },
-    library::{PlaylistCoverMode, UserPlaylist, gradient_end},
+    library::{PlaylistCoverMode, UserPlaylist},
     lyrics::backdrop::{LyricsBackdrop, tint_of, vivid_tint_of},
     settings::palette,
     theme::{PANEL, lerp},
@@ -237,11 +237,10 @@ impl MusicPlayer {
             _ => None,
         };
         self.tints.page = match (cover.and_then(|c| self.tints.now(&c)), &self.nav) {
-            // Its end is darker too: blues and grays have next to no other hue
-            // to turn to.
+            // Only the cover's own color, a little darker on the right.
             (Some(color), _) => {
-                let end = vivid_tint_of(gradient_end(color));
-                Some((vivid_tint_of(color), blend_rgb(end, 0x000000, 0.3)))
+                let color = vivid_tint_of(color);
+                Some((color, blend_rgb(color, 0x000000, 0.22)))
             }
             // The icon's tile, from one corner to the other.
             (None, NavView::Playlist(ix)) => self.library_store.playlists.get(*ix).map(|pl| {

@@ -403,7 +403,7 @@ impl LyricsBackdrop {
         let accents = accents(img);
         if !accents.is_empty() {
             // In place of washed out versions of them and the least of the grays.
-            colors.retain(|(color, _)| color.chroma() < 0.05);
+            colors.retain(|(color, _)| color.chroma() < 0.02);
             colors.truncate(MAX_COLORS - accents.len());
             colors.extend(accents);
         }
@@ -1116,8 +1116,8 @@ mod tests {
         let red = rgb(backdrop.tint());
         assert!(red.r > red.g * 2., "{red:?}");
         // The rest stays gray.
-        let grays = backdrop.spots.iter().filter(|s| s.chroma() < 0.01).count();
-        assert!(grays > SPOTS / 2, "{:?}", backdrop.spots);
+        let mixed = |s: &&Lab| s.chroma() > 0.02 && s.chroma() < 0.08;
+        assert_eq!(backdrop.spots.iter().filter(mixed).count(), 0);
     }
 
     #[test]

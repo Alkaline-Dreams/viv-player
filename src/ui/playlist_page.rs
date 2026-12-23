@@ -25,7 +25,7 @@ use crate::{
         BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, scaled, with_alpha,
     },
     ui::{
-        albums::edit_badge,
+        albums::{cover_shadow, edit_badge},
         color_picker::{self, ColorPickerTarget},
         controls::{close_btn, pill},
         crop_editor::PictureOf,
@@ -246,6 +246,7 @@ impl MusicPlayer {
                     .relative()
                     .size(px(cover_px))
                     .rounded(px(CORNER))
+                    .shadow(cover_shadow(cover_px))
                     .overflow_hidden()
                     .child(render_playlist_cover_box(
                         playlist,
