@@ -91,6 +91,10 @@ and the player's name and version. Nothing else goes online.
 
 Needs [Rust](https://rustup.rs) with the MSVC toolchain on Windows.
 
+GPUI comes from [gpui-viv](https://github.com/Alkaline-Dreams/gpui-viv), a fork
+of version 0.3.0 that lets apps draw with their own shaders on Windows. The
+lyrics and backgrounds use it. Cargo downloads it for you.
+
 ```powershell
 cargo run --release
 ```
