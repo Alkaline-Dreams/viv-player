@@ -67,6 +67,7 @@ impl MusicPlayer {
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.decoded_images.dispatch_pending(cx);
         self.sync_media_keys(cx);
+        self.hear(cx);
         // Tags being saved are known already, and a scan could read half of them.
         if self.scanning_library == 0 && !self.saving_tags() && self.folder_watcher.take_due() {
             self.rescan_library(cx);
@@ -339,6 +340,7 @@ impl MusicPlayer {
             self.song_wait = None;
         }
         self.current = Some(0);
+        self.begin_play(cx);
         self.position = self
             .engine
             .as_ref()
@@ -418,6 +420,7 @@ impl MusicPlayer {
                 self.duration = duration.or(tag_duration);
                 self.active = true;
                 self.status = None;
+                self.begin_play(cx);
                 if let Some(pos) = resume_pos
                     && self.duration.is_none_or(|d| {
                         d > Duration::from_secs(2) && pos + Duration::from_secs(1) < d
@@ -441,6 +444,7 @@ impl MusicPlayer {
                 }
                 self.duration = None;
                 self.active = false;
+                self.end_play();
                 self.meta = None;
                 self.change_backdrop(None);
                 self.status = Some(format!("{err:#}").into());
@@ -589,6 +593,8 @@ impl MusicPlayer {
             engine.stop();
         }
         self.active = false;
+        self.end_play();
+        self.save_plays(cx);
         self.position = Duration::ZERO;
         self.seek_preview = None;
         if self.dragging == Some(SliderKind::Seek) {
@@ -674,6 +680,7 @@ impl MusicPlayer {
         self.catch_up_gapless(cx);
         if self.active && self.position > Duration::from_secs(3) {
             self.seek_to(Duration::ZERO, cx);
+            self.begin_play(cx);
             return;
         }
         if !self.ensure_engine() {

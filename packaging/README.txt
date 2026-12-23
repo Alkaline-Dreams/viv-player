@@ -54,8 +54,12 @@ Where things are stored
   library.json    Music folders, playlists, favorites and saved tags
   queue.json      The queue
   position.json   The playing song and where you were in it
+  history.db      What you've played, and when
   thumbs-320\     Small cover images
   lyrics\         Lyrics found online
+
+A song counts as played once you've heard half of it, or four minutes. The
+history never leaves your computer. Settings can clear it or turn it off.
 
 settings.json and library.json keep a backup copy next to them, used if
 the file is ever damaged. To start fresh, close the player and delete the

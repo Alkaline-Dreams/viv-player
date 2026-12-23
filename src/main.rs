@@ -6,6 +6,7 @@ mod app;
 mod audio;
 mod files;
 mod format;
+mod history;
 mod library;
 mod lyrics;
 mod settings;

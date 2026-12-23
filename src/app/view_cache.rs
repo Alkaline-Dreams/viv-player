@@ -7,14 +7,16 @@ use gpui::Context;
 use crate::{
     app::{
         MusicPlayer,
-        state::{NavView, PlaylistRowRef, PlaylistViewCache},
+        state::{HistoryList, NavView, PlaylistRowRef, PlaylistViewCache},
     },
+    history,
     library::{self, LibraryTrack, PlaylistCoverMode, SongSort},
 };
 
 impl MusicPlayer {
     pub(crate) fn invalidate_view_cache(&mut self) {
         self.view_cache.songs_dirty = true;
+        self.view_cache.history_dirty = true;
         self.view_cache.albums_dirty = true;
         self.view_cache.albums_filter_dirty = true;
         self.view_cache.artists_dirty = true;
@@ -37,6 +39,7 @@ impl MusicPlayer {
         // Songs that drop out of sight shouldn't stay selected.
         self.selection.clear();
         self.view_cache.songs_dirty = true;
+        self.view_cache.history_dirty = true;
         self.view_cache.albums_filter_dirty = true;
         self.view_cache.artists_filter_dirty = true;
         self.view_cache.playlist_dirty = true;
@@ -44,6 +47,7 @@ impl MusicPlayer {
 
     pub(crate) fn invalidate_songs_cache(&mut self) {
         self.view_cache.songs_dirty = true;
+        self.view_cache.history_dirty = true;
     }
 
     pub(crate) fn invalidate_playlist_cache(&mut self) {
@@ -84,7 +88,35 @@ impl MusicPlayer {
         self.view_cache.songs_dirty = false;
     }
 
+    fn ensure_history_cache(&mut self, list: HistoryList) {
+        let cached = self.view_cache.history.as_ref();
+        if !self.view_cache.history_dirty && cached.is_some_and(|(open, _)| *open == list) {
+            return;
+        }
+        let now = history::now_ms();
+        let tracks = &self.library_tracks;
+        let mut songs: Vec<usize> = (0..tracks.len())
+            .filter(|&ix| match list {
+                HistoryList::Recent | HistoryList::MostPlayed => tracks[ix].plays.count > 0,
+                HistoryList::Forgotten => self.is_forgotten(ix, now),
+            })
+            .filter(|&ix| library::matches_query(&tracks[ix], &self.search_query))
+            .collect();
+        let (sort, ascending) = match list {
+            HistoryList::Recent => (SongSort::LastPlayed, false),
+            HistoryList::MostPlayed => (SongSort::Plays, false),
+            HistoryList::Forgotten => (SongSort::LastPlayed, true),
+        };
+        library::sort_track_indices(tracks, &mut songs, sort, ascending);
+        self.view_cache.history = Some((list, Arc::from(songs)));
+        self.view_cache.history_dirty = false;
+    }
+
     pub(crate) fn ensure_view_cache(&mut self) {
+        if let NavView::History(list) = self.nav {
+            self.ensure_history_cache(list);
+        }
+
         if matches!(self.nav, NavView::Songs | NavView::Favorites) {
             self.ensure_songs_cache();
         }
@@ -243,19 +275,12 @@ impl MusicPlayer {
         }
     }
 
-    pub(crate) fn cached_visible_song_indices(&self) -> &[usize] {
-        if self.nav == NavView::Favorites {
-            &self.view_cache.favorites
-        } else {
-            &self.view_cache.songs
-        }
-    }
-
+    /// The songs that Songs, Favorites or History shows, whichever is open.
     pub(crate) fn cached_visible_song_arc(&self) -> Arc<[usize]> {
-        if self.nav == NavView::Favorites {
-            self.view_cache.favorites.clone()
-        } else {
-            self.view_cache.songs.clone()
+        match self.nav {
+            NavView::Favorites => self.view_cache.favorites.clone(),
+            NavView::History(_) => self.view_cache.history_songs(),
+            _ => self.view_cache.songs.clone(),
         }
     }
 
@@ -264,7 +289,7 @@ impl MusicPlayer {
             self.settings.song_sort_asc = !self.settings.song_sort_asc;
         } else {
             self.settings.song_sort = sort;
-            self.settings.song_sort_asc = true;
+            self.settings.song_sort_asc = sort.starts_ascending();
         }
         self.invalidate_songs_cache();
         self.reset_library_scroll();
@@ -275,7 +300,11 @@ impl MusicPlayer {
     /// they already are. `None` goes back to album by album, oldest first.
     pub(crate) fn set_artist_sort(&mut self, sort: Option<SongSort>, cx: &mut Context<Self>) {
         let s = &mut self.settings;
-        s.artist_sort_asc = sort.is_none() || s.artist_sort != sort || !s.artist_sort_asc;
+        s.artist_sort_asc = if sort == s.artist_sort {
+            sort.is_none() || !s.artist_sort_asc
+        } else {
+            sort.is_none_or(SongSort::starts_ascending)
+        };
         s.artist_sort = sort;
         self.view_cache.artist_songs = None;
         self.library_smooth

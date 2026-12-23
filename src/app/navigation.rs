@@ -91,8 +91,17 @@ impl MusicPlayer {
                 }
                 self.nav_forward_stack.clear();
             }
+            if self.nav == NavView::Stats {
+                self.drop_stats();
+            }
             self.nav = target.clone();
             self.table_slide.offset = 0.;
+            if target == NavView::Stats {
+                self.open_dropdown = None;
+                self.stats_smooth.handle.set_offset(point(px(0.), px(0.)));
+                self.stats_smooth.sync();
+                self.load_stats(cx);
+            }
             if target == NavView::Queue {
                 self.scroll_queue_to_current();
             } else {

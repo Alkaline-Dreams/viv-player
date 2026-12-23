@@ -310,8 +310,11 @@ impl MusicPlayer {
     }
 
     pub(crate) fn play_visible_library(&mut self, shuffle: bool, cx: &mut Context<Self>) {
-        self.ensure_songs_cache();
-        let visible = self.cached_visible_song_indices().to_vec();
+        self.ensure_view_cache();
+        if !matches!(self.nav, NavView::History(_)) {
+            self.ensure_songs_cache();
+        }
+        let visible = self.cached_visible_song_arc();
         if visible.is_empty() {
             return;
         }

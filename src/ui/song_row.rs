@@ -42,6 +42,8 @@ pub(crate) struct SongRow {
     pub(crate) album: Option<Credit>,
     /// Shown beside the title.
     pub(crate) note: Option<String>,
+    /// The note goes at the end of the row, where the length would be.
+    pub(crate) note_last: bool,
     pub(crate) duration: Option<Duration>,
     pub(crate) thumb: Option<Arc<gpui::Image>>,
     pub(crate) is_current: bool,
@@ -210,7 +212,7 @@ impl MusicPlayer {
         let drag_artist = row.artist.known.then(|| row.artist.label.clone());
         let names = div()
             .flex_1()
-            .min_w(px(scaled(TITLE_MIN_WIDTH)))
+            .min_w_0()
             .flex()
             .flex_col()
             .child(
@@ -255,6 +257,13 @@ impl MusicPlayer {
             )
             .on_click(|_, _, cx| cx.stop_propagation());
 
+        let time = row.duration.map(format_time);
+        let (note, last, last_width) = if row.note_last {
+            (None, row.note, 116.)
+        } else {
+            (row.note, time, 54.)
+        };
+
         let (key, play) = (row.key.clone(), row.play);
         div()
             .id(("song-row", ix))
@@ -295,14 +304,23 @@ impl MusicPlayer {
             )
             .child(play_button)
             .child(thumbnail(row.thumb, thumb_size()))
-            .child(names)
-            .children(row.note.map(|note| {
+            .child(
                 div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(note)
-            }))
+                    .flex_1()
+                    .min_w(px(scaled(TITLE_MIN_WIDTH)))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(names)
+                    .children(note.map(|note| {
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_sm()
+                            .text_color(rgb(MUTED))
+                            .child(note)
+                    })),
+            )
             .children(album)
             .child(
                 div()
@@ -317,13 +335,13 @@ impl MusicPlayer {
             )
             .child(
                 div()
-                    .w(px(scaled(54.)))
+                    .w(px(scaled(last_width)))
                     .whitespace_nowrap()
                     .flex_none()
                     .text_right()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child(row.duration.map(format_time).unwrap_or_default()),
+                    .children(last),
             )
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if !this.click_selects(&key, ev, cx) {

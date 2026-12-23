@@ -69,12 +69,12 @@ impl MusicPlayer {
 
         // Album, artist and playlist pages have their own big title below.
         let title: Option<(&str, Option<String>)> = match &self.nav {
-            NavView::Songs | NavView::Favorites => {
-                let n = self.cached_visible_song_indices().len();
-                let name = if self.nav == NavView::Songs {
-                    "Songs"
-                } else {
-                    "Favorites"
+            NavView::Songs | NavView::Favorites | NavView::History(_) => {
+                let n = self.cached_visible_song_arc().len();
+                let name = match self.nav {
+                    NavView::Favorites => "Favorites",
+                    NavView::History(_) => "History",
+                    _ => "Songs",
                 };
                 Some((name, (n > 0).then(|| n.to_string())))
             }
@@ -90,6 +90,7 @@ impl MusicPlayer {
                 let place = (!self.tracks.is_empty()).then(|| self.tracks.len().to_string());
                 Some(("Queue", place))
             }
+            NavView::Stats => Some(("Stats", None)),
             NavView::Lyrics => Some(("Lyrics", None)),
             NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
         };
@@ -135,13 +136,14 @@ impl MusicPlayer {
         let tight = self.page_width() < scaled(620.);
         let has_buttons = matches!(
             self.nav,
-            NavView::Songs | NavView::Favorites | NavView::Queue
+            NavView::Songs | NavView::Favorites | NavView::History(_) | NavView::Queue
         );
         let placeholder = match &self.nav {
             _ if has_buttons && !roomy => "Search",
             NavView::Queue => "Search queue",
             NavView::Playlist(_) => "Search playlist",
             NavView::Favorites => "Search favorites",
+            NavView::History(_) => "Search history",
             _ => "Search library",
         };
 
@@ -254,9 +256,11 @@ impl MusicPlayer {
                     })
             }
             // These play what the list shows, so they follow the search box.
-            NavView::Songs | NavView::Favorites => div().flex().items_center().gap_2().when(
-                !self.cached_visible_song_indices().is_empty(),
-                |d| {
+            NavView::Songs | NavView::Favorites | NavView::History(_) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(!self.cached_visible_song_arc().is_empty(), |d| {
                     d.child(
                         action_btn("songs-play", Some(Icon::Play), "Play", true).on_click(
                             cx.listener(|this, _, _, cx| this.play_visible_library(false, cx)),
@@ -273,13 +277,13 @@ impl MusicPlayer {
                             cx.listener(|this, _, _, cx| this.play_visible_library(true, cx)),
                         ),
                     )
-                },
-            ),
+                }),
+            NavView::Stats => div().child(self.render_period_dropdown(cx)),
             NavView::Lyrics => self.render_lyrics_actions(cx),
             _ => div().flex().items_center().gap_2(),
         };
 
-        let show_search = self.nav != NavView::Lyrics;
+        let show_search = !matches!(self.nav, NavView::Stats | NavView::Lyrics);
 
         div()
             .flex()

@@ -10,6 +10,7 @@ mod loudness;
 pub(crate) mod lyrics;
 mod navigation;
 mod persistence;
+mod play_log;
 mod play_order;
 mod playlist_covers;
 mod playlists;
@@ -151,6 +152,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) grid_smooth: SmoothScroll,
     pub(crate) lyrics_smooth: SmoothScroll,
     pub(crate) settings_smooth: SmoothScroll,
+    pub(crate) stats_smooth: SmoothScroll,
     pub(crate) info_smooth: SmoothScroll,
     /// The list of third-party licenses, opened from Settings.
     pub(crate) show_credits: bool,
@@ -220,6 +222,9 @@ pub(crate) struct MusicPlayer {
     /// last, so that Previous can put it back.
     pub(crate) history: std::collections::VecDeque<Vec<Track>>,
     pub(crate) rng: Rng,
+
+    /// What's kept for the history.
+    pub(crate) play_log: play_log::PlayLog,
 
     // ---- settings ----
     pub(crate) settings: Settings,
@@ -424,6 +429,7 @@ impl MusicPlayer {
             grid_smooth: SmoothScroll::new(grid_scroll.0.borrow().base_handle.clone()),
             lyrics_smooth: SmoothScroll::new(lyrics_scroll),
             settings_smooth: SmoothScroll::new(ScrollHandle::new()),
+            stats_smooth: SmoothScroll::new(ScrollHandle::new()),
             info_smooth: SmoothScroll::new(ScrollHandle::new()),
             show_credits: false,
             credits_smooth: SmoothScroll::new(ScrollHandle::new()),
@@ -468,6 +474,7 @@ impl MusicPlayer {
             repeat: settings.repeat,
             history: std::collections::VecDeque::new(),
             rng: Rng::from_time(),
+            play_log: Default::default(),
             saved_settings: Saved::new(&SETTINGS, "settings", saved_settings),
             saved_queue: Saved::new(&QUEUE, "the queue", session.saved.then(|| queue.clone())),
             queue_rev: 0,

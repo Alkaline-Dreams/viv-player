@@ -23,6 +23,8 @@
 - Library of the folders you choose, kept up to date as files change
 - Songs, albums, artists, favorites and search
 - Playlists with custom covers
+- Play history, with recently played, most played and forgotten favorites
+- Listening stats by week, month and year
 - Queue with shuffle, repeat, play next and drag to reorder
 - Gapless playback and crossfade
 - Volume leveling between songs
@@ -53,8 +55,12 @@ for anyone to use.
 Unzip it anywhere and run `V.IV Player.exe`. Nothing needs installing.
 Requires 64-bit Windows 10 or 11.
 
-Settings, the library and the queue are saved in `%APPDATA%\V.IV Player\`,
-with a backup copy of the settings and library in case a file gets damaged.
+Settings, the library, the queue and the play history are saved in
+`%APPDATA%\V.IV Player\`, with a backup copy of the settings and library in case
+a file gets damaged.
+
+A song counts as played once you've heard half of it, or four minutes. The
+history stays on your computer; Settings can clear it or turn it off.
 
 Lyrics come from the song's tags, or from a `.lrc` or `.txt` file with the
 same name in the same folder. For songs with none, or only unsynced ones, "Find
@@ -130,6 +136,7 @@ cargo test
 | `src/audio/` | Output, gapless playback, crossfade, loudness, waveform, media keys |
 | `src/lyrics/` | Lyrics parsing and timing, and the background shaders (`*.hlsl`) |
 | `src/tags/` | Reading and writing tags and covers |
+| `src/history/` | Play history and stats, in an SQLite database |
 | `src/library.rs`, `src/settings.rs` | Library and settings |
 | `src/storage.rs` | Safe saving and recovery of damaged files |
 | `src/web.rs` | Web requests, for finding lyrics |

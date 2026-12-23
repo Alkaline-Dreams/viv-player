@@ -117,6 +117,8 @@ pub(crate) enum ScrollTarget {
     Credits,
     /// The Settings dialog (`settings_smooth`).
     Settings,
+    /// The Stats page (`stats_smooth`).
+    Stats,
 }
 
 /// Which text field is capturing typed keystrokes.
@@ -200,6 +202,9 @@ pub(crate) struct ViewCache {
 
     pub(crate) songs: Arc<[usize]>,
     pub(crate) favorites: Arc<[usize]>,
+    /// The open list of the History page.
+    pub(crate) history: Option<(HistoryList, Arc<[usize]>)>,
+    pub(crate) history_dirty: bool,
     pub(crate) filtered_albums: Option<Vec<library::AlbumSummary>>,
     pub(crate) all_albums: Vec<library::AlbumSummary>,
     pub(crate) filtered_artists: Option<Vec<library::ArtistSummary>>,
@@ -226,6 +231,8 @@ impl Default for ViewCache {
             playlist_grids_dirty: true,
             songs: Arc::from([]),
             favorites: Arc::from([]),
+            history: None,
+            history_dirty: true,
             filtered_albums: None,
             all_albums: Vec::new(),
             filtered_artists: None,
@@ -239,6 +246,12 @@ impl Default for ViewCache {
 }
 
 impl ViewCache {
+    /// The songs of the open list on the History page.
+    pub(crate) fn history_songs(&self) -> Arc<[usize]> {
+        let songs = self.history.as_ref().map(|(_, songs)| songs.clone());
+        songs.unwrap_or_else(|| Arc::from([]))
+    }
+
     /// Every song of the open artist, in the order they're shown and played.
     pub(crate) fn songs_of_artist(&self, key: &str) -> &[usize] {
         match &self.artist_songs {
@@ -290,7 +303,34 @@ pub(crate) enum NavView {
     Artists,
     ArtistDetail(String),
     Favorites,
+    History(HistoryList),
+    Stats,
     Playlist(usize),
     Queue,
     Lyrics,
+}
+
+/// The lists on the History page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryList {
+    Recent,
+    MostPlayed,
+    /// Loved, but not played for months.
+    Forgotten,
+}
+
+impl HistoryList {
+    pub(crate) const ALL: [HistoryList; 3] = [
+        HistoryList::Recent,
+        HistoryList::MostPlayed,
+        HistoryList::Forgotten,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            HistoryList::Recent => "Recently played",
+            HistoryList::MostPlayed => "Most played",
+            HistoryList::Forgotten => "Forgotten favorites",
+        }
+    }
 }

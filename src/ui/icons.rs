@@ -56,6 +56,8 @@ icons! {
     Heart => "heart",
     HeartFilled => "heart-filled",
     Refresh => "refresh",
+    History => "history",
+    Chart => "chart",
     Plus => "plus",
     Close => "close",
     ChevronLeft => "chevron-left",

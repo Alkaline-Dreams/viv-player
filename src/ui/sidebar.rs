@@ -8,7 +8,7 @@ use gpui::{
 use crate::{
     app::{
         MusicPlayer,
-        state::{ActiveInput, ContextTarget, NavView},
+        state::{ActiveInput, ContextTarget, HistoryList, NavView},
     },
     format::format_count,
     settings::{self, palette},
@@ -395,6 +395,24 @@ impl MusicPlayer {
                                     },
                                 )),
                             )
+                            .when(self.settings.play_history, |d| {
+                                d.child(nav_item(
+                                    "nav-history",
+                                    Icon::History,
+                                    "History",
+                                    matches!(self.nav, NavView::History(_)),
+                                    NavView::History(HistoryList::Recent),
+                                    cx,
+                                ))
+                                .child(nav_item(
+                                    "nav-stats",
+                                    Icon::Chart,
+                                    "Stats",
+                                    self.nav == NavView::Stats,
+                                    NavView::Stats,
+                                    cx,
+                                ))
+                            })
                             .child(
                                 div()
                                     .flex()

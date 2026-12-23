@@ -11,9 +11,9 @@ pub(crate) const ROW_HEIGHT: f32 = 68.;
 pub(crate) const THUMB_SIZE: f32 = 52.;
 /// Narrowest the album column in song lists is, unless there's no room for the
 /// title.
-pub(crate) const ALBUM_WIDTH: f32 = 210.;
+pub(crate) const ALBUM_WIDTH: f32 = 180.;
 /// Narrowest the title column gets (unscaled).
-pub(crate) const TITLE_MIN_WIDTH: f32 = 190.;
+pub(crate) const TITLE_MIN_WIDTH: f32 = 220.;
 /// Narrowest a song table gets with all its columns. With less room than this
 /// it slides sideways.
 pub(crate) const TABLE_MIN_WIDTH: f32 = 700.;

@@ -114,11 +114,13 @@ pub fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(rgba)]))
 }
 
-fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bool) -> Img {
-    // Keep animated GIFs on the native path so they continue animating.
-    if image.format == ImageFormat::Gif {
-        return if large { large_art(image) } else { art(image) };
-    }
+/// The cached copy of a cover at a size, which is made if there's none yet.
+fn scaled_copy(
+    image: &Arc<Image>,
+    logical_px: f32,
+    filter: ImageFilter,
+    large: bool,
+) -> SmoothSlot {
     let scale = SCALE_FACTOR.with(Cell::get);
     let bucket = match filter {
         ImageFilter::Smooth => bucket_px(logical_px, scale),
@@ -151,8 +153,15 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bo
             DRAWN_SMOOTH.with(|d| d.borrow_mut().push(key));
         }
     }
+    slot
+}
 
-    match slot {
+fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bool) -> Img {
+    // Keep animated GIFs on the native path so they continue animating.
+    if image.format == ImageFormat::Gif {
+        return if large { large_art(image) } else { art(image) };
+    }
+    match scaled_copy(&image, logical_px, filter, large) {
         SmoothSlot::Scaled(render_img) => img(render_img),
         SmoothSlot::Passthrough => {
             if large {
@@ -180,6 +189,18 @@ pub fn art(image: Arc<Image>) -> Img {
 /// into account) so covers don't alias when shrunk below half their source size.
 pub fn art_at(image: Arc<Image>, logical_px: f32) -> Img {
     art_scaled(image, logical_px, ImageFilter::Smooth, false)
+}
+
+/// Like [`art_at`], but nothing until the cover is scaled down. For many covers
+/// that show up at once, which would all be decoded in full until then.
+pub fn art_once_scaled(image: Arc<Image>, logical_px: f32) -> Option<Img> {
+    if image.format != ImageFormat::Gif {
+        let copy = scaled_copy(&image, logical_px, ImageFilter::Smooth, false);
+        if matches!(copy, SmoothSlot::Pending) {
+            return None;
+        }
+    }
+    Some(art_at(image, logical_px))
 }
 
 /// Like [`art_at`], with hard edges between the image's pixels.

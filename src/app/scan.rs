@@ -12,6 +12,7 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use crate::{
     app::{MusicPlayer, queue::this_queue_matches},
     files::{collect_audio_paths, file_title, is_audio_file},
+    history::Plays,
     library::{self, CachedTags, LibraryTrack},
     tags::metadata,
 };
@@ -112,6 +113,7 @@ impl MusicPlayer {
                 || store.standalone_files.contains(path)
         });
         self.set_library_songs(saved.cloned().collect());
+        self.load_play_counts(cx);
         cx.spawn(async move |this, cx| {
             Self::load_saved_thumbs(&this, cx).await;
         })
@@ -120,10 +122,10 @@ impl MusicPlayer {
 
     /// Make `paths` the library, with the tags saved for them.
     fn set_library_songs(&mut self, paths: Vec<PathBuf>) {
-        let mut old_thumbs: HashMap<PathBuf, Arc<gpui::Image>> = self
+        let mut old: HashMap<PathBuf, (Option<Arc<gpui::Image>>, Plays)> = self
             .library_tracks
             .drain(..)
-            .filter_map(|t| Some((t.path, t.thumb?)))
+            .map(|t| (t.path, (t.thumb, t.plays)))
             .collect();
         self.library_by_path.clear();
         for (ix, path) in paths.into_iter().enumerate() {
@@ -134,7 +136,7 @@ impl MusicPlayer {
                 track.no_art = cached.no_art;
             }
             track.own_art = self.library_store.own_art.contains(&path);
-            track.thumb = old_thumbs.remove(&path);
+            (track.thumb, track.plays) = old.remove(&path).unwrap_or_default();
             self.library_tracks.push(track);
             self.library_by_path.insert(path, ix);
         }
@@ -296,6 +298,10 @@ impl MusicPlayer {
 
             // Text tags are all in: drop the "Scanning…" badge now.
             finish_scanning(&this, cx);
+            if !changed.is_empty() {
+                // New songs may be ones that were somewhere else before.
+                this.update(cx, Self::load_play_counts).ok();
+            }
 
             // Phase 2a: covers saved on disk.
             Self::load_saved_thumbs(&this, cx).await;
@@ -492,9 +498,9 @@ impl MusicPlayer {
             }
         }
         if let Some(&lib_ix) = self.library_by_path.get(path) {
-            let own_art = self.library_tracks[lib_ix].own_art;
             let mut track = LibraryTrack::new(path.to_path_buf());
-            track.own_art = own_art;
+            track.own_art = self.library_tracks[lib_ix].own_art;
+            track.plays = self.library_tracks[lib_ix].plays;
             track.apply_tags(tags);
             self.library_tracks[lib_ix] = track;
         }

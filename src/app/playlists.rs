@@ -265,7 +265,11 @@ impl MusicPlayer {
         let Some(pl) = self.library_store.playlists.get_mut(pl_ix) else {
             return;
         };
-        pl.sort_descending = sort.is_some() && pl.sort == sort && !pl.sort_descending;
+        pl.sort_descending = match sort {
+            Some(_) if pl.sort == sort => !pl.sort_descending,
+            Some(sort) => !sort.starts_ascending(),
+            None => false,
+        };
         pl.sort = sort;
         self.library_dirty = true;
         self.view_cache.playlist_dirty = true;

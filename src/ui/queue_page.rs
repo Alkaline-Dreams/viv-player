@@ -81,6 +81,7 @@ impl MusicPlayer {
                             artist,
                             album: show_album.then_some(album),
                             note,
+                            note_last: false,
                             duration: track.duration,
                             thumb: track.thumb.clone(),
                             is_current,

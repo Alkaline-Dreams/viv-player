@@ -273,6 +273,8 @@ impl Render for MusicPlayer {
                         this.active_input = None;
                         cx.notify();
                     }
+                    // The one on the Stats page. Dialogs keep clicks to themselves.
+                    this.close_dropdown(cx);
                 }),
             )
             // Dragging external files/folders from Windows Explorer

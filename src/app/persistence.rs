@@ -1,4 +1,5 @@
-//! Saving settings, the queue and the library to disk.
+//! Saving settings, the queue and the library to disk. For the history, see
+//! [`super::play_log`].
 
 use std::time::{Duration, Instant};
 
@@ -110,6 +111,7 @@ impl MusicPlayer {
         let mut errors = vec![save_now(&mut self.saved_settings, settings)];
         errors.extend(queue.map(|queue| save_now(&mut self.saved_queue, queue)));
         errors.extend(position.map(|position| save_now(&mut self.saved_position, position)));
+        errors.push(self.save_plays_now());
         if let Some(err) = errors.into_iter().flatten().next() {
             self.status = Some(err.into());
         }

@@ -15,8 +15,9 @@ use crate::{
     },
     files::file_title,
     format::{format_count, format_duration_long},
+    history,
     library::{
-        PlaylistCoverMode, PlaylistGradient, PlaylistIcon, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
+        PlaylistCoverMode, PlaylistGradient, PlaylistIcon, SongSort, UNKNOWN_ALBUM, UNKNOWN_ARTIST,
         UserPlaylist,
     },
     settings::palette,
@@ -31,7 +32,7 @@ use crate::{
         icons::{Icon, icon},
         playlist_cover::{render_playlist_cover_box, with_gradient},
         song_row::{Credit, SongRow},
-        songs::{SongTable, number_width},
+        songs::{SongTable, number_width, track_note},
         widgets::{DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field},
     },
 };
@@ -55,6 +56,8 @@ struct ListLook {
     num_width: f32,
     anim_t: f32,
     playing_path: Option<PathBuf>,
+    sort: Option<SongSort>,
+    now: i64,
 }
 
 impl MusicPlayer {
@@ -114,6 +117,8 @@ impl MusicPlayer {
             num_width,
             anim_t: self.anim_origin.elapsed().as_secs_f32(),
             playing_path: self.playing_track_path(),
+            sort: playlist.sort,
+            now: history::now_ms(),
         };
 
         let list = uniform_list(
@@ -675,7 +680,8 @@ impl MusicPlayer {
             title: track.map_or_else(|| file_title(&path).into(), |t| t.title.clone()),
             artist: track.map_or_else(|| Credit::unknown(UNKNOWN_ARTIST), Credit::artist_of),
             album: Some(track.map_or_else(|| Credit::unknown(UNKNOWN_ALBUM), Credit::album_of)),
-            note: None,
+            note: track.and_then(|t| track_note(t, list.sort, list.now)),
+            note_last: false,
             duration: track.and_then(|t| t.duration),
             thumb: track.and_then(|t| t.thumb.clone()),
             is_current: list.playing_path.as_ref() == Some(&path),

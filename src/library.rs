@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::loudness::Loudness,
+    history::Plays,
     lyrics::sync::LyricsSync,
     tags::metadata::BasicTags,
     ui::color_picker::{hsv_to_rgb, rgb_to_hsv},
@@ -424,6 +425,7 @@ pub struct LibraryTrack {
     /// The cover is this song's alone and doesn't stand for the album.
     pub own_art: bool,
     pub tags_loaded: bool,
+    pub plays: Plays,
 }
 
 impl LibraryTrack {
@@ -447,6 +449,7 @@ impl LibraryTrack {
             no_art: false,
             own_art: false,
             tags_loaded: false,
+            plays: Plays::default(),
         }
     }
 
@@ -493,6 +496,16 @@ pub enum SongSort {
     Artist,
     Album,
     Duration,
+    Plays,
+    LastPlayed,
+}
+
+impl SongSort {
+    /// Which way round it goes first: the most and the latest plays are what
+    /// anyone would look for.
+    pub fn starts_ascending(self) -> bool {
+        !matches!(self, SongSort::Plays | SongSort::LastPlayed)
+    }
 }
 
 /// Zero-allocation case-insensitive natural sort ("2 - Track" before "10 - Track").
@@ -600,6 +613,12 @@ fn compare_tracks(a: &LibraryTrack, b: &LibraryTrack, sort: SongSort, ascending:
             let da = a.duration.unwrap_or(Duration::MAX);
             let db = b.duration.unwrap_or(Duration::MAX);
             da.cmp(&db).then_with(|| natural_cmp(&a.title, &b.title))
+        }
+        SongSort::Plays => (a.plays.count, a.plays.last)
+            .cmp(&(b.plays.count, b.plays.last))
+            .then_with(|| natural_cmp(&b.title, &a.title)),
+        SongSort::LastPlayed => {
+            (a.plays.last.cmp(&b.plays.last)).then_with(|| natural_cmp(&b.title, &a.title))
         }
     };
     if ascending { ord } else { ord.reverse() }

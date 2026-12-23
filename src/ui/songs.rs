@@ -1,6 +1,7 @@
-//! The Songs and Favorites views, and the track list albums and artists share.
+//! The Songs and Favorites views, and the track list that albums, artists and
+//! the history share.
 
-use std::{rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, Context, Div, MouseButton, MouseDownEvent, ScrollEvent, div, prelude::*, px, rgb,
@@ -11,9 +12,11 @@ use crate::{
     app::{
         MusicPlayer,
         selection::RowKey,
-        state::{ContextTarget, NavView, ScrollTarget},
+        state::{ContextTarget, HistoryList, NavView, ScrollTarget},
     },
-    library::SongSort,
+    format::{format_ago, format_count},
+    history,
+    library::{LibraryTrack, SongSort},
     theme::{DIM, LINE_ALPHA, MUTED, TEXT, TITLE_MIN_WIDTH, scaled, thumb_size, with_alpha},
     ui::{
         icons::{Icon, icon},
@@ -35,6 +38,19 @@ pub(crate) enum SongTable {
     Library,
     Playlist(usize),
     Artist,
+}
+
+/// What a list sorted by plays says beside a song's title.
+pub(crate) fn track_note(track: &LibraryTrack, sort: Option<SongSort>, now: i64) -> Option<String> {
+    let plays = track.plays;
+    match sort? {
+        SongSort::Plays if plays.count > 0 => Some(format_count(plays.count as usize, "play")),
+        SongSort::LastPlayed if plays.last > 0 => {
+            let since = u64::try_from(now - plays.last).unwrap_or(0);
+            Some(format_ago(Duration::from_millis(since)))
+        }
+        _ => None,
+    }
 }
 
 /// Play, Shuffle and Queue for an album or artist.
@@ -185,11 +201,15 @@ impl MusicPlayer {
                     .min_w(px(scaled(TITLE_MIN_WIDTH)))
                     .flex()
                     .items_center()
-                    .gap_5()
+                    .gap_4()
                     .child(col_btn("sort-title", "Title", SongSort::Title, cx))
                     // Every song on an artist's page is by the same one.
                     .when(table != SongTable::Artist, |d| {
                         d.child(col_btn("sort-artist", "Artist", SongSort::Artist, cx))
+                    })
+                    .when(s.play_history, |d| {
+                        d.child(col_btn("sort-plays", "Plays", SongSort::Plays, cx))
+                            .child(col_btn("sort-played", "Played", SongSort::LastPlayed, cx))
                     }),
             )
             .child(
@@ -296,6 +316,15 @@ impl MusicPlayer {
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let selected_count = self.selected_count();
+        let note = match self.nav {
+            NavView::History(HistoryList::MostPlayed) => Some(SongSort::Plays),
+            NavView::History(_) => Some(SongSort::LastPlayed),
+            NavView::Songs | NavView::Favorites => Some(self.settings.song_sort),
+            NavView::ArtistDetail(_) => self.settings.artist_sort,
+            _ => None,
+        };
+        let note_last = matches!(self.nav, NavView::History(_));
+        let now = history::now_ms();
 
         let list = uniform_list(
             "library-tracks",
@@ -332,7 +361,8 @@ impl MusicPlayer {
                             title: track.title.clone(),
                             artist,
                             album: show_album.then(|| Credit::album_of(track)),
-                            note: None,
+                            note: track_note(track, note, now),
+                            note_last,
                             duration: track.duration,
                             thumb: track.thumb.clone(),
                             is_current: playing_path.as_ref() == Some(&track.path),

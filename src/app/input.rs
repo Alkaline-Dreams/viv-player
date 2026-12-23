@@ -188,10 +188,13 @@ impl MusicPlayer {
             match self.search_edit.handle_key(ks) {
                 EditOutcome::Commit => {
                     self.active_input = None;
-                    self.ensure_songs_cache();
-                    let visible = self.cached_visible_song_indices().to_vec();
+                    self.ensure_view_cache();
+                    let visible = self.cached_visible_song_arc();
                     if !visible.is_empty()
-                        && matches!(self.nav, NavView::Songs | NavView::Favorites)
+                        && matches!(
+                            self.nav,
+                            NavView::Songs | NavView::Favorites | NavView::History(_)
+                        )
                     {
                         if self.nav == NavView::Favorites {
                             self.play_favorites_list(&visible, 0, false, cx);

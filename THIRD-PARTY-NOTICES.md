@@ -15,6 +15,8 @@ shared, changed and sold, as long as their notices are kept.
 | [Lofty](https://github.com/Serial-ATA/lofty-rs) | Reading and writing tags and cover art | MIT OR Apache-2.0 |
 | [ebur128](https://github.com/sdroege/ebur128) | Measuring how loud songs are, to even out volume | MIT |
 | [image](https://github.com/image-rs/image) | Decoding and resizing cover art and playlist images | MIT OR Apache-2.0 |
+| [rusqlite](https://github.com/rusqlite/rusqlite) | Keeping the play history | MIT |
+| [SQLite](https://www.sqlite.org) (through rusqlite) | The database it's kept in | Public domain |
 | [windows-rs](https://github.com/microsoft/windows-rs) | Media keys, the Windows media controls, and compiling the shaders of the lyrics and the moving backgrounds | MIT OR Apache-2.0 |
 | [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | Saving settings and the library | MIT OR Apache-2.0 |
 | [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) | Reading the word timings of lyrics from LRCLIB | MIT OR Apache-2.0 |

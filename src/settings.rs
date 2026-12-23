@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::{loudness::LoudnessLevel, playback::Repeat},
+    history::stats::Period,
     library::SongSort,
     storage::{Loaded, SETTINGS},
     theme::{PANEL, text_on},
@@ -42,6 +43,10 @@ pub struct Settings {
     pub artist_sort: Option<SongSort>,
     pub artist_sort_asc: bool,
     pub show_remaining_time: bool,
+    /// Keep track of what's played.
+    pub play_history: bool,
+    /// What the Stats page is about.
+    pub stats_period: Period,
     /// True once first-run migration / Music-folder check has completed.
     pub library_initialized: bool,
 
@@ -126,6 +131,8 @@ impl Default for Settings {
             artist_sort: None,
             artist_sort_asc: true,
             show_remaining_time: false,
+            play_history: true,
+            stats_period: Period::default(),
             library_initialized: false,
             karaoke: true,
             karaoke_pace: PACE_DEFAULT,

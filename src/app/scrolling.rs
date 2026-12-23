@@ -91,6 +91,7 @@ impl MusicPlayer {
             _ if self.full_view.open => self.lyrics_smooth.step(),
             NavView::Queue => self.playlist_smooth.step(),
             NavView::Lyrics => self.lyrics_smooth.step(),
+            NavView::Stats => self.stats_smooth.step(),
             NavView::Albums | NavView::Artists => self.grid_smooth.step(),
             NavView::ArtistDetail(_) => {
                 self.library_smooth.step() | self.artist_albums_smooth.step()
@@ -341,6 +342,7 @@ impl MusicPlayer {
             ScrollTarget::Queue => &self.playlist_scroll,
             ScrollTarget::Credits => return self.credits_smooth.handle.clone(),
             ScrollTarget::Settings => return self.settings_smooth.handle.clone(),
+            ScrollTarget::Stats => return self.stats_smooth.handle.clone(),
         };
         list.0.borrow().base_handle.clone()
     }
@@ -352,6 +354,7 @@ impl MusicPlayer {
             ScrollTarget::Queue => &mut self.playlist_smooth,
             ScrollTarget::Credits => &mut self.credits_smooth,
             ScrollTarget::Settings => &mut self.settings_smooth,
+            ScrollTarget::Stats => &mut self.stats_smooth,
         }
     }
 

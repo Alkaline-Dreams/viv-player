@@ -17,7 +17,7 @@ use crate::{
 /// doesn't shift the selection to other songs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RowKey {
-    /// A song in Songs, Favorites, or on an album's or artist's page.
+    /// A song in Songs, Favorites, History, or on an album's or artist's page.
     Song(PathBuf),
     /// A place in the open playlist, which can hold the same song twice.
     PlaylistRow(usize),
@@ -152,7 +152,9 @@ impl MusicPlayer {
             songs(&shown)
         };
         match &self.nav {
-            NavView::Songs | NavView::Favorites => songs(self.cached_visible_song_indices()),
+            NavView::Songs | NavView::Favorites | NavView::History(_) => {
+                songs(&self.cached_visible_song_arc())
+            }
             NavView::AlbumDetail(key) => self
                 .view_cache
                 .all_albums
@@ -181,7 +183,7 @@ impl MusicPlayer {
                     (RowKey::Queued(t.id), t.path.clone())
                 })
                 .collect(),
-            NavView::Albums | NavView::Artists | NavView::Lyrics => Vec::new(),
+            NavView::Albums | NavView::Artists | NavView::Stats | NavView::Lyrics => Vec::new(),
         }
     }
 
@@ -194,7 +196,7 @@ impl MusicPlayer {
         }
         let selected = |key: RowKey| self.selection.contains(&key);
         match &self.nav {
-            NavView::Albums | NavView::Artists | NavView::Lyrics => 0,
+            NavView::Albums | NavView::Artists | NavView::Stats | NavView::Lyrics => 0,
             // Songs leave the queue when they end.
             NavView::Queue => {
                 let queued = self.tracks.iter();

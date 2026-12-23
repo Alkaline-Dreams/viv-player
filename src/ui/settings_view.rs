@@ -9,7 +9,7 @@ use crate::{
         state::{ActiveInput, ScrollTarget},
     },
     audio::{engine, loudness::LoudnessLevel},
-    format::format_count,
+    format::{format_count, format_number},
     library,
     lyrics::online,
     settings::{
@@ -41,6 +41,7 @@ impl MusicPlayer {
         self.default_music_folder = library::default_music_folder();
         self.online_lyrics = online::count();
         self.confirm_lyrics_purge = false;
+        self.count_saved_plays(cx);
         self.open_dropdown = None;
         self.show_settings = true;
         cx.notify();
@@ -82,6 +83,7 @@ impl MusicPlayer {
         let old_crossfade = self.settings.crossfade_secs;
         let old_waveform = self.settings.waveform_seekbar;
         let old_lookup = self.settings.lyrics_lookup;
+        let old_history = self.settings.play_history;
         f(&mut self.settings);
         settings::set_accent(self.settings.accent);
         if self.settings.lyrics_size != old_size {
@@ -104,6 +106,9 @@ impl MusicPlayer {
         }
         if self.settings.lyrics_lookup != old_lookup {
             self.find_missing_lyrics(cx);
+        }
+        if self.settings.play_history != old_history {
+            self.history_switched(cx);
         }
         cx.notify();
     }
@@ -344,6 +349,21 @@ impl MusicPlayer {
                 .on_click(cx.listener(|this, _, _, cx| this.purge_online_lyrics(cx))),
         };
 
+        // ---- history ----
+        let history = toggle("play-history", s.play_history).on_click(
+            cx.listener(|this, _, _, cx| this.change(|s| s.play_history = !s.play_history, cx)),
+        );
+        let clear_history = match self.play_log.total {
+            0 => pill("history-clear", "Clear", false)
+                .opacity(0.4)
+                .cursor_default(),
+            _ if self.play_log.confirm_clear => pill("history-clear", "Delete all?", false)
+                .text_color(rgb(ERROR))
+                .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+            _ => pill("history-clear", "Clear", false)
+                .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+        };
+
         // ---- moving background ----
         let styles = self.render_dropdown(
             "background-dropdown",
@@ -502,6 +522,13 @@ impl MusicPlayer {
                 "Lyrics from LRCLIB",
                 Some(format_count(self.online_lyrics, "song")),
                 purge,
+            ))
+            .child(section("History"))
+            .child(row("Keep play history", history))
+            .child(row_with_note(
+                "Saved plays",
+                Some(format_number(self.play_log.total)),
+                clear_history,
             ))
             .child(section("Moving background"))
             .child(row("Style", styles))

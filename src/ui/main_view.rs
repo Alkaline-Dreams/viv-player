@@ -13,6 +13,8 @@ impl MusicPlayer {
         match &self.nav {
             NavView::Songs => self.render_songs_view(false, cx),
             NavView::Favorites => self.render_songs_view(true, cx),
+            NavView::History(list) => self.render_history(*list, cx),
+            NavView::Stats => self.render_stats(cx),
             NavView::Albums => self.render_albums_grid(window, cx),
             NavView::AlbumDetail(key) => self.render_album_detail(key.clone(), cx),
             NavView::Artists => self.render_artists_grid(window, cx),
