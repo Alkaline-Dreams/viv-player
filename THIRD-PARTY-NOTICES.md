@@ -17,6 +17,7 @@ shared, changed and sold, as long as their notices are kept.
 | [image](https://github.com/image-rs/image) | Decoding and resizing cover art and playlist images | MIT OR Apache-2.0 |
 | [windows-rs](https://github.com/microsoft/windows-rs) | Media keys, the Windows media controls, and compiling the shaders of the lyrics and the moving backgrounds | MIT OR Apache-2.0 |
 | [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | Saving settings and the library | MIT OR Apache-2.0 |
+| [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) | Reading the word timings of lyrics from LRCLIB | MIT OR Apache-2.0 |
 | [anyhow](https://github.com/dtolnay/anyhow) | Error messages | MIT OR Apache-2.0 |
 | [raw-window-handle](https://github.com/rust-windowing/raw-window-handle) | Reaching the window for the media controls | MIT OR Apache-2.0 OR Zlib |
 | [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource) (build only) | Putting the icon into the `.exe` | MIT |

@@ -27,6 +27,7 @@
 - Gapless playback and crossfade
 - Volume leveling between songs
 - Synced lyrics from `.lrc` files or tags, with per-song timing
+- Lyrics that light up as they're sung, word by word if they're timed that way
 - Missing lyrics found on [LRCLIB](https://lrclib.net), if you turn it on
 - Full-screen lyrics view
 - Eight GPU-drawn backgrounds colored from the album cover
