@@ -44,6 +44,8 @@ pub(super) const ORBS: usize = 4;
 const LANTERNS: f32 = 28.;
 /// The most colors to pick from a cover.
 const MAX_COLORS: usize = 6;
+/// And the most to add from the small parts of a gray one.
+const MAX_ACCENTS: usize = 2;
 /// Covers are shrunk to this many pixels square to pick colors from.
 const SAMPLE_PX: u32 = 32;
 /// Crossfade duration when changing tracks, styles or when cover art arrives.
@@ -171,6 +173,15 @@ impl Lab {
     }
 }
 
+/// The cover's pixels once it's `side` of them wide and tall.
+fn pixels_of(img: &DynamicImage, side: u32) -> Vec<Lab> {
+    img.resize_exact(side, side, imageops::FilterType::Triangle)
+        .to_rgb8()
+        .pixels()
+        .map(|p| Lab::from_rgb(p.0.map(|c| f32::from(c) / 255.)))
+        .collect()
+}
+
 /// The cover's main colors, each with the share of the cover it stands for.
 fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     /// Pixels this close count as the same color.
@@ -180,12 +191,7 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     /// Ignore colors with less of the cover than this.
     const MIN_SHARE: f32 = 0.012;
 
-    let pixels: Vec<Lab> = img
-        .resize_exact(SAMPLE_PX, SAMPLE_PX, imageops::FilterType::Triangle)
-        .to_rgb8()
-        .pixels()
-        .map(|p| Lab::from_rgb(p.0.map(|c| f32::from(c) / 255.)))
-        .collect();
+    let pixels = pixels_of(img, SAMPLE_PX);
     let total = pixels.len() as f32;
     // How much of the cover looks like each pixel. Colorful parts count for
     // more than black, white and gray ones.
@@ -256,6 +262,86 @@ fn main_colors(img: &DynamicImage) -> Vec<(Lab, f32)> {
     picked.into_iter().zip(shares).collect()
 }
 
+/// The few colors on a cover that's otherwise black, white and gray: lettering,
+/// a logo, a splash of paint. Too small a part of it for [`main_colors`].
+fn accents(img: &DynamicImage) -> Vec<(Lab, f32)> {
+    /// Large enough for lettering to keep its color.
+    const SIDE: usize = 256;
+    /// The most color that half of a gray cover has. Beige has more.
+    const GRAY: f32 = 0.02;
+    /// The least a color of its own has. What saving as a JPEG does to grays
+    /// stays well below, except in the dark.
+    const VIVID: f32 = 0.09;
+    const DARK: f32 = 0.25;
+    /// With more of those than this, it's a colorful cover.
+    const MOST: f32 = 0.05;
+    /// The least of one hue: a short word.
+    const LEAST: f32 = 0.0003;
+    /// Parts of the color wheel, and how many to either side are the same hue.
+    const HUES: usize = 24;
+    const BESIDE: usize = 1;
+
+    // Most covers aren't gray, which a small copy is enough to tell.
+    let mut chromas: Vec<f32> = pixels_of(img, SAMPLE_PX)
+        .iter()
+        .map(|p| p.chroma())
+        .collect();
+    let half = chromas.len() / 2;
+    if *chromas.select_nth_unstable_by(half, f32::total_cmp).1 > GRAY {
+        return Vec::new();
+    }
+    let pixels = pixels_of(img, SIDE as u32);
+
+    let vivid = |p: &Lab| p.chroma() > VIVID && p.l > DARK;
+    // Specks on their own could be dirt, so it takes a few together.
+    let together = |ix: usize| {
+        let (x, y) = (ix % SIDE, ix / SIDE);
+        let rows = y.saturating_sub(1)..=(y + 1).min(SIDE - 1);
+        let near = rows
+            .flat_map(|y| (x.saturating_sub(1)..=(x + 1).min(SIDE - 1)).map(move |x| y * SIDE + x));
+        near.filter(|&ix| vivid(&pixels[ix])).count() >= 4
+    };
+    let mut by_hue: [Vec<Lab>; HUES] = Default::default();
+    for (ix, p) in pixels.iter().enumerate() {
+        if vivid(p) && together(ix) {
+            let turn = p.b.atan2(p.a) / std::f32::consts::TAU + 0.5;
+            by_hue[(turn * HUES as f32) as usize % HUES].push(*p);
+        }
+    }
+    let share = |count: usize| count as f32 / pixels.len() as f32;
+    if share(by_hue.iter().map(Vec::len).sum()) > MOST {
+        return Vec::new();
+    }
+
+    let mut found = Vec::new();
+    while found.len() < MAX_ACCENTS {
+        let around =
+            |hue: usize| (0..=2 * BESIDE).map(move |step| (hue + HUES + step - BESIDE) % HUES);
+        let count = |hue: usize| around(hue).map(|h| by_hue[h].len()).sum::<usize>();
+        let Some(hue) = (0..HUES).max_by_key(|&hue| count(hue)) else {
+            break;
+        };
+        let size = share(count(hue));
+        if size < LEAST {
+            break;
+        }
+        // Its edges blend into what's around them, so go by the liveliest.
+        let mut own: Vec<Lab> = around(hue)
+            .flat_map(|h| std::mem::take(&mut by_hue[h]))
+            .collect();
+        own.sort_by(|a, b| b.chroma().total_cmp(&a.chroma()));
+        own.truncate(own.len().div_ceil(3));
+        let part = 1. / own.len() as f32;
+        let color = own.iter().fold(Lab::default(), |sum, p| Lab {
+            l: sum.l + p.l * part,
+            a: sum.a + p.a * part,
+            b: sum.b + p.b * part,
+        });
+        found.push((color, size));
+    }
+    found
+}
+
 /// Hand the spots out to the colors: one each, then more to the main ones.
 fn fill_spots(colors: &[(Lab, f32)]) -> [Lab; SPOTS] {
     let mut counts = vec![0_usize; colors.len()];
@@ -314,6 +400,13 @@ impl LyricsBackdrop {
     /// Pick the colors of a cover. Call this on a background thread.
     pub fn from_image(img: &DynamicImage, key: u64) -> Self {
         let mut colors = main_colors(img);
+        let accents = accents(img);
+        if !accents.is_empty() {
+            // In place of washed out versions of them and the least of the grays.
+            colors.retain(|(color, _)| color.chroma() < 0.05);
+            colors.truncate(MAX_COLORS - accents.len());
+            colors.extend(accents);
+        }
         for (color, _) in &mut colors {
             *color = color.graded();
         }
@@ -1002,6 +1095,43 @@ mod tests {
         for spot in LyricsBackdrop::from_image(&cover, 1).spots {
             assert!(spot.chroma() < 0.01, "{spot:?}");
         }
+    }
+
+    /// A gray cover with dots or a block of red on it.
+    fn gray_with_red(red: impl Fn(u32, u32) -> bool) -> DynamicImage {
+        DynamicImage::ImageRgba8(RgbaImage::from_fn(256, 256, |x, y| {
+            let gray = (x / 2 + y / 4) as u8 + 30;
+            image::Rgba(if red(x, y) {
+                [200, 30, 40, 255]
+            } else {
+                [gray, gray, gray, 255]
+            })
+        }))
+    }
+
+    #[test]
+    fn a_little_color_on_a_gray_cover_is_used() {
+        let lettering = gray_with_red(|x, y| (100..116).contains(&x) && (20..24).contains(&y));
+        let backdrop = LyricsBackdrop::from_image(&lettering, 1);
+        let red = rgb(backdrop.tint());
+        assert!(red.r > red.g * 2., "{red:?}");
+        // The rest stays gray.
+        let grays = backdrop.spots.iter().filter(|s| s.chroma() < 0.01).count();
+        assert!(grays > SPOTS / 2, "{:?}", backdrop.spots);
+    }
+
+    #[test]
+    fn specks_on_a_gray_cover_are_not() {
+        let specks = gray_with_red(|x, y| x % 16 == 3 && y % 16 == 5);
+        assert!(accents(&specks).is_empty());
+        let tint = rgb(LyricsBackdrop::from_image(&specks, 1).tint());
+        assert!((tint.r - tint.b).abs() < 0.05, "{tint:?}");
+    }
+
+    #[test]
+    fn beige_covers_stay_beige() {
+        let beige = striped(&[([214, 200, 178], 56), ([90, 40, 160], 4), ([20; 3], 4)]);
+        assert!(accents(&beige).is_empty());
     }
 
     #[test]
