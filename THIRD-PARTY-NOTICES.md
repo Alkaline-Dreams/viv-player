@@ -8,7 +8,7 @@ shared, changed and sold, as long as their notices are kept.
 
 | Library | What it does here | License |
 | --- | --- | --- |
-| [GPUI](https://github.com/zed-industries/gpui) (`gpui`, `gpui_platform`) | The window, layout, text and GPU drawing. Changed here to also run the shaders of the lyrics and the moving backgrounds | Apache-2.0 |
+| [GPUI](https://github.com/zed-industries/gpui) (`gpui`, `gpui_platform`) | The window, layout, text and GPU drawing. [Changed](https://github.com/Alkaline-Dreams/gpui-viv) to also run the shaders of the lyrics and the moving backgrounds | Apache-2.0 |
 | [rodio](https://github.com/RustAudio/rodio) | Playing audio, mixing and the output device | MIT OR Apache-2.0 |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) (through rodio) | Decoding MP3, FLAC, AAC, ALAC, Ogg Vorbis and WAV | MPL-2.0 |
 | [cpal](https://github.com/RustAudio/cpal) (through rodio) | Talking to Windows' audio devices | Apache-2.0 |

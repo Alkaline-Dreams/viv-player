@@ -75,8 +75,6 @@ strip = true
 
 [profile.release.package."*"]
 codegen-units = 16
-# As it is for downloaded ones. GPUI comes from a folder, and is slower with it.
-incremental = false
 
 [profile.dist]
 # What package.ps1 gives to others: slow to build, but smaller and a bit faster.
@@ -91,21 +89,21 @@ codegen-units = 1
 # GPUI 0.3.0 with one addition: it can run shaders of ours, for the lyrics
 # and their background. All of its crates have to come from the same place.
 [patch.crates-io]
-gpui = { path = "../gpui-viv/crates/gpui" }
-gpui-macros = { path = "../gpui-viv/crates/gpui_macros" }
-gpui_derive_refineable = { path = "../gpui-viv/crates/refineable/derive_refineable" }
-gpui_http_client = { path = "../gpui-viv/crates/http_client" }
-gpui_platform = { path = "../gpui-viv/crates/gpui_platform" }
-gpui_platform_apple = { path = "../gpui-viv/crates/gpui_platform_apple" }
-gpui_platform_ios = { path = "../gpui-viv/crates/gpui_platform_ios" }
-gpui_platform_linux = { path = "../gpui-viv/crates/gpui_platform_linux" }
-gpui_platform_macos = { path = "../gpui-viv/crates/gpui_platform_macos" }
-gpui_platform_web = { path = "../gpui-viv/crates/gpui_platform_web" }
-gpui_platform_windows = { path = "../gpui-viv/crates/gpui_platform_windows" }
-gpui_refineable = { path = "../gpui-viv/crates/refineable" }
-gpui_renderer_d3d11 = { path = "../gpui-viv/crates/gpui_renderer_d3d11" }
-gpui_renderer_wgpu = { path = "../gpui-viv/crates/gpui_renderer_wgpu" }
-gpui_scheduler = { path = "../gpui-viv/crates/gpui_scheduler" }
-gpui_shared_string = { path = "../gpui-viv/crates/gpui_shared_string" }
-gpui_sum_tree = { path = "../gpui-viv/crates/sum_tree" }
-gpui_util = { path = "../gpui-viv/crates/gpui_util" }
+gpui = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui-macros = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_derive_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_http_client = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_apple = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_ios = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_linux = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_macos = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_web = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_platform_windows = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_renderer_d3d11 = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_renderer_wgpu = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_scheduler = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_shared_string = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_sum_tree = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui_util = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
