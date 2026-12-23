@@ -13,13 +13,14 @@ use crate::{
     format::format_count,
     settings::{self, palette},
     theme::{
-        BUTTON, CORNER, LINE_ALPHA, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT,
-        scaled, ui_scale, with_alpha,
+        BUTTON, CORNER, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT, scaled,
+        ui_scale, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
         player_bar::SONG_TINT,
         playlist_cover::render_playlist_cover_box,
+        root::view_corner,
         widgets::{DraggedTrack, TextTooltip, accent_edge, icon_button, name_field},
     },
 };
@@ -42,6 +43,54 @@ impl MusicPlayer {
             .sidebar_width
             .clamp(settings::SIDEBAR_MIN, self.sidebar_max());
         (base * ui_scale()).round()
+    }
+
+    /// Drag the sidebar's edge to resize it; double-click it to reset. Goes over
+    /// the main view, so that the highlight is on the view's own edge and
+    /// follows its rounded corner.
+    pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = palette();
+        let resizing = self.dragging == Some(crate::app::state::SliderKind::Sidebar);
+        div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-4.))
+            .w(px(7.))
+            .cursor_col_resize()
+            .group("sidebar-resize")
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(4.))
+                    // Wide enough for the corner.
+                    .w(px(view_corner() * 2.))
+                    .rounded_tl(px(view_corner()))
+                    .border_l(px(3.))
+                    .border_color(gpui::transparent_black())
+                    .when(resizing, |d| d.border_color(rgb(p.accent)))
+                    .when(!resizing, |d| {
+                        d.group_hover("sidebar-resize", |s| {
+                            s.border_color(with_alpha(p.accent, 0.6))
+                        })
+                    }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count >= 2 {
+                        this.dragging = None;
+                        this.settings.sidebar_width = settings::SIDEBAR_DEFAULT;
+                    } else {
+                        this.dragging = Some(crate::app::state::SliderKind::Sidebar);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
     }
 
     /// Widest the sidebar gets (unscaled) without squeezing the page.
@@ -252,42 +301,6 @@ impl MusicPlayer {
                 .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
         };
 
-        let resizing = self.dragging == Some(crate::app::state::SliderKind::Sidebar);
-        // Drag the right edge to resize; double-click it to reset.
-        let resize_handle = div()
-            .id("sidebar-resize")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(-1.))
-            .w(px(7.))
-            .flex()
-            .justify_end()
-            .cursor_col_resize()
-            .group("sidebar-resize")
-            .child(
-                div()
-                    .w(px(3.))
-                    .h_full()
-                    .when(resizing, |d| d.bg(rgb(p.accent)))
-                    .when(!resizing, |d| {
-                        d.group_hover("sidebar-resize", |s| s.bg(with_alpha(p.accent, 0.6)))
-                    }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    if ev.click_count >= 2 {
-                        this.dragging = None;
-                        this.settings.sidebar_width = settings::SIDEBAR_DEFAULT;
-                    } else {
-                        this.dragging = Some(crate::app::state::SliderKind::Sidebar);
-                    }
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            );
-
         div()
             .w(px(self.sidebar_width()))
             .flex_none()
@@ -301,8 +314,6 @@ impl MusicPlayer {
                 linear_color_stop(rgb(self.tints.song.over(PANEL, SONG_TINT)), 0.),
                 linear_color_stop(rgb(PANEL), 0.6),
             ))
-            .border_r_1()
-            .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .p_3()
             .gap_1()
             // Brand header
@@ -484,6 +495,5 @@ impl MusicPlayer {
                     ),
             )
             .children(self.render_large_cover(cx))
-            .child(resize_handle)
     }
 }

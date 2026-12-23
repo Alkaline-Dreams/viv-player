@@ -22,8 +22,8 @@ use crate::{
     },
     settings::{self, palette},
     theme::{
-        BASE_REM, BG, CORNER, ERROR, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled, ui_scale,
-        ui_scale_for, with_alpha,
+        BASE_REM, BG, CORNER, ERROR, LINE_ALPHA, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled,
+        ui_scale, ui_scale_for, with_alpha,
     },
     ui::{
         albums::{ALBUM_HERO_ART, HEADER_PADDING},
@@ -45,6 +45,44 @@ fn shortcut<A: 'static>(
             player.update(cx, run).ok();
         }
     }
+}
+
+/// Radius of the main view's top left corner.
+pub(super) fn view_corner() -> f32 {
+    scaled(10.)
+}
+
+/// The line between the main view and the title bar and sidebar, around a
+/// rounded corner. What's in the view can't be cut off along a curve, so the
+/// corner is covered in the sidebar's color.
+fn view_frame() -> impl IntoElement {
+    const COVER: f32 = 8.;
+    let radius = view_corner();
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top(px(-COVER))
+                .left(px(-COVER))
+                // Corners can't be rounder than half of what they're on.
+                .size(px((COVER + radius) * 2.))
+                .border_t(px(COVER))
+                .border_l(px(COVER))
+                .rounded_tl(px(COVER + radius))
+                .border_color(rgb(PANEL)),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .border_t_1()
+                .border_l_1()
+                .rounded_tl(px(radius))
+                .border_color(with_alpha(0xffffff, LINE_ALPHA)),
+        )
 }
 
 impl Render for MusicPlayer {
@@ -364,7 +402,9 @@ impl Render for MusicPlayer {
                                         .when(!lyrics, |d| d.child(self.render_page_wash()))
                                 })
                                 .child(self.render_topbar(cx))
-                                .child(self.render_main_view(window, cx)),
+                                .child(self.render_main_view(window, cx))
+                                .child(view_frame())
+                                .child(self.render_sidebar_edge(cx)),
                         ),
                 )
                 .when_some(self.status.clone(), |d, status| {
