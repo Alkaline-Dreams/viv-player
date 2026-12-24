@@ -239,7 +239,9 @@ impl MusicPlayer {
                 ..
             } => Some(RowKey::PlaylistRow(*row)),
             ContextTarget::Library { path, .. } => Some(RowKey::Song(path.clone())),
-            ContextTarget::Selected | ContextTarget::SidebarPlaylist(_) => None,
+            ContextTarget::Playing(_)
+            | ContextTarget::Selected
+            | ContextTarget::SidebarPlaylist(_) => None,
         };
         if let Some(key) = key {
             if !self.selection.contains(&key) {

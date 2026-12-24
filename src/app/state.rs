@@ -145,6 +145,9 @@ pub(crate) enum ContextTarget {
         /// `(playlist_index, track_index_in_playlist)` when opened inside a user playlist.
         playlist_row: Option<(usize, usize)>,
     },
+    /// The song in the player bar. Unlike a song in a list, the selection has
+    /// nothing to do with it.
+    Playing(PathBuf),
     /// All of the selected songs.
     Selected,
     SidebarPlaylist(usize),

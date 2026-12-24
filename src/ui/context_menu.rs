@@ -23,7 +23,8 @@ use crate::{
 };
 
 impl MusicPlayer {
-    /// Floating right-click menu for a Library track, Queue entry, or Sidebar playlist.
+    /// Floating right-click menu for a Library track, Queue entry, the playing song, or
+    /// Sidebar playlist.
     pub(crate) fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
         let target = menu.target.clone();
@@ -102,41 +103,25 @@ impl MusicPlayer {
             return Some(Self::float_menu(body, position, cx));
         }
 
-        let (path, album_key, artist_key, queue_ix, playlist_row) = match &target {
+        let (path, queue_ix, playlist_row) = match &target {
             ContextTarget::Queue(id) => {
                 let ix = self.tracks.iter().position(|t| t.id == *id)?;
-                let t = &self.tracks[ix];
-                let lib = self
-                    .library_by_path
-                    .get(&t.path)
-                    .map(|&i| &self.library_tracks[i]);
-                (
-                    t.path.clone(),
-                    lib.filter(|l| l.album.is_some())
-                        .map(library::album_key_for),
-                    lib.filter(|l| l.artist.is_some())
-                        .map(library::artist_key_for),
-                    Some(ix),
-                    None,
-                )
+                (self.tracks[ix].path.clone(), Some(ix), None)
             }
-            ContextTarget::Library { path, playlist_row } => {
-                let lib = self
-                    .library_by_path
-                    .get(path)
-                    .map(|&i| &self.library_tracks[i]);
-                (
-                    path.clone(),
-                    lib.filter(|l| l.album.is_some())
-                        .map(library::album_key_for),
-                    lib.filter(|l| l.artist.is_some())
-                        .map(library::artist_key_for),
-                    None,
-                    *playlist_row,
-                )
-            }
+            ContextTarget::Library { path, playlist_row } => (path.clone(), None, *playlist_row),
+            ContextTarget::Playing(path) => (path.clone(), None, None),
             ContextTarget::Selected | ContextTarget::SidebarPlaylist(_) => unreachable!(),
         };
+        let lib = self
+            .library_by_path
+            .get(&path)
+            .map(|&i| &self.library_tracks[i]);
+        let album_key = lib
+            .filter(|l| l.album.is_some())
+            .map(library::album_key_for);
+        let artist_key = lib
+            .filter(|l| l.artist.is_some())
+            .map(library::artist_key_for);
 
         let is_playing_this = match queue_ix {
             Some(ix) => self.current == Some(ix) && self.active,

@@ -9,7 +9,7 @@ use gpui::{
 use crate::{
     app::{
         MusicPlayer,
-        state::{NavView, SliderKind},
+        state::{ContextTarget, NavView, SliderKind},
     },
     audio::playback::Repeat,
     format::format_time,
@@ -455,6 +455,16 @@ impl MusicPlayer {
             .gap_3()
             // As tall without the cover, when that's in the sidebar.
             .min_h(px((ART_SIZE * ui_scale()).round()))
+            .when_some(track.map(|t| t.path.clone()), |d, path| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        let target = ContextTarget::Playing(path.clone());
+                        this.open_context_menu(target, ev.position, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .when(!self.large_cover_fits(), |d| {
                 d.child(self.render_album_art(cx))
             })
