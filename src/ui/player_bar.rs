@@ -412,7 +412,7 @@ impl MusicPlayer {
     }
 
     /// Left: the song. Middle: transport and seeking. Right: info, lyrics,
-    /// queue and volume.
+    /// queue, volume and full screen.
     pub(crate) fn render_player_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette();
         let track = self.current_track();
@@ -626,16 +626,6 @@ impl MusicPlayer {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_queue(cx))),
             )
             .child(
-                util_btn(
-                    "full-view",
-                    Icon::FullScreen,
-                    "Full screen (F11)",
-                    false,
-                    track.is_some(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
-            )
-            .child(
                 icon_button("mute", volume_icon, 36., 18., MUTED)
                     .ml_2()
                     .tooltip(|_, cx| cx.new(|_| TextTooltip("Mute (M)".into())).into())
@@ -645,16 +635,27 @@ impl MusicPlayer {
             .when(!small, |d| {
                 d.child(
                     div()
+                        // Clear of the slider's knob at the end.
+                        .ml_1()
                         // Wide enough for "100%" at any window size.
                         .w(px(scaled(46.)))
                         .flex_none()
                         .whitespace_nowrap()
-                        .text_right()
                         .text_xs()
                         .text_color(rgb(MUTED))
                         .child(format!("{}%", (volume * 100.).round() as u32)),
                 )
-            });
+            })
+            .child(
+                util_btn(
+                    "full-view",
+                    Icon::FullScreen,
+                    "Full screen (F11)",
+                    false,
+                    track.is_some(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
+            );
 
         let bounds = self.player_bar_bounds.clone();
         div()
