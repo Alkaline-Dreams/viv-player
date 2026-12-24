@@ -125,6 +125,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) seek_preview: Option<f32>,
     pub(crate) seek_hover: Option<f32>,
     pub(crate) seek_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Without the line along its top.
+    pub(crate) player_bar_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// What the seek bar showed last: see [`MusicPlayer::shown_progress`].
     pub(crate) shown_progress: (u64, u64, u32),
     /// Clicks on the wolf so far, and when the last one was.
@@ -189,6 +191,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) window_height: f32,
     pub(crate) table_slide: TableSlide,
     pub(crate) tints: tints::Tints,
+    /// When the playing song's cover began to move to the sidebar or back.
+    pub(crate) cover_slide: Option<Instant>,
     /// The playlist name being typed while `active_input` is `PlaylistName`.
     /// The playlist keeps its old name until the edit is committed.
     pub(crate) rename_edit: Option<text_edit::TextEdit>,
@@ -411,6 +415,7 @@ impl MusicPlayer {
             seek_preview: None,
             seek_hover: None,
             seek_bounds: Rc::default(),
+            player_bar_bounds: Rc::default(),
             shown_progress: (0, 0, 0),
             wolf_pokes: (0, None),
             volume_bounds: Rc::default(),
@@ -457,6 +462,7 @@ impl MusicPlayer {
             window_width: 0.,
             window_height: 0.,
             tints: tints::Tints::default(),
+            cover_slide: None,
             table_slide: TableSlide::default(),
             rename_edit: None,
             rename_layout: Default::default(),

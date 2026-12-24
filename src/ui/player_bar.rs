@@ -1,9 +1,11 @@
 //! The bar along the bottom: cover, transport buttons, seek and volume.
 
+use std::sync::Arc;
+
 use gpui::{
-    Bounds, Context, Corners, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent,
-    SharedString, Stateful, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*, px, relative, rgb, size,
+    Bounds, Context, Corners, Div, Hsla, Image, MouseButton, MouseDownEvent, ObjectFit,
+    ScrollEvent, SharedString, Stateful, canvas, div, fill, linear_color_stop, linear_gradient,
+    point, prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
@@ -35,15 +37,20 @@ const SIDEBAR_LIST_ROOM: f32 = 440.;
 /// How much of the song's color is where the bar and the sidebar meet.
 pub(crate) const SONG_TINT: f32 = 0.6;
 
+/// How wide the playing song's cover is in the player bar.
+pub(super) fn small_cover_side() -> f32 {
+    (ART_SIZE * ui_scale()).round()
+}
+
 impl MusicPlayer {
     /// How wide the playing song's cover is in the sidebar.
-    fn large_cover_side(&self) -> f32 {
+    pub(super) fn large_cover_side(&self) -> f32 {
         // The sidebar's padding and the line beside it.
         (self.sidebar_width() - 2. * (0.75 * BASE_REM * ui_scale()) - 1.).floor()
     }
 
     /// There's room for it under the playlists.
-    fn large_cover_possible(&self) -> bool {
+    pub(super) fn large_cover_possible(&self) -> bool {
         let sidebar = self.window_height - scaled(PLAYER_BAR_HEIGHT);
         self.current.is_some() && sidebar - self.large_cover_side() >= scaled(SIDEBAR_LIST_ROOM)
     }
@@ -88,15 +95,14 @@ impl MusicPlayer {
             .child(icon(glyph, size * 0.55, TEXT))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.settings.large_cover = !large;
-                cx.notify();
+                this.set_large_cover(!large, cx);
             }))
     }
 
     /// The playing song's cover at the bottom of the sidebar.
     pub(crate) fn render_large_cover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         // Once on screen is enough.
-        if !self.large_cover_fits() || self.page_shows_cover() {
+        if !self.large_cover_fits() || self.page_shows_cover() || self.cover_sliding().is_some() {
             return None;
         }
         let side = self.large_cover_side();
@@ -132,16 +138,19 @@ impl MusicPlayer {
         Some(frame.child(self.cover_size_button(true, cx)))
     }
 
-    fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current_track = self.current_track();
-        let jump_album = self.playing_album();
-        let art = self
-            .meta
+    /// The image for the playing song's small cover.
+    pub(super) fn small_cover(&self) -> Option<Arc<Image>> {
+        self.meta
             .as_ref()
             .and_then(|m| m.art.clone())
-            .or_else(|| current_track.and_then(|t| t.thumb.clone()));
+            .or_else(|| self.current_track()?.thumb.clone())
+    }
 
-        let art_px = (ART_SIZE * ui_scale()).round();
+    fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let jump_album = self.playing_album();
+        let art = self.small_cover();
+
+        let art_px = small_cover_side();
         let frame = div()
             .id("now-playing-art")
             .group("playing-cover")
@@ -446,6 +455,7 @@ impl MusicPlayer {
             artist_text.map(|a| line("np-artist", a, jump_artist.map(NavView::ArtistDetail)));
         let album_line =
             album_text.map(|a| line("np-album", a, jump_album.map(NavView::AlbumDetail)));
+        let art_side = small_cover_side();
         let left_cluster = div()
             .flex_1()
             .min_w_0()
@@ -453,7 +463,7 @@ impl MusicPlayer {
             .items_center()
             .gap_3()
             // As tall without the cover, when that's in the sidebar.
-            .min_h(px((ART_SIZE * ui_scale()).round()))
+            .min_h(px(art_side))
             .when_some(track.map(|t| t.path.clone()), |d, path| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -464,8 +474,10 @@ impl MusicPlayer {
                     }),
                 )
             })
-            .when(!self.large_cover_fits(), |d| {
-                d.child(self.render_album_art(cx))
+            .map(|d| match self.cover_sliding() {
+                Some(large) => d.child(Self::cover_gap(large, art_side)),
+                None if self.large_cover_fits() => d,
+                None => d.child(self.render_album_art(cx)),
             })
             .child(
                 div()
@@ -644,6 +656,7 @@ impl MusicPlayer {
                 )
             });
 
+        let bounds = self.player_bar_bounds.clone();
         div()
             .flex()
             .items_center()
@@ -659,8 +672,18 @@ impl MusicPlayer {
             ))
             .border_t_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))
+            .relative()
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .child(left_cluster)
             .child(self.render_transport(cx))
             .child(right_cluster)
+            .when_some(self.cover_sliding(), |d, large| {
+                d.child(self.sliding_shadow_on_bar(large, art_side))
+                    .child(self.render_sliding_cover(large, art_side))
+            })
     }
 }

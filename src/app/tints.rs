@@ -270,7 +270,9 @@ impl MusicPlayer {
     /// Change the sidebar's cover once the next one can be drawn, so that it
     /// never blinks.
     fn step_sidebar_cover(&mut self, window: &mut Window, cx: &mut gpui::App) {
-        let visible = self.large_cover_fits() && !self.page_shows_cover();
+        self.step_cover_slide(window);
+        let visible =
+            self.cover_sliding().is_some() || self.large_cover_fits() && !self.page_shows_cover();
         let Some(track) = self.current_track().filter(|_| visible) else {
             self.tints.cover = None;
             self.tints.cover_wait = None;

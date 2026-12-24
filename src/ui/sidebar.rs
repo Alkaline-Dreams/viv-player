@@ -18,7 +18,7 @@ use crate::{
     },
     ui::{
         icons::{Icon, icon},
-        player_bar::SONG_TINT,
+        player_bar::{SONG_TINT, small_cover_side},
         playlist_cover::render_playlist_cover_box,
         root::view_corner,
         widgets::{DraggedTrack, TextTooltip, accent_edge, icon_button, name_field},
@@ -482,7 +482,9 @@ impl MusicPlayer {
                     .border_t_1()
                     .border_color(with_alpha(0xffffff, LINE_ALPHA))
                     .map(|d| {
-                        if large_cover.is_some() {
+                        if let Some(large) = self.cover_sliding() {
+                            d.pb_1().border_b_1().mb(px(self.cover_room(large)))
+                        } else if large_cover.is_some() {
                             // The cover has as much room above it as around it.
                             d.pb_1().border_b_1().mb(rems(0.5))
                         } else {
@@ -513,5 +515,11 @@ impl MusicPlayer {
                     ),
             )
             .children(large_cover)
+            .when_some(self.cover_sliding(), |d, large| {
+                d.child(self.sliding_shadow_behind_bar(large, small_cover_side()))
+                    // A double click on the cover's button would also click on what
+                    // slides under the pointer.
+                    .child(div().absolute().inset_0().occlude())
+            })
     }
 }
