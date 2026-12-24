@@ -133,6 +133,7 @@ impl Render for MusicPlayer {
         }
         self.ensure_view_cache();
         self.sync_selection();
+        self.step_dialogs(window);
         self.step_page_change(window);
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
@@ -160,6 +161,7 @@ impl Render for MusicPlayer {
         let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
         let leaving_page = self.render_leaving_page(window, cx);
+        let leaving_dialogs = self.render_leaving_dialogs(window, cx);
         let out = div()
             .track_focus(&self.focus_handle)
             // While a text field has the keyboard, switch context so the
@@ -444,13 +446,8 @@ impl Render for MusicPlayer {
                 )
             })
             .children(self.render_context_menu(cx))
-            .children(self.render_track_info(cx))
-            .children(self.render_tag_editor(cx))
-            .children(self.render_crop_editor(window, cx))
-            .children(self.render_lyrics_editor(cx))
-            .children(self.render_lyrics_matches(cx))
-            .children(self.render_settings(cx))
-            .children(self.render_credits(cx));
+            .children(leaving_dialogs)
+            .children(self.render_open_dialogs(window, cx));
         self.decoded_images.dispatch_pending(cx);
         out
     }

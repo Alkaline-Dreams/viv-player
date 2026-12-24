@@ -10,6 +10,7 @@ mod cover_slide;
 pub mod credits;
 pub mod crop_editor;
 pub mod decoded_images;
+pub mod dialogs;
 pub mod full_view;
 mod history_page;
 pub mod icons;

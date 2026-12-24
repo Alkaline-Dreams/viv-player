@@ -10,7 +10,7 @@ use crate::{
         state::{ActiveInput, ContextMenu, ContextTarget, InfoModalState, NavView},
     },
     tags::metadata,
-    ui::color_picker::ColorPickerTarget,
+    ui::{color_picker::ColorPickerTarget, dialogs::Dialog},
 };
 
 /// How a page is reached.
@@ -137,7 +137,7 @@ impl MusicPlayer {
 
     pub(crate) fn open_track_info(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.context_menu = None;
-        self.show_settings = false;
+        self.dismiss(Dialog::Settings);
         self.info_modal = Some(InfoModalState::Loading(path.clone()));
         self.info_smooth.handle.set_offset(point(px(0.), px(0.)));
         self.info_smooth.sync();
@@ -161,7 +161,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn close_track_info(&mut self, cx: &mut Context<Self>) {
-        if self.info_modal.take().is_some() {
+        if self.dismiss(Dialog::TrackInfo) {
             cx.notify();
         }
     }

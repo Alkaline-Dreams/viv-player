@@ -21,10 +21,11 @@ use crate::{
     ui::{
         color_picker::ColorPickerTarget,
         controls::{
-            close_btn, dialog, dialog_backdrop, dialog_card, pill, progress_bar, row,
-            row_with_note, section, stepper, toggle,
+            close_btn, dialog_backdrop, dialog_card, pill, progress_bar, row, row_with_note,
+            section, stepper, toggle,
         },
         credits::credit_count,
+        dialogs::Dialog,
     },
 };
 
@@ -36,7 +37,7 @@ const DEFAULT_DEVICE: &str = "System default";
 impl MusicPlayer {
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.context_menu = None;
-        self.info_modal = None;
+        self.dismiss(Dialog::TrackInfo);
         self.output_devices = engine::list_output_devices();
         self.default_music_folder = library::default_music_folder();
         self.online_lyrics = online::count();
@@ -66,10 +67,9 @@ impl MusicPlayer {
                 self.active_input = None;
             }
         }
-        if self.show_settings {
+        if self.dismiss(Dialog::Settings) {
+            self.dismiss(Dialog::Credits);
             self.open_dropdown = None;
-            self.show_credits = false;
-            self.show_settings = false;
             cx.notify();
         }
     }
@@ -554,7 +554,7 @@ impl MusicPlayer {
             .child(self.scrollbar_frame(content.into_any_element(), ScrollTarget::Settings, cx));
 
         let backdrop = dialog_backdrop("settings-backdrop", Self::close_settings, cx);
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::Settings, backdrop, card))
     }
 
     fn press_settings(&mut self, cx: &mut Context<Self>) {

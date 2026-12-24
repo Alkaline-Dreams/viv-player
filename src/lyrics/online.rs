@@ -130,6 +130,7 @@ impl Record {
 }
 
 /// Lyrics to choose from.
+#[derive(Clone)]
 pub struct Match {
     pub title: String,
     pub artist: String,

@@ -164,6 +164,8 @@ pub(crate) struct MusicPlayer {
     /// The row of albums on an artist's page.
     pub(crate) artist_albums_smooth: SmoothScroll,
     pub(crate) sidebar_smooth: SmoothScroll,
+    /// The dialogs' way in and out.
+    pub(crate) dialogs: crate::ui::dialogs::Dialogs,
     pub(crate) info_modal: Option<InfoModalState>,
     pub(crate) tag_editor: Option<tag_editor::TagEditor>,
     pub(crate) tag_editor_id: u64,
@@ -449,6 +451,7 @@ impl MusicPlayer {
             credits_smooth: SmoothScroll::new(ScrollHandle::new()),
             artist_albums_smooth: SmoothScroll::across(ScrollHandle::new()),
             sidebar_smooth: SmoothScroll::new(ScrollHandle::new()),
+            dialogs: Default::default(),
             info_modal: None,
             tag_editor: None,
             tag_editor_id: 0,

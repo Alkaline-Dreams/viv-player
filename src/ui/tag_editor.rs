@@ -29,8 +29,9 @@ use crate::{
     },
     theme::{BG, CORNER, DIM, ERROR, MUTED, TEXT, TRACK_BG, scaled},
     ui::{
-        controls::{dialog, dialog_backdrop, dialog_card, pill, section},
+        controls::{dialog_backdrop, dialog_card, pill, section},
         decoded_images::art,
+        dialogs::Dialog,
         icons::{Icon, icon},
         text_edit::{EditOutcome, FieldLayout, TextEdit},
         widgets::{action_btn, name_field},
@@ -109,6 +110,10 @@ impl TagEditor {
 
     pub(crate) fn changed(&self) -> bool {
         self.art_changed() || self.boxes.iter().any(TagBox::changed)
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        matches!(self.stage, Stage::Loading)
     }
 
     fn saving(&self) -> bool {
@@ -224,8 +229,8 @@ impl MusicPlayer {
             return;
         }
         self.context_menu = None;
-        self.info_modal = None;
-        self.show_settings = false;
+        self.dismiss(Dialog::TrackInfo);
+        self.dismiss(Dialog::Settings);
         self.active_input = None;
         self.tag_editor_id += 1;
         let id = self.tag_editor_id;
@@ -288,7 +293,7 @@ impl MusicPlayer {
     }
 
     fn close_tag_editor(&mut self) {
-        self.tag_editor = None;
+        self.dismiss(Dialog::TagEditor);
         if matches!(self.active_input, Some(ActiveInput::Tag(_))) {
             self.active_input = None;
         }
@@ -866,7 +871,7 @@ impl MusicPlayer {
                     this.use_cover_file(image.clone(), cx);
                 }
             }));
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::TagEditor, backdrop, card))
     }
     fn render_tag_footer(&self, ed: &TagEditor, cx: &mut Context<Self>) -> Div {
         let note: (SharedString, u32) = if let Stage::Saving { done, total } = ed.stage {

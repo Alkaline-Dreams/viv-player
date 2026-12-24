@@ -10,8 +10,7 @@ use crate::{
     app::MusicPlayer,
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, button_hover,
-        scaled, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, button_hover, scaled,
     },
     ui::icons::{Icon, icon},
 };
@@ -176,7 +175,7 @@ pub(crate) fn stepper(
         }))
 }
 
-/// Everything behind a dialog, dimmed. A click on it calls `close`.
+/// Everything behind a dialog. A click on it calls `close`.
 pub(crate) fn dialog_backdrop(
     id: &'static str,
     close: fn(&mut MusicPlayer, &mut Context<MusicPlayer>),
@@ -192,7 +191,6 @@ pub(crate) fn dialog_backdrop(
         .flex()
         .items_center()
         .justify_center()
-        .bg(with_alpha(0x000000, 0.55))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| close(this, cx)),
@@ -224,13 +222,6 @@ pub(crate) fn dialog_card(
                 cx.stop_propagation();
             }),
         )
-}
-
-/// A dialog on top of the rest of the window.
-pub(crate) fn dialog(backdrop: Stateful<Div>, card: Stateful<Div>) -> gpui::AnyElement {
-    deferred(backdrop.child(card))
-        .with_priority(2)
-        .into_any_element()
 }
 
 impl MusicPlayer {

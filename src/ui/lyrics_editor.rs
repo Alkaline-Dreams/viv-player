@@ -32,7 +32,8 @@ use crate::{
         button_hover, row_hover, scaled, with_alpha,
     },
     ui::{
-        controls::{dialog, dialog_backdrop, dialog_card, pill},
+        controls::{dialog_backdrop, dialog_card, pill},
+        dialogs::Dialog,
         icons::{Icon, icon},
         smooth_scroll::SmoothScroll,
         text_edit::{EditOutcome, FieldLayout, TextEdit},
@@ -186,7 +187,7 @@ impl MusicPlayer {
             return;
         };
         self.context_menu = None;
-        self.info_modal = None;
+        self.dismiss(Dialog::TrackInfo);
         self.lyrics_sync_open = false;
         window.focus(&self.focus_handle, cx);
         self.ensure_waveform(cx);
@@ -232,7 +233,7 @@ impl MusicPlayer {
         if self.active_input == Some(ActiveInput::LyricLine) {
             self.active_input = None;
         }
-        if self.lyrics_editor.take().is_some() {
+        if self.dismiss(Dialog::LyricsEditor) {
             cx.notify();
         }
     }
@@ -366,7 +367,7 @@ impl MusicPlayer {
                     self.lyrics_smooth.sync();
                     self.update_lyric_line();
                 }
-                self.lyrics_editor = None;
+                self.dismiss(Dialog::LyricsEditor);
                 self.notices.news(format!("Saved {source}"));
                 cx.notify();
             }
@@ -639,7 +640,10 @@ impl MusicPlayer {
                     "le-lines",
                     line_count,
                     cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
-                        let Some(ed) = &this.lyrics_editor else {
+                        // It's drawn after the rest, when one that's fading out
+                        // has been put away again.
+                        let open = this.lyrics_editor.as_ref();
+                        let Some(ed) = open.or_else(|| this.dialogs.leaving_lyrics_editor()) else {
                             return Vec::new();
                         };
                         range
@@ -745,7 +749,7 @@ impl MusicPlayer {
             );
 
         let backdrop = dialog_backdrop("lyrics-editor-backdrop", Self::close_lyrics_editor, cx);
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::LyricsEditor, backdrop, card))
     }
 
     /// The zoomable waveform with the time of each line on it.

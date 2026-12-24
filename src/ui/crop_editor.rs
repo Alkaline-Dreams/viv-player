@@ -22,8 +22,9 @@ use crate::{
     tags::metadata::{self, CropSource},
     theme::{BG, ERROR, MUTED, TRACK_BG, scaled, with_alpha},
     ui::{
-        controls::{dialog, dialog_backdrop, dialog_card, pill, row, toggle},
+        controls::{dialog_backdrop, dialog_card, pill, row, toggle},
         decoded_images::{large_art, passing_art, prepare_large_art, render_image},
+        dialogs::Dialog,
         widgets::{action_btn, fraction_in, slider},
     },
 };
@@ -246,7 +247,8 @@ impl MusicPlayer {
     }
 
     pub(crate) fn close_crop_editor(&mut self, cx: &mut Context<Self>) {
-        if self.crop_editor.take_if(|ed| !ed.saving).is_some() {
+        if self.crop_editor.as_ref().is_some_and(|ed| !ed.saving) {
+            self.dismiss(Dialog::Crop);
             cx.notify();
         }
     }
@@ -277,7 +279,7 @@ impl MusicPlayer {
                     }
                     return;
                 };
-                this.crop_editor = None;
+                this.dismiss(Dialog::Crop);
                 match of {
                     PictureOf::Playlist(pl_ix) => {
                         if let Some(pl) = this.library_store.playlists.get_mut(pl_ix) {
@@ -504,7 +506,8 @@ impl MusicPlayer {
                 let key = key.clone();
                 Some(pill("crop-remove", "Remove", false).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        if this.crop_editor.take_if(|ed| !ed.saving).is_some() {
+                        if this.crop_editor.as_ref().is_some_and(|ed| !ed.saving) {
+                            this.dismiss(Dialog::Crop);
                             this.set_artist_picture(&key, None, cx);
                         }
                     },
@@ -559,7 +562,7 @@ impl MusicPlayer {
             .child(footer);
 
         let backdrop = dialog_backdrop("crop-backdrop", Self::close_crop_editor, cx);
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::Crop, backdrop, card))
     }
 }
 

@@ -15,7 +15,10 @@ use crate::{
     },
     settings::{LyricsLookup, palette},
     theme::{CORNER, MUTED, button_hover, scaled},
-    ui::controls::{close_btn, dialog, dialog_backdrop, dialog_card},
+    ui::{
+        controls::{close_btn, dialog_backdrop, dialog_card},
+        dialogs::Dialog,
+    },
 };
 
 /// The open dialog.
@@ -161,27 +164,32 @@ impl MusicPlayer {
     }
 
     pub(crate) fn close_lyrics_matches(&mut self, cx: &mut Context<Self>) {
-        if self.lyrics_matches.take().is_some() {
+        if self.dismiss(Dialog::LyricsMatches) {
             cx.notify();
         }
     }
 
     fn pick_lyrics_match(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(open) = self.lyrics_matches.take() else {
+        let Some(open) = &self.lyrics_matches else {
             return;
         };
-        if let Some(Ok(mut found)) = open.found
-            && ix < found.len()
-        {
-            let picked = found.swap_remove(ix);
-            self.use_found_lyrics(open.track_id, open.path, picked, true, cx);
+        let (track_id, path) = (open.track_id, open.path.clone());
+        let picked = match &open.found {
+            Some(Ok(found)) => found.get(ix).cloned(),
+            _ => None,
+        };
+        self.dismiss(Dialog::LyricsMatches);
+        if let Some(picked) = picked {
+            self.use_found_lyrics(track_id, path, picked, true, cx);
         }
         cx.notify();
     }
 
     fn pick_own_lyrics(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = self.lyrics_matches.take() {
-            self.use_own_lyrics(open.track_id, open.path, cx);
+        if let Some(open) = &self.lyrics_matches {
+            let (track_id, path) = (open.track_id, open.path.clone());
+            self.dismiss(Dialog::LyricsMatches);
+            self.use_own_lyrics(track_id, path, cx);
             cx.notify();
         }
     }
@@ -295,6 +303,6 @@ impl MusicPlayer {
             .child(header)
             .child(div().flex().flex_col().child(list).children(own));
         let backdrop = dialog_backdrop("lyrics-matches-backdrop", Self::close_lyrics_matches, cx);
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::LyricsMatches, backdrop, card))
     }
 }

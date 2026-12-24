@@ -128,7 +128,7 @@ pub(crate) struct PageChange {
 }
 
 /// How far along something is that takes `time`, from 0 to 1.
-fn part(since: Duration, time: Duration) -> f32 {
+pub(super) fn part(since: Duration, time: Duration) -> f32 {
     (since.as_secs_f32() / time.as_secs_f32()).min(1.)
 }
 

@@ -4,12 +4,15 @@
 
 use std::sync::LazyLock;
 
-use gpui::{AnyElement, Context, ScrollEvent, deferred, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, Context, ScrollEvent, div, prelude::*, px, relative, rgb};
 
 use crate::{
     app::{MusicPlayer, state::ScrollTarget},
     theme::{CORNER, MUTED, button_hover, scaled},
-    ui::controls::{close_btn, dialog_backdrop, dialog_card},
+    ui::{
+        controls::{close_btn, dialog_backdrop, dialog_card},
+        dialogs::Dialog,
+    },
 };
 
 /// One library: name, version, license and where to read more.
@@ -53,8 +56,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn close_credits(&mut self, cx: &mut Context<Self>) {
-        if self.show_credits {
-            self.show_credits = false;
+        if self.dismiss(Dialog::Credits) {
             cx.notify();
         }
     }
@@ -151,12 +153,7 @@ impl MusicPlayer {
             .child(header)
             .child(self.with_scrollbar(list.into_any_element(), ScrollTarget::Credits, cx));
         let backdrop = dialog_backdrop("credits-backdrop", Self::close_credits, cx);
-        // Over Settings, which it's opened from.
-        Some(
-            deferred(backdrop.child(card))
-                .with_priority(3)
-                .into_any_element(),
-        )
+        Some(self.place_dialog(Dialog::Credits, backdrop, card))
     }
 }
 

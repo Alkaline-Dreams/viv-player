@@ -110,6 +110,7 @@ impl MusicPlayer {
     pub(crate) fn page_covered(&self) -> bool {
         self.dialog_open()
             || self.show_settings
+            || self.dialogs.leaving()
             || self.context_menu.is_some()
             || self.open_dropdown.is_some()
             || self.drag.is_some()

@@ -12,7 +12,8 @@ use crate::{
     theme::{MUTED, scaled},
     ui::{
         albums::cover_tile,
-        controls::{close_btn, dialog, dialog_backdrop, dialog_card},
+        controls::{close_btn, dialog_backdrop, dialog_card},
+        dialogs::Dialog,
         icons::Icon,
         widgets::action_btn,
     },
@@ -191,6 +192,6 @@ impl MusicPlayer {
             .child(content);
 
         let backdrop = dialog_backdrop("track-info-backdrop", Self::close_track_info, cx);
-        Some(dialog(backdrop, card))
+        Some(self.place_dialog(Dialog::TrackInfo, backdrop, card))
     }
 }
