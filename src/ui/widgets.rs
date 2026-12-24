@@ -24,10 +24,11 @@ use crate::{
     format::format_count,
     settings::palette,
     theme::{
-        BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, THUMB, TRACK_BG, lerp,
-        scaled, with_alpha,
+        BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, TRACK_BG,
+        lerp, scaled, thumb_size, with_alpha,
     },
     ui::{
+        albums::cover_shadow,
         decoded_images::art_at,
         icons::{Icon, icon},
         playing_bars::{BAR_MAX_H, BARS_W, SharedSpot},
@@ -45,42 +46,71 @@ pub(crate) struct DraggedTrack {
     pub(crate) reorderable: bool,
     pub(crate) title: SharedString,
     pub(crate) artist: Option<SharedString>,
+    pub(crate) thumb: Option<Arc<gpui::Image>>,
+    /// Where in the row it was picked up.
     pub(crate) grab: Point<Pixels>,
 }
 
+/// What follows the pointer: the song with its cover, or a pile of songs.
 impl Render for DraggedTrack {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, artist) = if self.count > 1 {
+        let many = self.count > 1;
+        let (title, artist) = if many {
             (format_count(self.count, "song").into(), None)
         } else {
             (self.title.clone(), self.artist.clone())
         };
+        let side = scaled(44.);
+        // The size it has in the list, which is ready to be drawn.
+        let cover = thumbnail(self.thumb.clone(), thumb_size()).size(px(side));
+        // The songs under the first one stick out at the top right.
+        let step = if many { scaled(4.) } else { 0. };
+        let under = |nth: f32, color: u32| {
+            div()
+                .absolute()
+                .left(px(step * nth))
+                .top(px(step * (2. - nth)))
+                .size(px(side))
+                .rounded(px(CORNER))
+                .bg(rgb(color))
+        };
+        let pile = div()
+            .relative()
+            .flex_none()
+            .size(px(side + step * 2.))
+            .when(many, |d| {
+                d.child(under(2., BUTTON_HOVER)).child(under(1., 0x5a5a5a))
+            })
+            .child(cover.absolute().left_0().bottom_0());
         div()
-            .pl(self.grab.x + px(12.))
-            .pt((self.grab.y - px(18.)).max(px(0.)))
+            .pl(self.grab.x + px(14.))
+            .pt(self.grab.y + px(8.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .max_w(px(280.))
-                    .px_3()
-                    .py_2()
+                    .gap(px(scaled(10.)))
+                    .max_w(px(scaled(300.)))
+                    .p(px(scaled(6.)))
+                    .pr(px(scaled(14.)))
                     .rounded(px(CORNER))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(Hsla::from(rgb(palette().accent)))
-                    .shadow_lg()
+                    .bg(rgb(ROW_HOVER))
+                    .shadow(cover_shadow(scaled(120.)))
                     .text_color(rgb(TEXT))
+                    .child(pile)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .min_w_0()
                             .child(div().truncate().text_sm().child(title))
-                            .when_some(artist, |d, a| {
-                                d.child(div().truncate().text_xs().text_color(rgb(MUTED)).child(a))
-                            }),
+                            .children(artist.map(|artist| {
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(MUTED))
+                                    .child(artist)
+                            })),
                     ),
             )
     }

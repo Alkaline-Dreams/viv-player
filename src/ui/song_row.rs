@@ -303,7 +303,7 @@ impl MusicPlayer {
                 }),
             )
             .child(play_button)
-            .child(thumbnail(row.thumb, thumb_size()))
+            .child(thumbnail(row.thumb.clone(), thumb_size()))
             .child(
                 div()
                     .flex_1()
@@ -373,6 +373,7 @@ impl MusicPlayer {
                     reorderable: row.reorder_in.is_some(),
                     title: row.title,
                     artist: drag_artist,
+                    thumb: row.thumb,
                     grab: Point::default(),
                 },
                 |dragged, grab, _, cx| {
