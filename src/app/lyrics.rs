@@ -615,14 +615,16 @@ impl MusicPlayer {
                 }
                 let now = Instant::now();
                 let wipe = this.wipe_moving();
-                let wipe_due = wipe && this.wipe_pacer.due(now);
+                let title = this.title_scroll.borrow_mut().due(now, this.is_playing());
+                let text = wipe || title;
+                let text_due = text && this.wipe_pacer.due(now);
                 // Unless it's the quicker one, the background waits for the
-                // wipe, so that one frame does for both.
+                // moving text, so that one frame does for both.
                 let slower = this
                     .settings
                     .liquid_interval()
                     .is_some_and(|interval| interval >= WIPE_INTERVAL);
-                let together = !wipe || wipe_due || !slower;
+                let together = !text || text_due || !slower;
                 if background && together && this.liquid_pacer.due(now) {
                     if this.lyrics_bg.in_shader() {
                         this.step_backdrop(window);
@@ -631,12 +633,13 @@ impl MusicPlayer {
                         redraw(this.backdrop_layer.as_ref(), cx);
                     }
                 }
-                if wipe_due {
+                if text_due {
                     this.wipe_pacer.drew(now, Some(WIPE_INTERVAL));
-                    if this.step_wipe() {
-                        window.present_again();
-                    } else {
+                    this.title_scroll.borrow_mut().step(now);
+                    if wipe && !this.step_wipe() {
                         redraw(this.wipe_layer.as_ref(), cx);
+                    } else {
+                        window.present_again();
                     }
                 }
                 if background

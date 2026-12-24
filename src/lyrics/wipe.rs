@@ -102,7 +102,7 @@ impl Swept {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use gpui::{ShaderTextGlyph, ShaderTextPlacement, black};
     use image::RgbaImage;
     use windows::Win32::Graphics::{
@@ -159,27 +159,6 @@ mod tests {
 
     /// Letters side by side as they'd be on a black window, starting at 10, 10.
     fn draw(swept: &Swept, letters: usize, kind: u32) -> RgbaImage {
-        let easel = Easel::new();
-        let (device, context) = (&easel.device, &easel.context);
-        let size = (letters * SIDE + 20, SIDE + 20);
-        let (format, pixel) = match kind {
-            0 => (DXGI_FORMAT_R8_UNORM, &[255][..]),
-            _ => (DXGI_FORMAT_R8G8B8A8_UNORM, &[255, 0, 0, 255][..]),
-        };
-        let tile = texture(
-            &easel,
-            (SIDE, SIDE),
-            format,
-            pixel,
-            D3D11_BIND_SHADER_RESOURCE,
-        );
-        let window = texture(
-            &easel,
-            size,
-            DXGI_FORMAT_R8G8B8A8_UNORM,
-            &[0, 0, 0, 255],
-            D3D11_BIND_RENDER_TARGET,
-        );
         let glyphs: Vec<_> = (0..letters)
             .map(|i| {
                 let start = (i * SIDE) as f32;
@@ -192,6 +171,41 @@ mod tests {
                 }
             })
             .collect();
+        let size = ((letters * SIDE + 20) as u32, SIDE as u32 + 20);
+        draw_text(&swept.text, size, &glyphs, SIDE as u32)
+    }
+
+    /// Text on a black window of this size. Its letters are solid and all of the
+    /// same kind, and `side` pixels wide and tall. Emojis are red.
+    pub(crate) fn draw_text(
+        text: &ShaderText,
+        size: (u32, u32),
+        glyphs: &[ShaderTextGlyph],
+        side: u32,
+    ) -> RgbaImage {
+        let easel = Easel::new();
+        let (device, context) = (&easel.device, &easel.context);
+        let size = (size.0 as usize, size.1 as usize);
+        let side = side as usize;
+        let (format, pixel) = match glyphs[0].kind {
+            0 => (DXGI_FORMAT_R8_UNORM, &[255][..]),
+            1 => (DXGI_FORMAT_R8G8B8A8_UNORM, &[255, 0, 0, 255][..]),
+            _ => (DXGI_FORMAT_R8G8B8A8_UNORM, &[255; 4][..]),
+        };
+        let tile = texture(
+            &easel,
+            (side, side),
+            format,
+            pixel,
+            D3D11_BIND_SHADER_RESOURCE,
+        );
+        let window = texture(
+            &easel,
+            size,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            &[0, 0, 0, 255],
+            D3D11_BIND_RENDER_TARGET,
+        );
         let placement = ShaderTextPlacement {
             window_size: [size.0 as f32, size.1 as f32],
             opacity: 1.,
@@ -206,7 +220,7 @@ mod tests {
             )
         };
         let desc = D3D11_BUFFER_DESC {
-            ByteWidth: size_of_val(&glyphs[..]) as u32,
+            ByteWidth: size_of_val(glyphs) as u32,
             BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             MiscFlags: D3D11_RESOURCE_MISC_BUFFER_STRUCTURED.0 as u32,
             StructureByteStride: size_of::<ShaderTextGlyph>() as u32,
@@ -232,16 +246,16 @@ mod tests {
         };
         let (mut vertex, mut pixel, mut buffer) = (None, None, None);
         let (mut letters, mut tiles, mut target, mut mix) = (None, None, None, None);
-        let params = swept.text.with_params(|params| easel.constants(params));
+        let params = text.with_params(|params| easel.constants(params));
         let constants = [params, easel.constants(placement)];
         // SAFETY: plain Direct3D calls. The pointers are to locals that outlive
         // each call.
         unsafe {
             device
-                .CreateVertexShader(PROGRAM.vertex, None, Some(&mut vertex))
+                .CreateVertexShader(text.program().vertex, None, Some(&mut vertex))
                 .unwrap();
             device
-                .CreatePixelShader(PROGRAM.pixel, None, Some(&mut pixel))
+                .CreatePixelShader(text.program().pixel, None, Some(&mut pixel))
                 .unwrap();
             device
                 .CreateBuffer(&desc, Some(&data), Some(&mut buffer))

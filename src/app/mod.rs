@@ -202,6 +202,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) backdrop_layer: Option<gpui::WeakEntity<crate::ui::layers::BackdropLayer>>,
     pub(crate) spectrum: Spectrum,
     pub(crate) liquid_pacer: FramePacer,
+    /// For the lyrics' wipe and a title that scrolls.
     pub(crate) wipe_pacer: FramePacer,
     pub(crate) lyrics_frame: lyrics::LyricsFrame,
     pub(crate) awaiting_lyrics_frame: bool,
@@ -245,6 +246,8 @@ pub(crate) struct MusicPlayer {
     /// The lyric being sung, filled in as the lyrics are drawn, and what draws it.
     pub(crate) wiped_line: crate::ui::lyrics_wipe::SharedLine,
     pub(crate) wipe_layer: Option<gpui::WeakEntity<crate::ui::lyrics_wipe::WipeLayer>>,
+    /// The part of a long title that scrolls in the full-screen view.
+    pub(crate) title_scroll: crate::ui::scrolling_title::SharedTitle,
     /// Track id currently being opened off-thread for gapless pre-queueing.
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
@@ -491,6 +494,7 @@ impl MusicPlayer {
             playing_bars: Default::default(),
             wiped_line: Default::default(),
             wipe_layer: None,
+            title_scroll: Default::default(),
             gapless_preparing: None,
             output_devices: Vec::new(),
             default_music_folder: None,

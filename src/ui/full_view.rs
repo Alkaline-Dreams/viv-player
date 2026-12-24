@@ -2,8 +2,8 @@
 //! background drawn at the screen's own resolution.
 
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, SharedString, Stateful, Window, div,
-    prelude::*, px, relative, rgb,
+    AnyElement, App, Context, Div, Hsla, SharedString, Stateful, Window, div, prelude::*, px,
+    relative, rgb,
 };
 
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
     ui::{
         icons::{Icon, icon_tinted},
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square},
+        scrolling_title::two_row_title,
         widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look},
     },
 };
@@ -103,6 +104,8 @@ impl MusicPlayer {
         if tall {
             // The cover, names and player along the top, then the lyrics.
             let side = (w * 0.3).min(h * 0.25).min(max_side).floor();
+            let gap = (margin * 0.6).round();
+            let beside = w - 2. * margin - side - gap;
             page.flex_col()
                 .pt(px(margin))
                 .gap(px((margin * 0.5).round()))
@@ -112,9 +115,9 @@ impl MusicPlayer {
                         .flex_none()
                         .h(px(side))
                         .items_center()
-                        .gap(px((margin * 0.6).round()))
+                        .gap(px(gap))
                         .child(cover_square(shown, side))
-                        .child(song_names(track, name_sizes(side * 0.15)).flex_1()),
+                        .child(self.song_names(track, name_sizes(side * 0.15), beside, window)),
                 )
                 .child(self.render_full_player(w - 2. * margin, cx))
                 // Line the text up with the cover above it.
@@ -143,8 +146,7 @@ impl MusicPlayer {
                             .flex_col()
                             .gap(px(gap))
                             .child(
-                                song_names(track, sizes)
-                                    .flex_none()
+                                self.song_names(track, sizes, side, window)
                                     .min_h(px(names_h.round())),
                             )
                             .child(self.render_full_player(side, cx)),
@@ -236,6 +238,40 @@ impl MusicPlayer {
                     ),
             )
     }
+
+    /// Title, artist and album under each other, in this width.
+    fn song_names(
+        &self,
+        track: &Track,
+        (title_size, detail_size): (f32, f32),
+        width: f32,
+        window: &Window,
+    ) -> Div {
+        let detail = |text: &Option<SharedString>, alpha: f32| {
+            text.clone().map(|text| {
+                div()
+                    .truncate()
+                    .text_size(px(detail_size))
+                    .line_height(relative(NAME_LINE_HEIGHT))
+                    .text_color(with_alpha(TEXT, alpha))
+                    .child(text)
+            })
+        };
+        div()
+            .flex_none()
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .child(two_row_title(
+                &track.title,
+                title_size,
+                width,
+                &self.title_scroll,
+                window,
+            ))
+            .children(detail(&track.artist, 0.9))
+            .children(detail(&track.album, 0.7))
+    }
 }
 
 const PLAY_BUTTON: f32 = 84.;
@@ -274,33 +310,4 @@ fn glass_button(id: &'static str, glyph: Icon, size: f32, color: Hsla) -> Statef
         .cursor_pointer()
         .hover(|s| s.bg(with_alpha(0xffffff, 0.12)))
         .child(icon_tinted(glyph, (size * 0.55).round(), color))
-}
-
-/// Title, artist and album under each other.
-fn song_names(track: &Track, (title_size, detail_size): (f32, f32)) -> Div {
-    let detail = |text: &Option<SharedString>, alpha: f32| {
-        text.clone().map(|text| {
-            div()
-                .truncate()
-                .text_size(px(detail_size))
-                .line_height(relative(NAME_LINE_HEIGHT))
-                .text_color(with_alpha(TEXT, alpha))
-                .child(text)
-        })
-    };
-    div()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .line_clamp(2)
-                .text_size(px(title_size))
-                .line_height(relative(NAME_LINE_HEIGHT))
-                .font_weight(FontWeight::BOLD)
-                .text_color(with_alpha(TEXT, 1.))
-                .child(track.title.clone()),
-        )
-        .children(detail(&track.artist, 0.9))
-        .children(detail(&track.album, 0.7))
 }

@@ -24,6 +24,7 @@ mod playlist_cover;
 mod playlist_page;
 mod queue_page;
 mod root;
+pub mod scrolling_title;
 pub mod settings_view;
 mod sidebar;
 pub mod smooth_scroll;

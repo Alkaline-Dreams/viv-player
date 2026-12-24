@@ -143,6 +143,9 @@ impl Render for MusicPlayer {
         *self.playing_bars.borrow_mut() = Default::default();
         // And the lyrics where the one being sung is.
         *self.wiped_line.borrow_mut() = None;
+        self.title_scroll
+            .borrow_mut()
+            .redrawing(self.full_view.open);
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
         }

@@ -26,6 +26,8 @@ use std::{path::Path, time::Duration};
 
 use lofty::{config::ParseOptions, file::TaggedFile, prelude::*, probe::Probe, tag::ItemKey};
 
+#[cfg(test)]
+pub(crate) use wipe::tests::draw_text;
 use words::TimedText;
 pub use words::WordTimes;
 

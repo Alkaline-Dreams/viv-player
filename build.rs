@@ -28,8 +28,8 @@ fn main() {
     shaders::compile();
 }
 
-/// Compile the shaders of the lyrics and their background now, which takes a couple of
-/// seconds, so the app starts with them ready.
+/// Compile the shaders now, which takes a couple of seconds, so the app starts with
+/// them ready.
 #[cfg(windows)]
 mod shaders {
     use std::{fs, path::Path};
@@ -52,10 +52,17 @@ mod shaders {
             ],
         );
         program(
-            &["src/lyrics/wipe.hlsl"],
+            &["src/ui/glyphs.hlsl", "src/lyrics/wipe.hlsl"],
             &[
                 (s!("vertex"), s!("vs_4_1"), "wipe_vertex.cso"),
                 (s!("pixel"), s!("ps_4_1"), "wipe_pixel.cso"),
+            ],
+        );
+        program(
+            &["src/ui/glyphs.hlsl", "src/ui/scrolling_title.hlsl"],
+            &[
+                (s!("vertex"), s!("vs_4_1"), "title_vertex.cso"),
+                (s!("pixel"), s!("ps_4_1"), "title_pixel.cso"),
             ],
         );
     }
