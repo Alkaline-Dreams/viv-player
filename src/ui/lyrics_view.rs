@@ -10,7 +10,7 @@ use gpui::{
 use crate::{
     app::{MusicPlayer, ShownSong, lyrics::Lookup, state::NavView},
     lyrics::{
-        LoadedLyrics, Lyrics, anim, swap,
+        LoadedLyrics, Lyrics, anim,
         sweep::{self, EdgeFade, Sweep},
     },
     tags::metadata::LARGE_COVER_PX,
@@ -142,7 +142,7 @@ impl MusicPlayer {
     /// are ready. If that takes long, its small cover for now.
     pub(crate) fn step_shown_song(&mut self, window: &mut Window, cx: &mut App) {
         let track = self.current.and_then(|ix| self.tracks.get(ix));
-        let Some(track) = track.filter(|_| self.lyrics_showing()) else {
+        let Some(track) = track.filter(|_| self.lyrics_on_screen()) else {
             self.shown_song = None;
             self.song_wait = None;
             return;
@@ -239,6 +239,7 @@ impl MusicPlayer {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .top(px((self.line_drift(0) * scaled(28.)).round()))
                     .opacity(self.leaving_opacity() * self.line_entering(0))
                     .child(self.render_now_playing(song, window))
                     .into_any_element(),
@@ -274,7 +275,11 @@ impl MusicPlayer {
                 .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
         };
         let opacity = self.buttons_opacity();
-        let actions = div().flex().items_center().gap_2().opacity(opacity);
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .opacity(opacity * self.page_opacity());
         let note = |text: String| {
             div()
                 .min_w_0()
@@ -362,7 +367,7 @@ impl MusicPlayer {
             if entering >= 1. {
                 return line;
             }
-            let drift = px((swap::drift(entering) * text_size).round());
+            let drift = px((self.line_drift(ix) * text_size).round());
             line.top(drift).opacity(entering)
         };
 
@@ -423,13 +428,13 @@ impl MusicPlayer {
                             })
                             .map(|d| {
                                 if line.text.is_empty() {
-                                    d.opacity(anim.line_opacity(i, edges.height)).child(
-                                        icon_tinted(
+                                    let entering = self.line_entering(i);
+                                    d.opacity(anim.line_opacity(i, edges.height) * entering)
+                                        .child(icon_tinted(
                                             Icon::Music,
                                             lyric_size,
                                             with_alpha(TEXT, lerp(unlit, lit, progress)),
-                                        ),
-                                    )
+                                        ))
                                 } else if emphasis > 0.
                                     && progress > 0.
                                     && let Some(sweep) = self.sweep_of(i)

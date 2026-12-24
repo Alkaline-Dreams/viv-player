@@ -20,6 +20,7 @@ mod lyrics_view;
 pub mod lyrics_wipe;
 mod main_view;
 mod notices;
+pub mod page_change;
 mod player_bar;
 pub mod playing_bars;
 mod playlist_cover;

@@ -124,6 +124,15 @@ impl LyricsAnim {
         self.current
     }
 
+    /// The topmost line that can be seen.
+    pub fn first_in_view(&self) -> usize {
+        let top = self.scroll.bounds().top() - self.scroll.offset().y;
+        (0..)
+            .map_while(|ix| self.scroll.bounds_for_item(ix))
+            .position(|line| line.bottom() > top)
+            .unwrap_or(0)
+    }
+
     /// Set the highlighted line. Returns true if it changed.
     pub fn set_line(&mut self, line: Option<usize>, line_count: usize) -> bool {
         self.emphasis.resize(line_count, 0.);

@@ -14,7 +14,7 @@ use crate::{
         self, Detail, LoadedLyrics, Lyrics,
         backdrop::LyricsBackdrop,
         online::{self, Match, Trouble, Wanted},
-        swap::{self, Swap},
+        swap::{self, Entrance, Start, Swap},
         sweep::{self, Sweep},
     },
     settings::{BackgroundStyle, LyricsLookup, palette},
@@ -311,7 +311,9 @@ impl MusicPlayer {
             meta.lyrics = swap.next;
             self.lyrics_changed();
             let from = self.lyrics_anim.current().unwrap_or(0);
-            self.lyrics_entered = self.lyrics_showing().then(|| (Instant::now(), from));
+            self.lyrics_entered = self
+                .lyrics_showing()
+                .then(|| Entrance::Replaced(Instant::now(), from));
             if swap.then_find {
                 self.find_missing_lyrics(cx);
             }
@@ -331,9 +333,35 @@ impl MusicPlayer {
 
     /// How far line `ix` has come in, 0..=1.
     pub(crate) fn line_entering(&self, ix: usize) -> f32 {
-        self.lyrics_entered.map_or(1., |(at, from)| {
-            swap::entering(at.elapsed(), ix.abs_diff(from))
-        })
+        self.lyrics_entered.map_or(1., |entrance| entrance.line(ix))
+    }
+
+    /// How far below its place line `ix` still is, in text sizes.
+    pub(crate) fn line_drift(&self, ix: usize) -> f32 {
+        self.lyrics_entered
+            .map_or(0., |entrance| entrance.drift(ix))
+    }
+
+    /// The Lyrics page was opened: start bringing in its lines once they're laid
+    /// out, or the cover once it's known that there are none.
+    fn step_lyrics_entrance(&mut self) {
+        /// Longest to wait for a song that's still being read.
+        const LONGEST: Duration = Duration::from_millis(500);
+        match self.lyrics_entered {
+            Some(Entrance::Opened(opened, Start::Waiting)) => {
+                let ready = if self.lyrics().is_some() {
+                    self.lyrics_anim.placed()
+                } else {
+                    self.meta.is_some() || self.meta_loading.is_none()
+                };
+                if ready || opened.elapsed() > LONGEST {
+                    let start = Start::At(Instant::now(), self.lyrics_anim.first_in_view());
+                    self.lyrics_entered = Some(Entrance::Opened(opened, start));
+                }
+            }
+            Some(entrance) if entrance.over() => self.lyrics_entered = None,
+            _ => {}
+        }
     }
 
     /// Show the playing song's new lyrics from where it is.
@@ -360,6 +388,7 @@ impl MusicPlayer {
 
     pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {
         self.full_view.open = !self.full_view.open;
+        self.page_change = None;
         self.pointer = None;
         self.shown_song = None;
         self.song_wait = None;
@@ -471,7 +500,7 @@ impl MusicPlayer {
     /// Move the background on, when it's time for its next frame. The rest of the
     /// window needn't be drawn again for it.
     pub(crate) fn step_backdrop(&mut self, window: &Window) {
-        if !self.lyrics_showing() {
+        if !self.lyrics_on_screen() {
             self.lyrics_bg.pause();
             return;
         }
@@ -536,15 +565,10 @@ impl MusicPlayer {
         if self.is_playing() {
             self.update_lyric_line();
         }
-        if self
-            .lyrics_entered
-            .is_some_and(|(at, _)| swap::entered(at.elapsed()))
-        {
-            self.lyrics_entered = None;
-        }
         if self.lyrics_anim.step() {
             self.lyrics_smooth.sync();
         }
+        self.step_lyrics_entrance();
         #[cfg(windows)]
         if self.full_view.open
             && self.buttons_opacity() == 0.

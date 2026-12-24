@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use gpui::{
-    BoxShadow, Context, DispatchPhase, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
+    BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
     MouseMoveEvent, NavigationDirection, Window, WindowBounds, canvas, div, linear_color_stop,
     linear_gradient, prelude::*, px, relative, rgb,
 };
@@ -27,6 +27,7 @@ use crate::{
     },
     ui::{
         albums::{ALBUM_HERO_ART, HEADER_PADDING},
+        page_change::Wash,
         playlist_page::PLAYLIST_HERO_ART,
         topbar::TOPBAR_HEIGHT,
         widgets::fraction_in,
@@ -132,6 +133,7 @@ impl Render for MusicPlayer {
         }
         self.ensure_view_cache();
         self.sync_selection();
+        self.step_page_change(window);
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_lyrics(window, cx);
@@ -157,6 +159,7 @@ impl Render for MusicPlayer {
         // Whether the single-key shortcuts do anything now.
         let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
+        let leaving_page = self.render_leaving_page(window, cx);
         let out = div()
             .track_focus(&self.focus_handle)
             // While a text field has the keyboard, switch context so the
@@ -399,13 +402,15 @@ impl Render for MusicPlayer {
                                 .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .map(|d| {
-                                    let lyrics = self.nav == NavView::Lyrics;
-                                    d.child(self.lyrics_bg.place(lyrics))
-                                        .when(!lyrics, |d| d.child(self.render_page_wash()))
-                                })
+                                .child(self.lyrics_bg.place(self.lyrics_on_screen()))
+                                .children(
+                                    self.page_washes()
+                                        .into_iter()
+                                        .map(|(wash, opacity)| render_page_wash(wash, opacity)),
+                                )
+                                .children(leaving_page)
                                 .child(self.render_topbar(cx))
-                                .child(self.render_main_view(window, cx))
+                                .child(self.render_open_page(window, cx))
                                 .child(view_frame())
                                 .child(self.render_sidebar_edge(cx)),
                         ),
@@ -451,66 +456,92 @@ impl Render for MusicPlayer {
     }
 }
 
-impl MusicPlayer {
-    /// The color at the top of a page: a gradient from left to right, made from
-    /// its cover or its icon's, or a hint of the accent color without either.
-    fn render_page_wash(&self) -> impl IntoElement + use<> {
-        // In enough parts that none of them shows.
-        const PARTS: u8 = 10;
-        let (start, end, height) = match self.tints.page {
-            Some((start, end)) => (start, end, self.page_header_height() + 130.),
-            None => {
-                let accent = Tint::accent().over(BG, 0.16);
-                (accent, accent, 320.)
-            }
-        };
-        // Most of the color is in the upper half, and it's nearly gone by the
-        // songs.
-        let dark = |part: u8| {
-            let t = f32::from(part) / f32::from(PARTS);
-            with_alpha(BG, (t * t * (3. - 2. * t)).powf(1.3))
-        };
-        let part_height = scaled(height / f32::from(PARTS));
-        let height = part_height * f32::from(PARTS);
-        // Large soft shadows, so that one color isn't flat: a hill coming up
-        // from the right, and a smaller one in front of it on the left. What
-        // casts them is see-through.
-        let hill = |left: f32, top: f32, width: f32, alpha: f32| {
-            div()
-                .absolute()
-                .left(relative(left))
-                .top(px(height * top))
-                .w(relative(width))
-                .h(px(height * 1.4))
-                .rounded_full()
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), with_alpha(0x000000, alpha))
-                        .blur_radius(px(height * 0.13)),
-                ])
-        };
+/// The color at the top of a page: a gradient from left to right, made from
+/// its cover or its icon's, or a hint of the accent color without either.
+///
+/// `opacity` can't be left to the element: it would apply to the color and to
+/// what darkens it one by one, and the color would show through at the bottom.
+fn render_page_wash(wash: Wash, opacity: f32) -> Div {
+    // In enough parts that none of them shows.
+    const PARTS: u8 = 10;
+    let (start, end) = wash.colors.unwrap_or_else(|| {
+        let accent = Tint::accent().over(BG, 0.16);
+        (accent, accent)
+    });
+    // Most of the color is in the upper half, and it's nearly gone by the
+    // songs.
+    let darkness = |t: f32| (t * t * (3. - 2. * t)).powf(1.3) * opacity;
+    let dark = |part: u8| with_alpha(BG, darkness(f32::from(part) / f32::from(PARTS)));
+    let across = |alpha: f32| {
+        linear_gradient(
+            90.,
+            linear_color_stop(with_alpha(start, alpha), 0.),
+            linear_color_stop(with_alpha(end, alpha), 1.),
+        )
+    };
+    // While it fades, the color is in strips that get weaker toward the bottom,
+    // by as much as makes up for what is still see-through above them.
+    let strips = if opacity < 1. { PARTS * 5 } else { 0 };
+    let part_height = scaled(wash.height / f32::from(PARTS));
+    let height = part_height * f32::from(PARTS);
+    // Large soft shadows, so that one color isn't flat: a hill coming up
+    // from the right, and a smaller one in front of it on the left. What
+    // casts them is see-through.
+    let hill = |left: f32, top: f32, width: f32, alpha: f32| {
         div()
             .absolute()
-            .top_0()
-            .left_0()
-            .w_full()
-            .h(px(height))
-            .overflow_hidden()
-            .bg(linear_gradient(
-                90.,
-                linear_color_stop(rgb(start), 0.),
-                linear_color_stop(rgb(end), 1.),
+            .left(relative(left))
+            .top(px(height * top))
+            .w(relative(width))
+            .h(px(height * 1.4))
+            .rounded_full()
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(0.), with_alpha(0x000000, alpha * opacity))
+                    .blur_radius(px(height * 0.13)),
+            ])
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(height))
+        .overflow_hidden()
+        .when(strips == 0, |d| d.bg(across(1.)))
+        .children((0..strips).map(|strip| {
+            let edge = |strip: u8| (height * f32::from(strip) / f32::from(strips)).round();
+            let dark = darkness((f32::from(strip) + 0.5) / f32::from(strips));
+            div()
+                .absolute()
+                .top(px(edge(strip)))
+                .left_0()
+                .w_full()
+                .h(px(edge(strip + 1) - edge(strip)))
+                .bg(across((opacity - dark) / (1. - dark)))
+        }))
+        .when(wash.colors.is_some(), |d| {
+            d.child(hill(0.52, 0.06, 0.9, 0.3))
+                .child(hill(0.24, 0.36, 1., 0.3))
+        })
+        .children((0..PARTS).map(|part| {
+            div().w_full().h(px(part_height)).bg(linear_gradient(
+                180.,
+                linear_color_stop(dark(part), 0.),
+                linear_color_stop(dark(part + 1), 1.),
             ))
-            .when(self.tints.page.is_some(), |d| {
-                d.child(hill(0.52, 0.06, 0.9, 0.3))
-                    .child(hill(0.24, 0.36, 1., 0.3))
-            })
-            .children((0..PARTS).map(|part| {
-                div().w_full().h(px(part_height)).bg(linear_gradient(
-                    180.,
-                    linear_color_stop(dark(part), 0.),
-                    linear_color_stop(dark(part + 1), 1.),
-                ))
-            }))
+        }))
+}
+
+impl MusicPlayer {
+    /// The color at the top of the open page. The lyrics have none.
+    pub(super) fn page_wash(&self) -> Option<Wash> {
+        (self.nav != NavView::Lyrics).then(|| Wash {
+            colors: self.tints.page,
+            height: match self.tints.page {
+                Some(_) => self.page_header_height() + 130.,
+                None => 320.,
+            },
+        })
     }
 
     /// From the top of the view to what's under the page's header (unscaled).

@@ -180,8 +180,10 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_matches: Option<crate::ui::lyrics_matches::LyricsMatches>,
     /// The playing song's next lyrics, while the ones on screen fade out.
     pub(crate) lyrics_swap: Option<crate::lyrics::swap::Swap>,
-    /// When lyrics began to come in after that and from which line, until all have.
-    pub(crate) lyrics_entered: Option<(Instant, usize)>,
+    /// While lyrics come in, after that or as their page is opened.
+    pub(crate) lyrics_entered: Option<crate::lyrics::swap::Entrance>,
+    /// The page that was just left, while it makes way for the next.
+    pub(crate) page_change: Option<crate::ui::page_change::PageChange>,
     pub(crate) picking_playlist_icon: Option<usize>,
     /// Images chosen for playlists and artists, loaded and cropped.
     pub(crate) custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
@@ -459,6 +461,7 @@ impl MusicPlayer {
             lyrics_matches: None,
             lyrics_swap: None,
             lyrics_entered: None,
+            page_change: None,
             picking_playlist_icon: None,
             custom_covers: HashMap::new(),
             crop_editor: None,

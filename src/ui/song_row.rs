@@ -105,7 +105,8 @@ impl MusicPlayer {
         !self.full_view.open && !self.page_covered()
     }
 
-    /// Something is open that could be in front of what's on the page.
+    /// Something is open that could be in front of what's on the page, or the page
+    /// is on its way in.
     pub(crate) fn page_covered(&self) -> bool {
         self.dialog_open()
             || self.show_settings
@@ -113,6 +114,7 @@ impl MusicPlayer {
             || self.open_dropdown.is_some()
             || self.drag.is_some()
             || self.external_drag_over
+            || self.page_change.is_some()
     }
 
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {

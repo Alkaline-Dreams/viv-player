@@ -84,6 +84,7 @@ impl MusicPlayer {
             self.last_non_lyrics_view = target.clone();
         }
         if self.nav != target {
+            self.begin_page_change(&target);
             if push_history {
                 self.nav_back_stack.push(self.nav.clone());
                 if self.nav_back_stack.len() > 64 {
@@ -91,7 +92,8 @@ impl MusicPlayer {
                 }
                 self.nav_forward_stack.clear();
             }
-            if self.nav == NavView::Stats {
+            // While it fades out it's still needed.
+            if self.nav == NavView::Stats && self.page_change.is_none() {
                 self.drop_stats();
             }
             self.nav = target.clone();
@@ -102,10 +104,11 @@ impl MusicPlayer {
                 self.stats_smooth.sync();
                 self.load_stats(cx);
             }
-            if target == NavView::Queue {
-                self.scroll_queue_to_current();
-            } else {
-                self.reset_library_scroll();
+            match target {
+                NavView::Queue => self.scroll_queue_to_current(),
+                // What it's opened from stays as it is while it fades out.
+                NavView::Lyrics => {}
+                _ => self.reset_library_scroll(),
             }
         }
         cx.notify();

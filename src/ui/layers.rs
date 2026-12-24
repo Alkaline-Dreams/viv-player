@@ -22,8 +22,13 @@ impl Render for BackdropLayer {
         self.player
             .update(cx, |player, _| {
                 player.step_backdrop(window);
-                if player.lyrics_showing() {
-                    player.lyrics_bg.render()
+                if player.lyrics_on_screen() {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(player.backdrop_opacity())
+                        .child(player.lyrics_bg.render())
+                        .into_any_element()
                 } else {
                     player.lyrics_bg.render_idle()
                 }
