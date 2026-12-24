@@ -8,7 +8,7 @@ use crate::{
         state::{ActiveInput, NavView},
     },
     settings::palette,
-    theme::{BUTTON, BUTTON_HOVER, CORNER, DIM, LINE_ALPHA, MUTED, TEXT, scaled, with_alpha},
+    theme::{CORNER, DIM, LINE_ALPHA, MUTED, TEXT, button_hover, scaled, with_alpha},
     ui::{
         icons::{Icon, icon},
         widgets::{TextTooltip, action_btn, icon_button, name_field},
@@ -35,7 +35,7 @@ impl MusicPlayer {
                 .rounded(px(CORNER))
                 .when(enabled, |d| {
                     d.cursor_pointer()
-                        .hover(|s| s.bg(rgb(BUTTON)))
+                        .hover(|s| s.bg(button_hover()))
                         .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
                 })
                 .when(!enabled, |d| d.opacity(0.5))
@@ -235,7 +235,7 @@ impl MusicPlayer {
                         .justify_center()
                         .rounded(px(CORNER))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+                        .hover(|s| s.bg(button_hover()))
                         .child(icon(Icon::Close, 12., MUTED))
                         .on_mouse_down(
                             MouseButton::Left,

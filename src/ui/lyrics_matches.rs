@@ -14,7 +14,7 @@ use crate::{
         online::{self, Match, Trouble},
     },
     settings::{LyricsLookup, palette},
-    theme::{BUTTON_HOVER, CORNER, MUTED, scaled},
+    theme::{CORNER, MUTED, button_hover, scaled},
     ui::controls::{close_btn, dialog, dialog_backdrop, dialog_card},
 };
 
@@ -73,7 +73,7 @@ fn choice(
         .py_1p5()
         .rounded(px(CORNER))
         .cursor_pointer()
-        .hover(|d| d.bg(rgb(BUTTON_HOVER)))
+        .hover(|d| d.bg(button_hover()))
         .child(
             div()
                 .flex_1()

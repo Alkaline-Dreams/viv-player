@@ -18,8 +18,8 @@ use crate::{
     library::{self, LibraryTrack, UNKNOWN_ALBUM, UNKNOWN_ARTIST},
     settings::palette,
     theme::{
-        BUTTON, CORNER, DIM, MUTED, PLAYING_ALPHA, ROW_HOVER, TEXT, TITLE_MIN_WIDTH, row_height,
-        scaled, thumb_size, with_alpha,
+        CORNER, DIM, MUTED, PLAYING_ALPHA, TEXT, TITLE_MIN_WIDTH, button_hover, row_height,
+        row_hover, scaled, thumb_size, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -281,9 +281,9 @@ impl MusicPlayer {
                 d.bg(with_alpha(p.accent, PLAYING_ALPHA))
                     .child(accent_edge(scaled(36.)))
             })
-            .when(!is_current && menu_here, |d| d.bg(rgb(ROW_HOVER)))
+            .when(!is_current && menu_here, |d| d.bg(row_hover()))
             .when(!is_current && !is_selected, |d| {
-                d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                d.hover(|s| s.bg(row_hover()))
             })
             .when(is_selected, |d| d.bg(rgb(p.tint)))
             .when(being_dragged, |d| d.opacity(0.35))
@@ -446,5 +446,5 @@ fn row_button(id: &'static str, stay: bool, group: &SharedString) -> Stateful<Di
         .when(!stay, |d| {
             d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
         })
-        .hover(|s| s.bg(rgb(BUTTON)))
+        .hover(|s| s.bg(button_hover()))
 }

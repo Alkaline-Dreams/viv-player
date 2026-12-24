@@ -18,8 +18,8 @@ use crate::{
     library,
     settings::palette,
     theme::{
-        BASE_REM, BUTTON, CORNER, DIM, LINE_ALPHA, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale,
-        with_alpha,
+        BASE_REM, BUTTON, CORNER, DIM, LINE_ALPHA, MUTED, PANEL, TEXT, TRACK_BG, button_hover,
+        scaled, ui_scale, with_alpha,
     },
     ui::{
         albums::cover_shadow,
@@ -511,7 +511,7 @@ impl MusicPlayer {
                                         .justify_center()
                                         .rounded(px(CORNER))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(BUTTON)))
+                                        .hover(|s| s.bg(button_hover()))
                                         .tooltip(|_, cx| {
                                             cx.new(|_| TextTooltip("Favorite (F)".into())).into()
                                         })

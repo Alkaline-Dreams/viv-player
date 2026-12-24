@@ -15,7 +15,7 @@ use crate::{
     format::format_count,
     library,
     settings::palette,
-    theme::{BUTTON, CORNER, MUTED, PANEL, TEXT, TRACK_BG, scaled},
+    theme::{CORNER, MUTED, PANEL, TEXT, TRACK_BG, button_hover, scaled},
     ui::{
         icons::{Icon, icon},
         widgets::menu_row_el,
@@ -430,7 +430,7 @@ impl MusicPlayer {
                     .cursor_pointer()
                     .text_sm()
                     .text_color(rgb(TEXT))
-                    .hover(|s| s.bg(rgb(BUTTON)))
+                    .hover(|s| s.bg(button_hover()))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when(has_all, |d| {
                         d.child(icon(Icon::Check, 15., palette().accent))

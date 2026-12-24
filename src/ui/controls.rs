@@ -10,7 +10,8 @@ use crate::{
     app::MusicPlayer,
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, scaled, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, button_hover,
+        scaled, with_alpha,
     },
     ui::icons::{Icon, icon},
 };
@@ -102,7 +103,7 @@ pub(crate) fn close_btn(id: &'static str, size: f32) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(BUTTON)))
+        .hover(|s| s.bg(button_hover()))
         .child(icon(Icon::Close, (size * 0.54).round(), MUTED))
 }
 
@@ -270,7 +271,7 @@ impl MusicPlayer {
                             if selected {
                                 d.bg(rgb(p.tint))
                             } else {
-                                d.hover(|st| st.bg(rgb(BUTTON_HOVER)))
+                                d.hover(|st| st.bg(button_hover()))
                             }
                         })
                         .child(div().min_w_0().truncate().child(label.into()))

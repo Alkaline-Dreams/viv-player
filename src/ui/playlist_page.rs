@@ -22,7 +22,8 @@ use crate::{
     },
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, scaled, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, button_hover, row_hover,
+        scaled, with_alpha,
     },
     ui::{
         albums::{cover_shadow, edit_badge},
@@ -337,7 +338,7 @@ impl MusicPlayer {
                                     .border_2()
                                     .border_color(gpui::transparent_black())
                                     .cursor_text()
-                                    .hover(|s| s.bg(rgb(ROW_HOVER)))
+                                    .hover(|s| s.bg(row_hover()))
                                     .child(
                                         div()
                                             .min_w_0()
@@ -517,7 +518,7 @@ impl MusicPlayer {
                                             .justify_center()
                                             .cursor_pointer()
                                             .when(active, |d| d.bg(rgb(THUMB)))
-                                            .when(!active, |d| d.hover(|s| s.bg(rgb(BUTTON))))
+                                            .when(!active, |d| d.hover(|s| s.bg(button_hover())))
                                             .child(icon(
                                                 choice.icon(),
                                                 25.,

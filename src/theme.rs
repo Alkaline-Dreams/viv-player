@@ -97,6 +97,17 @@ pub(crate) fn with_alpha(color: u32, alpha: f32) -> Hsla {
     .into()
 }
 
+/// Under the pointer, on a row of a list. It lightens what's behind it, so that
+/// a page's colors show through.
+pub(crate) fn row_hover() -> Hsla {
+    with_alpha(0xffffff, 0.08)
+}
+
+/// The same for buttons that are just an icon or words. They can be on a row.
+pub(crate) fn button_hover() -> Hsla {
+    with_alpha(0xffffff, 0.1)
+}
+
 /// How bright `color` looks, from 0 to 1.
 fn luminance(color: u32) -> f32 {
     let linear = |shift: u32| {

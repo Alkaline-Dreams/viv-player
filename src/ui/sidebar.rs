@@ -13,8 +13,8 @@ use crate::{
     format::format_count,
     settings::{self, palette},
     theme::{
-        BUTTON, CORNER, LINE_ALPHA, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT,
-        scaled, ui_scale, with_alpha,
+        CORNER, LINE_ALPHA, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, TEXT, button_hover,
+        row_hover, scaled, ui_scale, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -129,7 +129,7 @@ impl MusicPlayer {
                         d.bg(with_alpha(p.accent, PLAYING_ALPHA))
                             .child(accent_edge(scaled(20.)))
                     } else {
-                        d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                        d.hover(|s| s.bg(row_hover()))
                     }
                 })
                 .child(icon(glyph, 18., if selected { p.accent } else { MUTED }))
@@ -158,7 +158,7 @@ impl MusicPlayer {
                         .cursor_pointer()
                         .text_xs()
                         .text_color(rgb(MUTED))
-                        .hover(|s| s.bg(rgb(ROW_HOVER)).text_color(rgb(TEXT)))
+                        .hover(|s| s.bg(row_hover()).text_color(rgb(TEXT)))
                         .drag_over::<DraggedTrack>(|s, _, _, _| drop_highlight(s))
                         .on_drop(cx.listener(|this, dragged: &DraggedTrack, _, cx| {
                             this.create_playlist(Some(this.dragged_paths(dragged)), cx);
@@ -226,8 +226,8 @@ impl MusicPlayer {
                                     d.bg(with_alpha(p.accent, PLAYING_ALPHA))
                                         .child(accent_edge(scaled(40.)))
                                 })
-                                .when(!selected && menu_here, |d| d.bg(rgb(ROW_HOVER)))
-                                .when(!selected, |d| d.hover(|s| s.bg(rgb(ROW_HOVER))))
+                                .when(!selected && menu_here, |d| d.bg(row_hover()))
+                                .when(!selected, |d| d.hover(|s| s.bg(row_hover())))
                                 .when(editing, |d| {
                                     d.border_1().border_color(Hsla::from(rgb(p.accent)))
                                 })
@@ -463,7 +463,7 @@ impl MusicPlayer {
                                             .justify_center()
                                             .rounded(px(CORNER))
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(BUTTON)))
+                                            .hover(|s| s.bg(button_hover()))
                                             .tooltip(|_, cx| {
                                                 cx.new(|_| TextTooltip("New playlist".into()))
                                                     .into()

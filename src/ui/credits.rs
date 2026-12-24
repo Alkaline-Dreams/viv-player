@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, ScrollEvent, deferred, div, prelude::*, px, rela
 
 use crate::{
     app::{MusicPlayer, state::ScrollTarget},
-    theme::{BUTTON_HOVER, CORNER, MUTED, scaled},
+    theme::{CORNER, MUTED, button_hover, scaled},
     ui::controls::{close_btn, dialog_backdrop, dialog_card},
 };
 
@@ -117,7 +117,7 @@ impl MusicPlayer {
                     .px_2()
                     .rounded(px(CORNER))
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(BUTTON_HOVER)))
+                    .hover(|d| d.bg(button_hover()))
                     .child(
                         div()
                             .flex()

@@ -25,7 +25,7 @@ use crate::{
     settings::palette,
     theme::{
         BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, ROW_HOVER, TEXT, THUMB, TRACK_BG,
-        lerp, scaled, thumb_size, with_alpha,
+        button_hover, lerp, scaled, thumb_size, with_alpha,
     },
     ui::{
         albums::cover_shadow,
@@ -225,7 +225,7 @@ pub(crate) fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(CORNER))
-        .hover(|s| s.bg(rgb(BUTTON)))
+        .hover(|s| s.bg(button_hover()))
         .cursor_pointer()
         .child(icon(glyph, scaled(icon_size), color))
 }
@@ -526,7 +526,7 @@ pub(crate) fn menu_row_el(
         .text_sm()
         .text_color(rgb(if danger { ERROR } else { TEXT }))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(BUTTON)))
+        .hover(|s| s.bg(button_hover()))
         .child(label.into())
 }
 

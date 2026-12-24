@@ -28,8 +28,8 @@ use crate::{
     },
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, ROW_HOVER, SELECTED, TEXT,
-        TRACK_BG, scaled, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, DIM, ERROR, MUTED, PANEL, SELECTED, TEXT, TRACK_BG,
+        button_hover, row_hover, scaled, with_alpha,
     },
     ui::{
         controls::{dialog, dialog_backdrop, dialog_card, pill},
@@ -1044,7 +1044,7 @@ impl MusicPlayer {
                 if is_sel {
                     d.bg(rgb(SELECTED))
                 } else {
-                    d.hover(|s| s.bg(rgb(ROW_HOVER)))
+                    d.hover(|s| s.bg(row_hover()))
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1171,7 +1171,7 @@ fn line_button(id: impl Into<ElementId>, label: &'static str, hover: u32) -> Sta
         .cursor_pointer()
         .text_xs()
         .text_color(rgb(MUTED))
-        .hover(move |s| s.bg(rgb(BUTTON_HOVER)).text_color(rgb(hover)))
+        .hover(move |s| s.bg(button_hover()).text_color(rgb(hover)))
         .child(label)
 }
 

@@ -15,7 +15,7 @@ use crate::{
     format::{format_count, format_duration_long, format_number},
     history::stats::{Column, Period, Stats, Top, TopKey},
     settings::palette,
-    theme::{CORNER, DIM, LINE_ALPHA, MUTED, ROW_HOVER, TEXT, TRACK_BG, scaled, with_alpha},
+    theme::{CORNER, DIM, LINE_ALPHA, MUTED, TEXT, TRACK_BG, row_hover, scaled, with_alpha},
     ui::{
         decoded_images::art_once_scaled,
         widgets::{empty_placeholder, thumbnail},
@@ -417,7 +417,7 @@ impl MusicPlayer {
             // Songs that aren't in the library any more stay listed.
             .when_some(song, |d, song| {
                 d.cursor_pointer()
-                    .hover(|s| s.bg(rgb(ROW_HOVER)))
+                    .hover(|s| s.bg(row_hover()))
                     .on_click(cx.listener(move |this, _, _, cx| match &key {
                         TopKey::Song => this.play_top_songs(&song, cx),
                         TopKey::Artist(key) => {

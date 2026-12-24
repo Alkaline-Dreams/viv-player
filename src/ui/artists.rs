@@ -14,7 +14,7 @@ use crate::{
     },
     format::{format_count, format_duration_long},
     library::{self, AlbumSummary, ArtistSummary},
-    theme::{CORNER, LINE_ALPHA, MUTED, ROW_HOVER, TEXT, scaled, with_alpha},
+    theme::{CORNER, LINE_ALPHA, MUTED, TEXT, row_hover, scaled, with_alpha},
     ui::{
         albums::{
             card_min_width, cover_shadow, cover_tile, edit_badge, grid_columns, page_header,
@@ -51,7 +51,7 @@ fn render_artist(
         .p_2()
         .rounded(px(CORNER))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(ROW_HOVER)))
+        .hover(|s| s.bg(row_hover()))
         .flex()
         .items_center()
         .gap_3()
