@@ -22,7 +22,7 @@ use crate::{
         scaled, ui_scale, with_alpha,
     },
     ui::{
-        albums::cover_shadow,
+        cover_shadow::with_shadow,
         decoded_images,
         icons::{Icon, icon},
         widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, repeat_look, slider},
@@ -100,7 +100,7 @@ impl MusicPlayer {
     }
 
     /// The playing song's cover at the bottom of the sidebar.
-    pub(crate) fn render_large_cover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(crate) fn render_large_cover(&self, cx: &mut Context<Self>) -> Option<Div> {
         // Once on screen is enough.
         if !self.large_cover_fits() || self.page_shows_cover() || self.cover_sliding().is_some() {
             return None;
@@ -113,7 +113,6 @@ impl MusicPlayer {
             .flex_none()
             .size(px(side))
             .rounded(px(CORNER))
-            .shadow(cover_shadow(side))
             .overflow_hidden()
             .when_some(self.playing_album(), |d, album| {
                 d.cursor_pointer()
@@ -135,7 +134,8 @@ impl MusicPlayer {
                 .justify_center()
                 .child(icon(Icon::Music, (side * 0.28).round(), DIM)),
         };
-        Some(frame.child(self.cover_size_button(true, cx)))
+        let frame = frame.child(self.cover_size_button(true, cx));
+        Some(with_shadow(frame, self.shadow_cover().as_ref(), side))
     }
 
     /// The image for the playing song's small cover.
@@ -144,6 +144,12 @@ impl MusicPlayer {
             .as_ref()
             .and_then(|m| m.art.clone())
             .or_else(|| self.current_track()?.thumb.clone())
+    }
+
+    /// The one that gives the large cover its shadow. The shape is the same, and
+    /// the shadow stays the same one while the cover moves.
+    pub(super) fn shadow_cover(&self) -> Option<Arc<Image>> {
+        self.small_cover().or_else(|| self.tints.cover.clone())
     }
 
     fn render_album_art(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -158,7 +164,6 @@ impl MusicPlayer {
             .flex_none()
             .size(px(art_px))
             .rounded(px(CORNER))
-            .shadow(cover_shadow(art_px))
             .overflow_hidden()
             .when_some(jump_album, |d, ak| {
                 d.cursor_pointer()
@@ -168,7 +173,7 @@ impl MusicPlayer {
                     }))
             });
 
-        let frame = match art {
+        let frame = match art.clone() {
             Some(cover) => frame.child(
                 decoded_images::art_at(cover, art_px)
                     .size_full()
@@ -184,7 +189,8 @@ impl MusicPlayer {
         };
         // It would only disappear while the page has it.
         let can_grow = self.large_cover_possible() && !self.page_shows_cover();
-        frame.when(can_grow, |d| d.child(self.cover_size_button(false, cx)))
+        let frame = frame.when(can_grow, |d| d.child(self.cover_size_button(false, cx)));
+        with_shadow(frame, art.as_ref(), art_px)
     }
 
     /// The seek bar, and the times to show beside it. `track` is the color of

@@ -10,7 +10,8 @@ use crate::{
     theme::{CORNER, icon_on, with_alpha},
     ui::{
         color_picker::blend_rgb,
-        decoded_images::{art_at, pixel_art_at},
+        cover_shadow::{Spot, shadow_at},
+        decoded_images::{art_at, may_be_see_through, pixel_art_at},
         icons::icon,
     },
 };
@@ -37,6 +38,54 @@ pub(crate) fn with_gradient(tile: Div, gradient: PlaylistGradient) -> Div {
                 .rounded(px(CORNER))
                 .bg(blend(45., with_alpha(glow, 0.), 0.3, with_alpha(glow, 0.8)))
         }))
+}
+
+/// Which of a playlist's two or more covers go in its four corners: the top
+/// left and right, then the bottom ones.
+fn grid_cells(thumbs: &[Arc<gpui::Image>]) -> [&Arc<gpui::Image>; 4] {
+    match thumbs.len() {
+        2 => [0, 1, 1, 0],
+        3 => [0, 1, 2, 0],
+        _ => [0, 1, 2, 3],
+    }
+    .map(|ix| &thumbs[ix])
+}
+
+/// The shadow of a playlist's cover of `size` pixels, to go behind it.
+pub(crate) fn playlist_cover_shadow(
+    pl: &UserPlaylist,
+    grid_thumbs: &[Arc<gpui::Image>],
+    custom_img: Option<&Arc<gpui::Image>>,
+    size: f32,
+) -> Div {
+    let whole = Spot::square(size);
+    let single = match pl.cover_mode {
+        PlaylistCoverMode::Image(_) => custom_img,
+        // Nothing's see-through in most of them, and one shadow is enough.
+        PlaylistCoverMode::Grid
+            if grid_thumbs.len() >= 2 && grid_thumbs.iter().take(4).any(may_be_see_through) =>
+        {
+            let half = size / 2.;
+            let corners = [(0., 0.), (half, 0.), (0., half), (half, half)];
+            return div().absolute().top_0().left_0().children(
+                grid_cells(grid_thumbs)
+                    .into_iter()
+                    .zip(corners)
+                    .map(|(cover, (left, top))| {
+                        let spot = Spot {
+                            left,
+                            top,
+                            width: half,
+                            height: half,
+                        };
+                        shadow_at(Some(cover), spot, size, false)
+                    }),
+            );
+        }
+        PlaylistCoverMode::Grid if grid_thumbs.len() == 1 => grid_thumbs.first(),
+        PlaylistCoverMode::Grid | PlaylistCoverMode::Icon => None,
+    };
+    shadow_at(single, whole, size, false)
 }
 
 pub(crate) fn render_playlist_cover_box(
@@ -74,26 +123,7 @@ pub(crate) fn render_playlist_cover_box(
                         .object_fit(ObjectFit::Cover),
                 );
             } else if grid_thumbs.len() >= 2 {
-                let cells: [Arc<gpui::Image>; 4] = match grid_thumbs.len() {
-                    2 => [
-                        grid_thumbs[0].clone(),
-                        grid_thumbs[1].clone(),
-                        grid_thumbs[1].clone(),
-                        grid_thumbs[0].clone(),
-                    ],
-                    3 => [
-                        grid_thumbs[0].clone(),
-                        grid_thumbs[1].clone(),
-                        grid_thumbs[2].clone(),
-                        grid_thumbs[0].clone(),
-                    ],
-                    _ => [
-                        grid_thumbs[0].clone(),
-                        grid_thumbs[1].clone(),
-                        grid_thumbs[2].clone(),
-                        grid_thumbs[3].clone(),
-                    ],
-                };
+                let cells = grid_cells(grid_thumbs).map(Clone::clone);
                 let half = size / 2.;
                 let quad = |t: Arc<gpui::Image>, corner: u8| {
                     let img_el = art_at(t, half).size_full().object_fit(ObjectFit::Cover);

@@ -5,6 +5,7 @@ mod artists;
 pub mod color_picker;
 mod context_menu;
 mod controls;
+pub mod cover_shadow;
 mod cover_slide;
 pub mod credits;
 pub mod crop_editor;

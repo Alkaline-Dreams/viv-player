@@ -28,7 +28,7 @@ use crate::{
         button_hover, lerp, scaled, thumb_size, with_alpha,
     },
     ui::{
-        albums::cover_shadow,
+        cover_shadow::cover_shadow,
         decoded_images::art_at,
         icons::{Icon, icon},
         playing_bars::{BAR_MAX_H, BARS_W, SharedSpot},

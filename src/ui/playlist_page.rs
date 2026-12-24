@@ -26,12 +26,12 @@ use crate::{
         scaled, with_alpha,
     },
     ui::{
-        albums::{cover_shadow, edit_badge},
+        albums::edit_badge,
         color_picker::{self, ColorPickerTarget},
         controls::{close_btn, pill},
         crop_editor::PictureOf,
         icons::{Icon, icon},
-        playlist_cover::{render_playlist_cover_box, with_gradient},
+        playlist_cover::{playlist_cover_shadow, render_playlist_cover_box, with_gradient},
         song_row::{Credit, SongRow},
         songs::{SongTable, number_width, track_note},
         widgets::{DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field},
@@ -248,9 +248,12 @@ impl MusicPlayer {
                 div()
                     .relative()
                     .size(px(cover_px))
-                    .rounded(px(CORNER))
-                    .shadow(cover_shadow(cover_px))
-                    .overflow_hidden()
+                    .child(playlist_cover_shadow(
+                        playlist,
+                        grid_thumbs,
+                        custom_img.as_ref(),
+                        cover_px,
+                    ))
                     .child(render_playlist_cover_box(
                         playlist,
                         grid_thumbs,

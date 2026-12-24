@@ -17,9 +17,9 @@ use crate::{
     theme::{CORNER, LINE_ALPHA, MUTED, TEXT, row_hover, scaled, with_alpha},
     ui::{
         albums::{
-            card_min_width, cover_shadow, cover_tile, edit_badge, grid_columns, page_header,
-            playable_cover,
+            card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
         },
+        cover_shadow::with_shadow,
         crop_editor::PictureOf,
         icons::Icon,
         songs::{SongTable, play_buttons},
@@ -322,19 +322,17 @@ impl MusicPlayer {
         let show_albums = show_albums && !artist_albums.is_empty();
         let header = self.artist_header();
         let small_albums = header.small_albums;
-        let picture = cover_tile(
-            self.artist_picture(&artist),
-            scaled(header.picture),
-            Icon::Users,
-        )
-        .shadow(cover_shadow(scaled(header.picture)))
-        .id("artist-picture")
-        .group("artist-picture")
-        .cursor_pointer()
-        .child(edit_badge("artist-picture", false))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.edit_picture(PictureOf::Artist(key.clone()), cx);
-        }));
+        let picture = self.artist_picture(&artist);
+        let side = scaled(header.picture);
+        let tile = cover_tile(picture.clone(), side, Icon::Users)
+            .id("artist-picture")
+            .group("artist-picture")
+            .cursor_pointer()
+            .child(edit_badge("artist-picture", false))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.edit_picture(PictureOf::Artist(key.clone()), cx);
+            }));
+        let picture = with_shadow(tile, picture.as_ref(), side);
 
         // One row, side to side, so the songs keep the room below.
         let albums = show_albums.then(|| {

@@ -17,22 +17,36 @@ use std::{
 };
 
 use gpui::{App, Context, Image, ImageFormat, Img, RenderImage, Window, img};
-use image::{Frame, ImageReader, RgbaImage, imageops::FilterType};
+use image::{Frame, ImageDecoder, ImageReader, RgbaImage, imageops::FilterType};
 
-use crate::{library::ImageFilter, tags::metadata::LARGE_COVER_PX};
+use crate::{
+    library::ImageFilter,
+    tags::{metadata::LARGE_COVER_PX, scale},
+    ui::cover_shadow::{Reach, draw_shadow},
+};
 
 /// How many decoded covers to keep. Comfortably more than fit on screen at
 /// once (so nothing visible is ever dropped), ~70 MB at 320px.
 pub const MAX_DECODED: usize = 180;
 
-/// An image, how many pixels wide it's drawn, and with which filter.
-type SmoothKey = (u64, u32, ImageFilter);
+/// What's made of an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Made {
+    /// Itself, this many pixels wide.
+    Scaled(u32, ImageFilter),
+    /// The shadow of what can be seen of it: see [`draw_shadow`].
+    Shadow { reach: Reach, whole: bool },
+}
+
+/// An image, and what's made of it.
+type SmoothKey = (u64, Made);
 type ResampleJob = (SmoothKey, Arc<Image>);
 
 #[derive(Clone)]
 enum SmoothSlot {
     /// Already at or smaller than the display bucket: native bilinear scaling
-    /// is already smooth for 1:1 and upscaling.
+    /// is already smooth for 1:1 and upscaling. For a shadow, none of the image
+    /// is see-through.
     Passthrough,
     /// Queued for background Lanczos3 resampling; draw native image meanwhile.
     Pending,
@@ -83,9 +97,26 @@ pub fn header_size(bytes: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
-fn resample(bytes: &[u8], target: u32, filter: ImageFilter) -> SmoothSlot {
+/// Whether parts of an image could be see-through, from its header alone.
+fn has_alpha(bytes: &[u8]) -> bool {
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_decoder().ok())
+        .is_some_and(|decoder| decoder.color_type().has_alpha())
+}
+
+fn make_copy(bytes: &[u8], copy: Made) -> SmoothSlot {
     let Ok(decoded) = image::load_from_memory(bytes) else {
         return SmoothSlot::Passthrough;
+    };
+    let (target, filter) = match copy {
+        Made::Scaled(target, filter) => (target, filter),
+        Made::Shadow { reach, whole } => {
+            return draw_shadow(&decoded, reach, whole).map_or(SmoothSlot::Passthrough, |shadow| {
+                SmoothSlot::Scaled(render_image(shadow))
+            });
+        }
     };
     if filter == ImageFilter::Nearest {
         let scaled = decoded.resize(target, target, FilterType::Nearest);
@@ -95,14 +126,7 @@ fn resample(bytes: &[u8], target: u32, filter: ImageFilter) -> SmoothSlot {
     if max_dim <= target {
         return SmoothSlot::Passthrough;
     }
-    // Area-average down to 2× first when shrinking heavily (fast & alias-free),
-    // then finish with Lanczos3 so fine lines and cover typography stay smooth.
-    let pre = if max_dim > target * 2 {
-        decoded.thumbnail(target * 2, target * 2)
-    } else {
-        decoded
-    };
-    let scaled = pre.resize(target, target, FilterType::Lanczos3);
+    let scaled = scale::smooth_within(&decoded, target);
     SmoothSlot::Scaled(render_image(scaled.into_rgba8()))
 }
 
@@ -127,17 +151,29 @@ fn scaled_copy(
         // Any more scaling on the way to the screen would blur it.
         ImageFilter::Nearest => (logical_px * scale).round().max(1.) as u32,
     };
-    let key = (image.id, bucket, filter);
+    // Header-only dimension check avoids decoding passthrough covers.
+    let fine_as_it_is = || {
+        filter == ImageFilter::Smooth
+            && header_size(&image.bytes).is_some_and(|(w, h)| w.max(h) <= bucket)
+    };
+    cached_copy(image, Made::Scaled(bucket, filter), fine_as_it_is, large)
+}
 
+/// The cached copy of an image, which is made if there's none yet, unless
+/// there's nothing to do.
+fn cached_copy(
+    image: &Arc<Image>,
+    copy: Made,
+    nothing_to_do: impl FnOnce() -> bool,
+    large: bool,
+) -> SmoothSlot {
+    let key = (image.id, copy);
     let slot = SMOOTH_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(existing) = cache.get(&key) {
             return existing.clone();
         }
-        // Header-only dimension check avoids decoding passthrough covers.
-        if filter == ImageFilter::Smooth
-            && header_size(&image.bytes).is_some_and(|(w, h)| w.max(h) <= bucket)
-        {
+        if nothing_to_do() {
             cache.insert(key, SmoothSlot::Passthrough);
             return SmoothSlot::Passthrough;
         }
@@ -175,6 +211,47 @@ fn art_scaled(image: Arc<Image>, logical_px: f32, filter: ImageFilter, large: bo
         // soon as `SmoothSlot::Scaled` replaces it instead of pinning up to
         // `MAX_DECODED` dead full-res textures in `recent`.
         SmoothSlot::Pending => large_art(image),
+    }
+}
+
+/// Whether a small cover could have see-through parts. They're only kept as PNG
+/// if they do.
+pub fn may_be_see_through(cover: &Arc<Image>) -> bool {
+    cover.format != ImageFormat::Jpeg
+}
+
+/// What's known of the shadow of an image.
+pub enum Outline {
+    /// It's that of a rectangle.
+    Solid,
+    /// This one, which reaches that far.
+    Drawn(Arc<RenderImage>, Reach),
+    /// Still being found out.
+    Unknown,
+}
+
+/// The shadow of what can be seen of an image, drawn in the background.
+pub fn outline_shadow(image: &Arc<Image>, reach: Reach, whole: bool) -> Outline {
+    let copy = Made::Shadow { reach, whole };
+    match cached_copy(image, copy, || !has_alpha(&image.bytes), false) {
+        SmoothSlot::Passthrough => Outline::Solid,
+        SmoothSlot::Scaled(shadow) => Outline::Drawn(shadow, reach),
+        // The one for the size it had just before will do until then.
+        SmoothSlot::Pending => SMOOTH_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            let other = cache.iter().find_map(|(key, slot)| match (key, slot) {
+                ((id, Made::Shadow { reach, whole: w }), SmoothSlot::Scaled(shadow))
+                    if *id == image.id && *w == whole =>
+                {
+                    Some((*key, *reach, shadow.clone()))
+                }
+                _ => None,
+            });
+            other.map_or(Outline::Unknown, |(key, reach, shadow)| {
+                DRAWN_SMOOTH.with(|d| d.borrow_mut().push(key));
+                Outline::Drawn(shadow, reach)
+            })
+        }),
     }
 }
 
@@ -230,7 +307,7 @@ pub fn large_art(image: Arc<Image>) -> Img {
 pub fn large_art_at(image: Arc<Image>, logical_px: f32, at_once: bool) -> Img {
     if at_once && image.format != ImageFormat::Gif {
         let bucket = bucket_px(logical_px, SCALE_FACTOR.with(Cell::get));
-        let key = (image.id, bucket, ImageFilter::Smooth);
+        let key = (image.id, Made::Scaled(bucket, ImageFilter::Smooth));
         SMOOTH_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if !matches!(cache.get(&key), Some(SmoothSlot::Scaled(_))) {
@@ -250,12 +327,7 @@ fn decode_at(bytes: &[u8], target: u32) -> SmoothSlot {
     let ready = if max_dim <= target {
         decoded
     } else {
-        let pre = if max_dim > target * 2 {
-            decoded.thumbnail(target * 2, target * 2)
-        } else {
-            decoded
-        };
-        pre.resize(target, target, FilterType::Lanczos3)
+        scale::smooth_within(&decoded, target)
     };
     SmoothSlot::Scaled(render_image(ready.into_rgba8()))
 }
@@ -275,7 +347,7 @@ pub struct DecodedImages {
     recent: HashMap<u64, (Arc<Image>, u64)>,
     /// The large covers on screen.
     large: Vec<Arc<Image>>,
-    /// Smoothly scaled small covers: `(image.id, bucket_px)` -> tick last drawn.
+    /// Smoothly scaled small covers, and shadows -> tick last drawn.
     smooth_recent: HashMap<SmoothKey, u64>,
     /// Smoothly scaled large covers currently on screen.
     smooth_large: Vec<SmoothKey>,
@@ -384,7 +456,7 @@ impl DecodedImages {
         let tasks: Vec<_> = if workers == 1 {
             vec![bg.spawn(async move {
                 jobs.into_iter()
-                    .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
+                    .map(|(key, image)| (key, make_copy(&image.bytes, key.1)))
                     .collect::<Vec<_>>()
             })]
         } else {
@@ -398,7 +470,7 @@ impl DecodedImages {
                     bg.spawn(async move {
                         chunk
                             .into_iter()
-                            .map(|(key, image)| (key, resample(&image.bytes, key.1, key.2)))
+                            .map(|(key, image)| (key, make_copy(&image.bytes, key.1)))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -561,7 +633,7 @@ mod tests {
     #[test]
     fn smooth_large_covers_evict_when_resized_or_off_screen() {
         let mut d = DecodedImages::new(3);
-        let key = |px| (1, px, ImageFilter::Smooth);
+        let key = |px| (1, Made::Scaled(px, ImageFilter::Smooth));
         assert!(d.note_smooth_large(vec![key(512)]).is_empty());
         // Resizing to a new bucket forgets the old bucket.
         assert_eq!(d.note_smooth_large(vec![key(576)]), vec![key(512)]);
@@ -581,7 +653,8 @@ mod tests {
         let mut png = Cursor::new(Vec::new());
         checks.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let colors = |filter| {
-            let SmoothSlot::Scaled(scaled) = resample(png.get_ref(), 3, filter) else {
+            let SmoothSlot::Scaled(scaled) = make_copy(png.get_ref(), Made::Scaled(3, filter))
+            else {
                 panic!("not scaled");
             };
             assert_eq!(scaled.size(0).width.0, 3);

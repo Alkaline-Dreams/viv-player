@@ -9,7 +9,7 @@ use crate::{
     app::MusicPlayer,
     theme::{BASE_REM, CORNER, DIM, TRACK_BG, lerp, ui_scale, with_alpha},
     ui::{
-        albums::cover_shadow,
+        cover_shadow::{Spot, shadow_at},
         decoded_images,
         icons::{Icon, icon},
     },
@@ -47,21 +47,6 @@ fn place(large: f32, small_side: f32, large_side: f32, bar_height: f32) -> Place
         top: lerp((bar_height - small_side) / 2., -up - large_side, large),
         side: lerp(small_side, large_side, large),
     }
-}
-
-/// Only the shadow of a cover there, up to strength of it. It still needs to be
-/// put at its height.
-fn shadow_of(at: &Place, strength: f32) -> Div {
-    let mut shadow = cover_shadow(at.side);
-    for part in &mut shadow {
-        part.color = part.color.opacity(strength);
-    }
-    div()
-        .absolute()
-        .left(px(at.left))
-        .size(px(at.side))
-        .rounded(px(CORNER))
-        .shadow(shadow)
 }
 
 impl MusicPlayer {
@@ -120,12 +105,26 @@ impl MusicPlayer {
         place(large, small_side, self.large_cover_side(), bar_height)
     }
 
+    /// Only the shadow of the moving cover. It still needs to be put at its height.
+    fn sliding_shadow(&self, at: &Place) -> Div {
+        div()
+            .absolute()
+            .left(px(at.left))
+            .size(px(at.side))
+            .child(shadow_at(
+                self.shadow_cover().as_ref(),
+                Spot::square(at.side),
+                at.side,
+                false,
+            ))
+    }
+
     /// The moving cover's shadow on the sidebar, for the sidebar. The player bar
     /// goes over it, as it does over that of the large cover.
     pub(super) fn sliding_shadow_behind_bar(&self, large: f32, small_side: f32) -> Div {
         let at = self.sliding_place(large, small_side);
         // The sidebar ends where the player bar's line is.
-        shadow_of(&at, 1.).bottom(px(-1. - at.top - at.side))
+        self.sliding_shadow(&at).bottom(px(-1. - at.top - at.side))
     }
 
     /// The moving cover's shadow on the player bar, which is gone by the time
@@ -136,7 +135,7 @@ impl MusicPlayer {
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .child(shadow_of(&at, 1. - large).top(px(at.top)))
+            .child(self.sliding_shadow(&at).top(px(at.top)).opacity(1. - large))
     }
 
     /// The moving cover, for the player bar. It goes over the song's name and

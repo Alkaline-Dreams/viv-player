@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, MouseButton, ObjectFit, ScrollEvent, SharedString,
-    Stateful, Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     settings::palette,
     theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale, with_alpha},
     ui::{
+        cover_shadow::with_shadow,
         decoded_images::art_at,
         icons::{Icon, icon},
         player_bar::PLAYER_BAR_HEIGHT,
@@ -94,19 +95,6 @@ pub(super) fn edit_badge(group: &'static str, open: bool) -> Div {
         .opacity(if open { 1. } else { 0. })
         .group_hover(group, |s| s.opacity(1.))
         .child(icon(if open { Icon::Close } else { Icon::Edit }, 18., TEXT))
-}
-
-/// Behind a cover of `side` pixels that's not in a list: at the top of a page,
-/// or the playing song's.
-pub(super) fn cover_shadow(side: f32) -> Vec<BoxShadow> {
-    // Small covers aren't as far off the page.
-    let size = (side / ALBUM_HERO_ART).clamp(0.4, 1.4);
-    let shadow = |down: f32, blur: f32, alpha: f32| {
-        BoxShadow::new(px(0.), px(down * size), with_alpha(0x000000, alpha))
-            .blur_radius(px(blur * size))
-    };
-    // A wide one for depth and a tight one around the edge.
-    vec![shadow(10., 28., 0.45), shadow(2., 6., 0.3)]
 }
 
 /// Top of an album's or artist's page: cover, title, facts and buttons.
@@ -336,8 +324,7 @@ impl MusicPlayer {
 
         // Like a playlist's: point at the cover to change it.
         let side = scaled(self.header_cover(ALBUM_HERO_ART, 0.));
-        let cover = cover_tile(album.thumb, side, Icon::Disc)
-            .shadow(cover_shadow(side))
+        let tile = cover_tile(album.thumb.clone(), side, Icon::Disc)
             .id("album-cover-edit")
             .group("album-cover")
             .cursor_pointer()
@@ -358,6 +345,7 @@ impl MusicPlayer {
                     .group_hover("album-cover", |s| s.opacity(1.))
                     .child(icon(Icon::Edit, scaled(17.), TEXT)),
             );
+        let cover = with_shadow(tile, album.thumb.as_ref(), side);
 
         div()
             .flex_1()

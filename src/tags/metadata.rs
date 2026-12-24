@@ -40,6 +40,7 @@ use lofty::{
 use crate::{
     library::{CropSquare, CustomCover, ImageFilter},
     lyrics::{self, LoadedLyrics, backdrop::LyricsBackdrop},
+    tags::scale,
 };
 
 /// Playlist/library thumbnails are this many pixels square: as large as album
@@ -49,6 +50,9 @@ pub const THUMB_PX: u32 = 320;
 /// Bump when thumbnail size or encoding changes so stale disk thumbnails are
 /// regenerated instead of reused (the disk cache is keyed by source hash only).
 const THUMB_CACHE_DIR: &str = "thumbs-320";
+/// How the names of those with see-through parts end. Change it when only they
+/// have to be made again: plain `png` ones have outlines.
+const PNG_THUMB: &str = "clear.png";
 /// Earlier thumbnail cache folders, deleted on the next prune.
 const LEGACY_THUMB_DIRS: &[&str] = &["thumbs", "thumbs-192"];
 /// Now Playing / Track Info cover art is capped to this square size (3x display
@@ -540,7 +544,7 @@ fn read_disk_thumb(hash: u64) -> Option<Arc<Image>> {
     {
         return Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)));
     }
-    if let Some(path) = disk_thumb_path(hash, "png")
+    if let Some(path) = disk_thumb_path(hash, PNG_THUMB)
         && let Ok(bytes) = std::fs::read(path)
     {
         return Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
@@ -565,7 +569,7 @@ pub fn load_disk_thumb(hash: u64) -> Option<Arc<Image>> {
 fn save_disk_thumb(hash: u64, img: &Image) {
     static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let ext = match img.format {
-        ImageFormat::Png => "png",
+        ImageFormat::Png => PNG_THUMB,
         _ => "jpg",
     };
     let Some(path) = disk_thumb_path(hash, ext) else {
@@ -604,9 +608,11 @@ pub fn prune_disk_thumbs(live_keys: &HashSet<u64>) {
         ) {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str());
-        let keep = stem
-            .and_then(|s| u64::from_str_radix(s, 16).ok())
+        let name = path.file_name().and_then(|s| s.to_str());
+        let keep = name
+            .and_then(|name| name.split_once('.'))
+            .filter(|(_, ext)| ["jpg", PNG_THUMB].contains(ext))
+            .and_then(|(hash, _)| u64::from_str_radix(hash, 16).ok())
             .is_some_and(|h| live_keys.contains(&h));
         if !keep {
             let _ = std::fs::remove_file(path);
@@ -711,7 +717,7 @@ pub fn load_custom_cover(cover: &CustomCover) -> Option<Arc<Image>> {
 fn scale_cover(square: &DynamicImage, px: u32, filter: ImageFilter) -> DynamicImage {
     let side = square.width();
     match filter {
-        ImageFilter::Smooth => resize_smooth(square, px),
+        ImageFilter::Smooth => scale::smooth(square, px, px),
         ImageFilter::Nearest => {
             let px = (side * px.div_ceil(side)).min(px * 2);
             square.resize_exact(px, px, FilterType::Nearest)
@@ -743,10 +749,10 @@ pub fn load_crop_source(path: &Path) -> Option<CropSource> {
     let mut previews = Vec::new();
     if longest > LARGEST {
         longest = LARGEST;
-        image = image.resize(longest, longest, FilterType::Triangle);
+        image = scale::smooth_within(&image, longest);
     } else if longest < ENLARGED {
         longest = ENLARGED;
-        image = image.resize(longest, longest, FilterType::Lanczos3);
+        image = scale::smooth_within(&image, longest);
     }
     loop {
         previews.push((longest, encode_image(&image, 92)?));
@@ -758,7 +764,7 @@ pub fn load_crop_source(path: &Path) -> Option<CropSource> {
                 previews,
             });
         }
-        image = image.resize(longest, longest, FilterType::Triangle);
+        image = scale::smooth_within(&image, longest);
     }
 }
 
@@ -828,22 +834,9 @@ fn encode_square_resized(
     let side = cropped.width().min(cropped.height());
     let out_px = side.min(target_px);
     if side > out_px {
-        encode_image(&resize_smooth(cropped, out_px), jpeg_quality)
+        encode_image(&scale::smooth(cropped, out_px, out_px), jpeg_quality)
     } else {
         encode_image(cropped, jpeg_quality)
-    }
-}
-
-/// Resize a square up or down.
-fn resize_smooth(square: &DynamicImage, px: u32) -> DynamicImage {
-    // Area-average huge covers down to 2x first (fast, alias-free), then
-    // finish with Lanczos3 so the final pixels stay crisp.
-    if square.width() > px * 2 {
-        square
-            .thumbnail_exact(px * 2, px * 2)
-            .resize_exact(px, px, FilterType::Lanczos3)
-    } else {
-        square.resize_exact(px, px, FilterType::Lanczos3)
     }
 }
 
@@ -864,11 +857,10 @@ fn encode_image(image: &DynamicImage, jpeg_quality: u8) -> Option<Arc<Image>> {
     let (width, height) = (image.width(), image.height());
     // Preserve transparency as PNG when the image actually uses alpha; otherwise
     // encode opaque covers as compact JPEG.
-    if image.color().has_alpha() {
-        let rgba = image.to_rgba8();
-        if rgba.pixels().any(|p| p.0[3] < 255) {
-            return encode_png(&rgba);
-        }
+    if scale::is_see_through(image) {
+        let mut rgba = image.to_rgba8();
+        scale::color_around_edges(&mut rgba);
+        return encode_png(&rgba);
     }
 
     let rgb = image.to_rgb8();

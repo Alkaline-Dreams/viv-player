@@ -16,7 +16,7 @@ use crate::{
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
     ui::{
-        albums::cover_shadow,
+        cover_shadow::{Spot, shadow_at},
         decoded_images::{header_size, large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
         lyrics_wipe::WipedLine,
@@ -41,13 +41,19 @@ pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
     match song.cover.clone() {
         Some(cover) => {
             let (width, height) = fit(song.cover_size, side);
+            let spot = Spot {
+                left: 0.,
+                top: 0.,
+                width,
+                height,
+            };
             square.flex().items_center().justify_center().child(
                 div()
+                    .relative()
                     .flex_none()
                     .w(px(width))
                     .h(px(height))
-                    .rounded(px(CORNER))
-                    .shadow(cover_shadow(side))
+                    .child(shadow_at(Some(&cover), spot, side, true))
                     .child(
                         large_art_at(cover, side, just_opened)
                             .size_full()
