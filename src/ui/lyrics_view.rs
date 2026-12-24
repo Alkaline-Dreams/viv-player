@@ -16,7 +16,8 @@ use crate::{
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
     ui::{
-        decoded_images::{large_art_at, prepare_large_art},
+        albums::cover_shadow,
+        decoded_images::{header_size, large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
         lyrics_wipe::WipedLine,
         topbar::TOPBAR_HEIGHT,
@@ -26,17 +27,35 @@ use crate::{
 /// How long the page can take to reach its final size after opening.
 const SETTLING: Duration = Duration::from_millis(500);
 
+/// How large an image of this size is in a square, all of it showing.
+fn fit((width, height): (u32, u32), side: f32) -> (f32, f32) {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = side / width.max(height);
+    ((width * scale).round(), (height * scale).round())
+}
+
 /// The song's cover at `side` pixels, or a music note if there is none.
 pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
     let square = div().size(px(side)).flex_none().rounded(px(CORNER));
     let just_opened = song.opened.is_some_and(|at| at.elapsed() < SETTLING);
     match song.cover.clone() {
-        Some(cover) => square.child(
-            large_art_at(cover, side, just_opened)
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .rounded(px(CORNER)),
-        ),
+        Some(cover) => {
+            let (width, height) = fit(song.cover_size, side);
+            square.flex().items_center().justify_center().child(
+                div()
+                    .flex_none()
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(CORNER))
+                    .shadow(cover_shadow(side))
+                    .child(
+                        large_art_at(cover, side, just_opened)
+                            .size_full()
+                            .object_fit(ObjectFit::Fill)
+                            .rounded(px(CORNER)),
+                    ),
+            )
+        }
         None => square
             .flex()
             .items_center()
@@ -163,12 +182,17 @@ impl MusicPlayer {
         } else if self.song_wait.get_or_insert_with(Instant::now).elapsed() < LONGEST_WAIT {
             return;
         }
+        let cover = match ready {
+            Some(meta) => meta.large_art.clone(),
+            None => track.thumb.clone(),
+        };
         self.shown_song = Some(ShownSong {
             track: track.clone(),
-            cover: match ready {
-                Some(meta) => meta.large_art.clone(),
-                None => track.thumb.clone(),
-            },
+            cover_size: cover
+                .as_ref()
+                .and_then(|cover| header_size(&cover.bytes))
+                .unwrap_or((1, 1)),
+            cover,
             has_lyrics,
             opened,
         });
@@ -579,5 +603,17 @@ impl MusicPlayer {
             .child(cover_square(song, side))
             .child(names)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn covers_keep_their_shape() {
+        assert_eq!(fit((1000, 1000), 480.), (480., 480.));
+        assert_eq!(fit((1000, 500), 480.), (480., 240.));
+        assert_eq!(fit((300, 400), 480.), (360., 480.));
     }
 }

@@ -73,14 +73,14 @@ fn bucket_px(logical_px: f32, scale_factor: f32) -> u32 {
     }
 }
 
-/// Read only the image header to get its largest dimension (microseconds, no
-/// pixel decoding) so 1:1 / upscaled covers bypass resampling immediately.
-fn header_max_dim(bytes: &[u8]) -> Option<u32> {
-    let reader = ImageReader::new(Cursor::new(bytes))
+/// An image's width and height, from its header alone (microseconds, no pixel
+/// decoding).
+pub fn header_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?;
-    let (w, h) = reader.into_dimensions().ok()?;
-    Some(w.max(h))
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 fn resample(bytes: &[u8], target: u32, filter: ImageFilter) -> SmoothSlot {
@@ -136,7 +136,7 @@ fn scaled_copy(
         }
         // Header-only dimension check avoids decoding passthrough covers.
         if filter == ImageFilter::Smooth
-            && header_max_dim(&image.bytes).is_some_and(|dim| dim <= bucket)
+            && header_size(&image.bytes).is_some_and(|(w, h)| w.max(h) <= bucket)
         {
             cache.insert(key, SmoothSlot::Passthrough);
             return SmoothSlot::Passthrough;

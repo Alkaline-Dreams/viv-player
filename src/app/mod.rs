@@ -295,6 +295,8 @@ pub(crate) struct FullView {
 pub(crate) struct ShownSong {
     pub(crate) track: Track,
     pub(crate) cover: Option<Arc<gpui::Image>>,
+    /// Its width and height in pixels.
+    pub(crate) cover_size: (u32, u32),
     /// Assumed until it's known.
     pub(crate) has_lyrics: bool,
     /// When the page was opened on this song, rather than changing to it.
