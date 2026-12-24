@@ -16,7 +16,7 @@ use crate::{
     },
     audio::{
         engine::{self, AudioEngine, GaplessTransition},
-        media_keys::{MediaKey, NowPlaying, PlayState},
+        media_keys::{MediaKey, NowPlaying, PlayState, Status},
         playback::{self, Repeat},
         waveform,
     },
@@ -44,6 +44,13 @@ impl MusicPlayer {
                 MediaKey::Next => self.next(cx),
                 MediaKey::Previous => self.prev(cx),
                 MediaKey::Stop => self.stop(cx),
+                MediaKey::Seek(to) => self.seek_in_song(to, cx),
+                MediaKey::Shuffle(on) if on != self.shuffle => self.toggle_shuffle(cx),
+                MediaKey::Shuffle(_) => {}
+                MediaKey::Repeat(repeat) => {
+                    self.repeat = repeat;
+                    cx.notify();
+                }
             }
         }
         let state = if self.is_playing() {
@@ -59,8 +66,16 @@ impl MusicPlayer {
             album: t.album.clone().unwrap_or_default(),
             cover: t.thumb.clone(),
         });
+        let status = Status {
+            state,
+            song,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+            position: self.position,
+            length: self.duration.filter(|_| self.can_seek()),
+        };
         if let Some(keys) = &mut self.media_keys {
-            keys.update(state, song);
+            keys.update(status);
         }
     }
 
@@ -697,11 +712,16 @@ impl MusicPlayer {
     }
 
     pub(crate) fn seek_relative(&mut self, delta_secs: i32, cx: &mut Context<Self>) {
+        if self.can_seek() {
+            self.seek_in_song(shift(self.live_position(), delta_secs * 1000), cx);
+        }
+    }
+
+    /// Seek to `target`, or to just before the end if that's past it.
+    fn seek_in_song(&mut self, target: Duration, cx: &mut Context<Self>) {
         if !self.can_seek() {
             return;
         }
-        let base = self.live_position();
-        let target = shift(base, delta_secs * 1000);
         let clamped = match self.duration {
             Some(d) if d > Duration::from_millis(100) => target.min(d - Duration::from_millis(50)),
             _ => target,

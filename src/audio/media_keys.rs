@@ -3,14 +3,19 @@
 //!
 //! Windows routes the keys to whichever app's media session is current, so
 //! they work while the player is in the background or minimized, and other
-//! players aren't hijacked. The same session shows the song, artist and cover
-//! in the volume flyout and on the lock screen.
+//! players aren't hijacked. The same session shows the song, artist, cover and
+//! a seek bar in the volume flyout and on the lock screen.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{Image, SharedString, Window};
 
-/// A button pressed on the keyboard, a headset or the media flyout.
+use crate::audio::playback::Repeat;
+
+/// Something asked for with the keyboard, a headset or the media flyout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKey {
     Play,
@@ -18,6 +23,9 @@ pub enum MediaKey {
     Next,
     Previous,
     Stop,
+    Seek(Duration),
+    Shuffle(bool),
+    Repeat(Repeat),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,20 +53,70 @@ impl PartialEq for NowPlaying {
     }
 }
 
+/// What Windows should know about the player.
+pub struct Status {
+    pub state: PlayState,
+    pub song: Option<NowPlaying>,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub position: Duration,
+    /// None if there's nothing to seek in.
+    pub length: Option<Duration>,
+}
+
+/// How often Windows wants to hear how far the song is. It counts on by itself
+/// in between.
+const TIMELINE_EVERY: Duration = Duration::from_secs(5);
+/// How far off its count can be before it's told sooner.
+const TIMELINE_SLACK: Duration = Duration::from_secs(1);
+
+/// How far the song was at a moment.
+#[derive(Clone, Copy)]
+struct Timeline {
+    position: Duration,
+    length: Option<Duration>,
+    playing: bool,
+    at: Instant,
+}
+
+impl Timeline {
+    /// Whether Windows, last told `self`, needs to be told `now`.
+    fn outdated(&self, now: &Self) -> bool {
+        if self.length != now.length || self.playing != now.playing {
+            return true;
+        }
+        if now.length.is_none() {
+            return false;
+        }
+        let since = if now.playing {
+            now.at.saturating_duration_since(self.at)
+        } else {
+            Duration::ZERO
+        };
+        since >= TIMELINE_EVERY || (self.position + since).abs_diff(now.position) > TIMELINE_SLACK
+    }
+}
+
 #[cfg(windows)]
 pub use win::MediaKeys;
 
 #[cfg(windows)]
 mod win {
-    use std::sync::mpsc::{Receiver, channel};
+    use std::{
+        sync::mpsc::{Receiver, channel},
+        time::{Duration, Instant},
+    };
 
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::{
-        Foundation::TypedEventHandler,
+        Foundation::{TimeSpan, TypedEventHandler},
         Media::{
-            MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
+            AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode,
+            MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
+            ShuffleEnabledChangeRequestedEventArgs, SystemMediaTransportControls,
             SystemMediaTransportControlsButton as Button,
             SystemMediaTransportControlsButtonPressedEventArgs,
+            SystemMediaTransportControlsTimelineProperties,
         },
         Storage::Streams::{IRandomAccessStream, RandomAccessStreamReference},
         Win32::{
@@ -72,7 +130,7 @@ mod win {
         core::{HSTRING, Result, factory},
     };
 
-    use super::{Image, MediaKey, NowPlaying, PlayState, Window};
+    use super::{Image, MediaKey, NowPlaying, PlayState, Repeat, Status, Timeline, Window};
 
     pub struct MediaKeys {
         controls: SystemMediaTransportControls,
@@ -80,6 +138,9 @@ mod win {
         pressed: Receiver<MediaKey>,
         shown_state: Option<PlayState>,
         shown_song: Option<NowPlaying>,
+        shown_shuffle: Option<bool>,
+        shown_repeat: Option<Repeat>,
+        shown_timeline: Option<Timeline>,
     }
 
     impl MediaKeys {
@@ -98,6 +159,7 @@ mod win {
             // SAFETY: `hwnd` is this app's live main window.
             let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
             let (tx, pressed) = channel();
+            let (seek_tx, shuffle_tx, repeat_tx) = (tx.clone(), tx.clone(), tx.clone());
             controls.ButtonPressed(&TypedEventHandler::<
                 SystemMediaTransportControls,
                 SystemMediaTransportControlsButtonPressedEventArgs,
@@ -114,6 +176,34 @@ mod win {
                 tx.send(key).ok();
                 Ok(())
             }))?;
+            controls.PlaybackPositionChangeRequested(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                PlaybackPositionChangeRequestedEventArgs,
+            >::new(move |_, args| {
+                let to = args.ok()?.RequestedPlaybackPosition()?;
+                seek_tx.send(MediaKey::Seek(from_span(to))).ok();
+                Ok(())
+            }))?;
+            controls.ShuffleEnabledChangeRequested(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                ShuffleEnabledChangeRequestedEventArgs,
+            >::new(move |_, args| {
+                let on = args.ok()?.RequestedShuffleEnabled()?;
+                shuffle_tx.send(MediaKey::Shuffle(on)).ok();
+                Ok(())
+            }))?;
+            controls.AutoRepeatModeChangeRequested(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                AutoRepeatModeChangeRequestedEventArgs,
+            >::new(move |_, args| {
+                let repeat = match args.ok()?.RequestedAutoRepeatMode()? {
+                    MediaPlaybackAutoRepeatMode::Track => Repeat::One,
+                    MediaPlaybackAutoRepeatMode::List => Repeat::All,
+                    _ => Repeat::Off,
+                };
+                repeat_tx.send(MediaKey::Repeat(repeat)).ok();
+                Ok(())
+            }))?;
             controls.SetIsEnabled(true)?;
             controls.SetIsPlayEnabled(true)?;
             controls.SetIsPauseEnabled(true)?;
@@ -125,6 +215,9 @@ mod win {
                 pressed,
                 shown_state: None,
                 shown_song: None,
+                shown_shuffle: None,
+                shown_repeat: None,
+                shown_timeline: None,
             })
         }
 
@@ -134,10 +227,26 @@ mod win {
         }
 
         /// Tell Windows what's playing. Cheap when nothing changed.
-        pub fn update(&mut self, state: PlayState, song: Option<NowPlaying>) {
+        pub fn update(&mut self, status: Status) {
+            let Status { state, song, .. } = status;
             if self.shown_song != song {
                 self.show_song(song.as_ref()).ok();
                 self.shown_song = song;
+                self.shown_timeline = None;
+            }
+            if self.shown_shuffle != Some(status.shuffle) {
+                self.controls.SetShuffleEnabled(status.shuffle).ok();
+                self.shown_shuffle = Some(status.shuffle);
+            }
+            if self.shown_repeat != Some(status.repeat) {
+                self.controls
+                    .SetAutoRepeatMode(match status.repeat {
+                        Repeat::Off => MediaPlaybackAutoRepeatMode::None,
+                        Repeat::All => MediaPlaybackAutoRepeatMode::List,
+                        Repeat::One => MediaPlaybackAutoRepeatMode::Track,
+                    })
+                    .ok();
+                self.shown_repeat = Some(status.repeat);
             }
             if self.shown_state != Some(state) {
                 self.controls
@@ -149,6 +258,27 @@ mod win {
                     .ok();
                 self.shown_state = Some(state);
             }
+            let timeline = Timeline {
+                position: status.position,
+                length: status.length,
+                playing: state == PlayState::Playing,
+                at: Instant::now(),
+            };
+            if self.shown_timeline.is_none_or(|t| t.outdated(&timeline)) {
+                self.show_timeline(&timeline).ok();
+                self.shown_timeline = Some(timeline);
+            }
+        }
+
+        fn show_timeline(&self, timeline: &Timeline) -> Result<()> {
+            // All zero, there's no seek bar.
+            let properties = SystemMediaTransportControlsTimelineProperties::new()?;
+            if let Some(length) = timeline.length {
+                properties.SetEndTime(to_span(length))?;
+                properties.SetMaxSeekTime(to_span(length))?;
+                properties.SetPosition(to_span(timeline.position.min(length)))?;
+            }
+            self.controls.UpdateTimelineProperties(&properties)
         }
 
         fn show_song(&self, song: Option<&NowPlaying>) -> Result<()> {
@@ -167,6 +297,17 @@ mod win {
             }
             display.Update()
         }
+    }
+
+    /// Windows counts in steps of 100 nanoseconds.
+    fn to_span(time: Duration) -> TimeSpan {
+        TimeSpan {
+            Duration: i64::try_from(time.as_nanos() / 100).unwrap_or(i64::MAX),
+        }
+    }
+
+    fn from_span(time: TimeSpan) -> Duration {
+        Duration::from_micros(time.Duration.max(0) as u64 / 10)
     }
 
     fn cover_stream(cover: &Image) -> Option<RandomAccessStreamReference> {
@@ -193,5 +334,38 @@ impl MediaKeys {
         Vec::new()
     }
 
-    pub fn update(&mut self, _state: PlayState, _song: Option<NowPlaying>) {}
+    pub fn update(&mut self, _status: Status) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_is_told_when_its_count_is_off() {
+        let start = Instant::now();
+        let secs = Duration::from_secs;
+        let at = |position: u64, after: u64, playing: bool| Timeline {
+            position: secs(position),
+            length: Some(secs(200)),
+            playing,
+            at: start + secs(after),
+        };
+        let told = at(10, 0, true);
+        // It has counted along.
+        assert!(!told.outdated(&at(13, 3, true)));
+        // Every few seconds anyway, and at once after a seek or pause.
+        assert!(told.outdated(&at(15, 5, true)));
+        assert!(told.outdated(&at(90, 1, true)));
+        assert!(told.outdated(&at(11, 1, false)));
+        // Paused, it stays right however long that takes.
+        assert!(!at(10, 0, false).outdated(&at(10, 500, false)));
+        assert!(at(10, 0, false).outdated(&at(90, 1, false)));
+        // Another song.
+        let longer = Timeline {
+            length: Some(secs(300)),
+            ..told
+        };
+        assert!(told.outdated(&longer));
+    }
 }
