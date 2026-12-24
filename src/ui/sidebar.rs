@@ -436,6 +436,24 @@ impl MusicPlayer {
                                     .child(
                                         div().text_sm().text_color(rgb(MUTED)).child("Playlists"),
                                     )
+                                    .child(div().flex_1())
+                                    .child(
+                                        icon_button(
+                                            "import-playlist-btn",
+                                            Icon::Import,
+                                            28.,
+                                            16.,
+                                            MUTED,
+                                        )
+                                        .tooltip(|_, cx| {
+                                            cx.new(|_| TextTooltip("Import playlist".into())).into()
+                                        })
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.prompt_import_playlists(cx);
+                                            }),
+                                        ),
+                                    )
                                     .child(
                                         div()
                                             .id("new-playlist-btn")

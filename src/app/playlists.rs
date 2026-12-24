@@ -23,8 +23,15 @@ impl MusicPlayer {
         initial_tracks: Option<Vec<PathBuf>>,
         cx: &mut Context<Self>,
     ) {
+        let name = format!("Playlist {}", self.library_store.playlists.len() + 1);
+        let ix = self.add_playlist(name, initial_tracks.unwrap_or_default());
+        self.begin_playlist_rename(ix);
+        cx.notify();
+    }
+
+    /// Add a playlist and open it. Returns which one it is.
+    pub(super) fn add_playlist(&mut self, name: String, tracks: Vec<PathBuf>) -> usize {
         let ix = self.library_store.playlists.len();
-        let name = format!("Playlist {}", ix + 1);
         self.library_store.playlists.push(UserPlaylist {
             name,
             icon: PlaylistIcon::default(),
@@ -32,7 +39,7 @@ impl MusicPlayer {
             cover_mode: PlaylistCoverMode::Icon,
             image_crop: None,
             image_filter: ImageFilter::default(),
-            tracks: initial_tracks.unwrap_or_default(),
+            tracks,
             sort: None,
             sort_descending: false,
         });
@@ -41,8 +48,7 @@ impl MusicPlayer {
         self.picking_playlist_icon = None;
         self.nav = NavView::Playlist(ix);
         self.last_non_lyrics_view = NavView::Playlist(ix);
-        self.begin_playlist_rename(ix);
-        cx.notify();
+        ix
     }
 
     pub(crate) fn start_renaming_playlist(

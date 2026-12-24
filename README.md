@@ -22,7 +22,7 @@
 
 - Library of the folders you choose, kept up to date as files change
 - Songs, albums, artists, favorites and search
-- Playlists with custom covers
+- Playlists with custom covers, and importing and exporting them as M3U files
 - Play history, with recently played, most played and forgotten favorites
 - Listening stats by week, month and year
 - Queue with shuffle, repeat, play next and drag to reorder

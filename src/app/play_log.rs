@@ -230,13 +230,15 @@ impl MusicPlayer {
     }
 
     fn report_history(&mut self, err: &anyhow::Error, cx: &mut Context<Self>) {
-        self.status = Some(format!("Play history: {err}").into());
+        self.notices
+            .repeated_problem(format!("Play history: {err}"), Instant::now());
         cx.notify();
     }
 
     fn report_damaged_history(&mut self, cx: &mut Context<Self>) {
         if history::take_damaged() {
-            self.status = Some("Your play history was damaged. A new one was started.".into());
+            self.notices
+                .problem("Your play history was damaged. A new one was started.");
             cx.notify();
         }
     }

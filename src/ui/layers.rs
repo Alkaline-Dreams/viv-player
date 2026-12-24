@@ -1,15 +1,15 @@
 //! The window, in layers that are drawn again apart from each other: the
 //! lyrics' moving background at the bottom, then the player, then the lyric
-//! being sung and the bars beside the playing song. The player is the costly one to draw, so it's
-//! reused as it was last drawn until it changes; the others move
-//! without it.
+//! being sung, the bars beside the playing song, and messages. The player is
+//! the costly one to draw, so it's reused as it was last drawn until it
+//! changes; the others move without it.
 
 use gpui::{Context, Entity, StyleRefinement, WeakEntity, Window, div, prelude::*, relative, rgb};
 
 use crate::{
     app::MusicPlayer,
     theme::BG,
-    ui::{lyrics_wipe::WipeLayer, playing_bars::PlayingBars},
+    ui::{lyrics_wipe::WipeLayer, notices::NoticeLayer, playing_bars::PlayingBars},
 };
 
 /// Draws the lyrics' background where the player leaves room for it.
@@ -38,6 +38,7 @@ pub(crate) struct Shell {
     player: Entity<MusicPlayer>,
     wipe: Entity<WipeLayer>,
     bars: Entity<PlayingBars>,
+    notices: Entity<NoticeLayer>,
 }
 
 impl Shell {
@@ -57,11 +58,13 @@ impl Shell {
             player.playing_bars.clone()
         });
         let bars = cx.new(|cx| PlayingBars::new(spot, window, cx));
+        let notices = cx.new(|cx| NoticeLayer::new(&player, cx));
         Self {
             backdrop,
             player,
             wipe,
             bars,
+            notices,
         }
     }
 }
@@ -79,5 +82,6 @@ impl Render for Shell {
             .child(self.player.clone().cached(fill_window))
             .child(self.wipe.clone())
             .child(self.bars.clone())
+            .child(self.notices.clone())
     }
 }

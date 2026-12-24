@@ -250,7 +250,8 @@ impl MusicPlayer {
 
     fn report_lyrics_save(&mut self, saved: std::io::Result<()>, cx: &mut Context<Self>) {
         if let Err(err) = saved {
-            self.status = Some(format!("Couldn't save the change: {err}").into());
+            self.notices
+                .problem(format!("Couldn't save the change: {err}"));
             cx.notify();
         }
     }

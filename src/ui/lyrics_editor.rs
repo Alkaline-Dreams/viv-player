@@ -367,7 +367,7 @@ impl MusicPlayer {
                     self.update_lyric_line();
                 }
                 self.lyrics_editor = None;
-                self.status = Some(format!("Saved {source}").into());
+                self.notices.news(format!("Saved {source}"));
                 cx.notify();
             }
             Err(err) => {

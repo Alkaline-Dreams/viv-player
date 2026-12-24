@@ -219,16 +219,13 @@ impl MusicPlayer {
                         ed.problem = Some(problem);
                         return;
                     }
-                    this.status = Some(problem);
+                    this.notices.problem(problem);
                     // The image chosen before is gone, so ask for another.
                     if this.saved_picture(&of).is_some_and(|c| c.path == path) {
                         this.prompt_picture(of, cx);
                     }
                     return;
                 };
-                if this.engine.is_some() {
-                    this.status = None;
-                }
                 this.crop_editor = Some(CropEditor {
                     of,
                     path,

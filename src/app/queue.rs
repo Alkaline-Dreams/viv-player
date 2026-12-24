@@ -13,7 +13,7 @@ use crate::{
         scan::{in_parallel, worker_count},
         state::{NavView, QueueSource, Track},
     },
-    files::{collect_audio_paths, is_audio_file},
+    files::{collect_audio_paths, is_audio_file, is_playlist_file},
     library,
     tags::metadata,
 };
@@ -556,12 +556,8 @@ impl MusicPlayer {
         if added > 0 {
             self.queue_rev = self.queue_rev.wrapping_add(1);
         }
-        if added == 0 {
-            if had_input && self.status.is_none() {
-                self.status = Some("No supported audio files found.".into());
-            }
-        } else if self.engine.is_some() {
-            self.status = None;
+        if added == 0 && had_input {
+            self.notices.problem("No supported audio files found.");
         }
         let new_items = self.tracks[before..]
             .iter()
@@ -643,8 +639,13 @@ impl MusicPlayer {
 
     /// Handle files/folders added via "Add files" or dropped from Explorer:
     /// directories become watched Library folders, standalone files are added
-    /// to the Library (and to the Queue if currently viewing Queue).
+    /// to the Library (and to the Queue if currently viewing Queue). M3U files
+    /// become playlists.
     pub(crate) fn ingest_user_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (lists, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is_playlist_file(p));
+        if !lists.is_empty() {
+            self.import_playlists(lists, cx);
+        }
         if paths.is_empty() {
             return;
         }
@@ -678,12 +679,9 @@ impl MusicPlayer {
         }
 
         if dirs.is_empty() && valid_files.is_empty() {
-            self.status = Some("No supported audio files found.".into());
+            self.notices.problem("No supported audio files found.");
             cx.notify();
             return;
-        }
-        if self.engine.is_some() {
-            self.status = None;
         }
 
         if lib_changed {
@@ -746,9 +744,6 @@ impl MusicPlayer {
             .base_handle
             .set_offset(point(px(0.), px(0.)));
         self.playlist_smooth.sync();
-        if self.engine.is_some() {
-            self.status = None;
-        }
         cx.notify();
     }
 

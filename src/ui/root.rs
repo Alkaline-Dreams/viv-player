@@ -22,8 +22,8 @@ use crate::{
     },
     settings::{self, palette},
     theme::{
-        BASE_REM, BG, CORNER, ERROR, LINE_ALPHA, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled,
-        ui_scale, ui_scale_for, with_alpha,
+        BASE_REM, BG, CORNER, LINE_ALPHA, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled, ui_scale,
+        ui_scale_for, with_alpha,
     },
     ui::{
         albums::{ALBUM_HERO_ART, HEADER_PADDING},
@@ -410,17 +410,6 @@ impl Render for MusicPlayer {
                                 .child(self.render_sidebar_edge(cx)),
                         ),
                 )
-                .when_some(self.status.clone(), |d, status| {
-                    d.child(
-                        div()
-                            .px_4()
-                            .py_1()
-                            .bg(rgb(PANEL))
-                            .text_xs()
-                            .text_color(rgb(ERROR))
-                            .child(status),
-                    )
-                })
                 .child(self.render_player_bar(cx))
             })
             .when(self.external_drag_over && !self.dialog_open(), |d| {

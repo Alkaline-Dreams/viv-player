@@ -24,6 +24,25 @@ pub(crate) fn is_audio_file(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+pub(crate) fn is_playlist_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
+}
+
+/// `name` as the name of a file, without what Windows doesn't allow in one.
+pub(crate) fn valid_file_name(name: &str) -> Option<String> {
+    let allowed = |c: char| {
+        if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+            '_'
+        } else {
+            c
+        }
+    };
+    let name: String = name.chars().map(allowed).collect();
+    let name = name.trim().trim_end_matches(['.', ' ']);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 pub(crate) fn collect_audio_paths(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     if path.is_file() {
         if is_audio_file(path) {
@@ -51,5 +70,21 @@ pub(crate) fn collect_audio_paths(path: &Path, out: &mut Vec<PathBuf>, depth: us
     });
     for child in children {
         collect_audio_paths(&child, out, depth + 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_are_ones_windows_takes() {
+        assert_eq!(valid_file_name("Road trip").as_deref(), Some("Road trip"));
+        assert_eq!(
+            valid_file_name("AC/DC: live?").as_deref(),
+            Some("AC_DC_ live_")
+        );
+        assert_eq!(valid_file_name("Etc...  ").as_deref(), Some("Etc"));
+        assert_eq!(valid_file_name(" . "), None);
     }
 }

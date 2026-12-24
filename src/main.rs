@@ -9,6 +9,7 @@ mod format;
 mod history;
 mod library;
 mod lyrics;
+mod m3u;
 mod settings;
 mod storage;
 mod tags;

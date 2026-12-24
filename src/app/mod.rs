@@ -9,10 +9,12 @@ mod library_ops;
 mod loudness;
 pub(crate) mod lyrics;
 mod navigation;
+pub(crate) mod notices;
 mod persistence;
 mod play_log;
 mod play_order;
 mod playlist_covers;
+mod playlist_files;
 mod playlists;
 mod queue;
 pub mod scan;
@@ -35,12 +37,12 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Context, FocusHandle, Pixels, Point, ScrollHandle, SharedString,
-    UniformListScrollHandle, Window, px,
+    Bounds, Context, FocusHandle, Pixels, Point, ScrollHandle, UniformListScrollHandle, Window, px,
 };
 
 use crate::{
     app::{
+        notices::Notices,
         persistence::Saved,
         selection::Selection,
         state::{
@@ -84,7 +86,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) meta: Option<TrackMeta>,
     /// Id of the song whose [`Self::meta`] is being read.
     pub(crate) meta_loading: Option<u64>,
-    pub(crate) status: Option<SharedString>,
+    pub(crate) notices: Notices,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) volume_before_mute: f32,
 
@@ -318,10 +320,10 @@ impl MusicPlayer {
         let mut settings = loaded.value;
         let saved_settings = settings_saved.then(|| settings.clone());
 
-        let (engine, status) = match AudioEngine::new(settings.output_device.as_deref()) {
-            Ok(engine) => (Some(engine), None),
-            Err(err) => (None, Some(format!("{err:#}").into())),
-        };
+        let mut notices = Notices::default();
+        let engine = AudioEngine::new(settings.output_device.as_deref())
+            .map_err(|err| notices.problem(format!("{err:#}")))
+            .ok();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -388,7 +390,7 @@ impl MusicPlayer {
             active: false,
             meta: None,
             meta_loading: None,
-            status,
+            notices,
             focus_handle,
             volume_before_mute: 0.7,
             nav: NavView::Songs,
@@ -601,7 +603,7 @@ impl MusicPlayer {
         }
 
         if let Some(news) = library_news {
-            player.status.get_or_insert(news.into());
+            player.notices.problem(news);
         }
         if open_lyrics {
             player.nav = NavView::Lyrics;

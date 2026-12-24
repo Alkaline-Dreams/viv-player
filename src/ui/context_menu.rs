@@ -33,11 +33,12 @@ impl MusicPlayer {
         if let ContextTarget::SidebarPlaylist(pl_ix) = target {
             self.library_store.playlists.get(pl_ix)?;
             let paths_play = self.playlist_songs(pl_ix);
+            let has_songs = !paths_play.is_empty();
             let paths_shuffle = paths_play.clone();
             let paths_queue = paths_play.clone();
             let body =
                 menu_box()
-                    .when(!paths_play.is_empty(), |d| {
+                    .when(has_songs, |d| {
                         d.child(
                             menu_row_el("pl-menu-play", "Play", false).on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -86,6 +87,15 @@ impl MusicPlayer {
                             },
                         )),
                     )
+                    .when(has_songs, |d| {
+                        d.child(menu_row_el("pl-menu-export", "Export", false).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.context_menu = None;
+                                this.export_playlist(pl_ix, cx);
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .child(separator())
                     .child(
                         menu_row_el("pl-menu-delete", "Delete", true).on_click(cx.listener(

@@ -234,7 +234,7 @@ fn sidecar(track: &Path, ext: &str) -> Option<LoadedLyrics> {
 }
 
 /// Decode a text file, honouring UTF-8/UTF-16 byte order marks.
-fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     fn utf16(bytes: &[u8], le: bool) -> String {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()

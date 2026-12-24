@@ -185,11 +185,10 @@ impl MusicPlayer {
             Ok(engine) => {
                 engine.set_volume(self.settings.volume);
                 self.engine = Some(engine);
-                self.status = None;
                 true
             }
             Err(err) => {
-                self.status = Some(format!("{err:#}").into());
+                self.notices.problem(format!("{err:#}"));
                 false
             }
         }
@@ -259,7 +258,7 @@ impl MusicPlayer {
                     }
                     Err(err) => {
                         self.active = false;
-                        self.status = Some(format!("{err:#}").into());
+                        self.notices.problem(format!("{err:#}"));
                     }
                 }
             }
@@ -434,7 +433,6 @@ impl MusicPlayer {
             Ok(duration) => {
                 self.duration = duration.or(tag_duration);
                 self.active = true;
-                self.status = None;
                 self.begin_play(cx);
                 if let Some(pos) = resume_pos
                     && self.duration.is_none_or(|d| {
@@ -462,7 +460,7 @@ impl MusicPlayer {
                 self.end_play();
                 self.meta = None;
                 self.change_backdrop(None);
-                self.status = Some(format!("{err:#}").into());
+                self.notices.problem(format!("{err:#}"));
             }
         }
         cx.notify();
@@ -773,10 +771,9 @@ impl MusicPlayer {
             Ok(()) => {
                 self.position = pos;
                 self.shown_progress = (u64::MAX, u64::MAX, u32::MAX);
-                self.status = None;
                 self.update_lyric_line();
             }
-            Err(err) => self.status = Some(format!("{err:#}").into()),
+            Err(err) => self.notices.problem(format!("{err:#}")),
         }
         cx.notify();
     }

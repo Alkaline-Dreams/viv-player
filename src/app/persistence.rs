@@ -113,7 +113,7 @@ impl MusicPlayer {
         errors.extend(position.map(|position| save_now(&mut self.saved_position, position)));
         errors.push(self.save_plays_now());
         if let Some(err) = errors.into_iter().flatten().next() {
-            self.status = Some(err.into());
+            self.notices.problem(err);
         }
         if self.library_dirty || self.library_found_since.is_some() || self.saving_library {
             match LIBRARY.save(&self.library_store) {
@@ -121,7 +121,9 @@ impl MusicPlayer {
                     self.library_dirty = false;
                     self.library_found_since = None;
                 }
-                Err(err) => self.status = Some(format!("Couldn't save library: {err}").into()),
+                Err(err) => self
+                    .notices
+                    .problem(format!("Couldn't save library: {err}")),
             }
         }
     }
@@ -183,7 +185,10 @@ impl MusicPlayer {
                     this.saving_library = false;
                     if let Err(err) = res {
                         this.library_dirty = true;
-                        this.status = Some(format!("Couldn't save library: {err}").into());
+                        this.notices.repeated_problem(
+                            format!("Couldn't save library: {err}"),
+                            Instant::now(),
+                        );
                         cx.notify();
                     }
                 })
@@ -234,7 +239,8 @@ fn save_in_background<T: Clone + PartialEq + Serialize + Send + 'static>(
             if let Err(err) = result {
                 // Try again in a second.
                 saved.value = None;
-                this.status = Some(format!("Couldn't save {name}: {err}").into());
+                let problem = format!("Couldn't save {name}: {err}");
+                this.notices.repeated_problem(problem, Instant::now());
                 cx.notify();
             }
         })

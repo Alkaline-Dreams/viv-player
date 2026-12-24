@@ -616,7 +616,7 @@ impl MusicPlayer {
             }
             Err(err) => {
                 self.active = false;
-                self.status = Some(format!("{err:#}").into());
+                self.notices.problem(format!("{err:#}"));
             }
         }
         if held.paused
