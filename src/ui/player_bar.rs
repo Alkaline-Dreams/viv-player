@@ -104,7 +104,6 @@ impl MusicPlayer {
             .id("playing-cover-large")
             .group("playing-cover")
             .relative()
-            .mt_1()
             .flex_none()
             .size(px(side))
             .rounded(px(CORNER))

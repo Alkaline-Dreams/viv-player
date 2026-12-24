@@ -2,7 +2,7 @@
 
 use gpui::{
     Context, Hsla, MouseButton, MouseDownEvent, ScrollEvent, StyleRefinement, div,
-    linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    linear_color_stop, linear_gradient, prelude::*, px, rems, rgb,
 };
 
 use crate::{
@@ -13,8 +13,8 @@ use crate::{
     format::format_count,
     settings::{self, palette},
     theme::{
-        BUTTON, CORNER, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT, scaled,
-        ui_scale, with_alpha,
+        BUTTON, CORNER, LINE_ALPHA, MUTED, PAGE_MIN_WIDTH, PANEL, PLAYING_ALPHA, ROW_HOVER, TEXT,
+        scaled, ui_scale, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
@@ -296,8 +296,9 @@ impl MusicPlayer {
                 )
         };
 
+        let large_cover = self.render_large_cover(cx);
         let utility = |id: &'static str, glyph: Icon, tip: &'static str| {
-            icon_button(id, glyph, 38., 19., MUTED)
+            icon_button(id, glyph, 32., 18., MUTED)
                 .tooltip(move |_, cx| cx.new(|_| TextTooltip(tip.into())).into())
         };
 
@@ -471,7 +472,24 @@ impl MusicPlayer {
             )
             .child(
                 div()
+                    // The lines go from edge to edge, the upper one right where the list ends.
+                    .mx(rems(-0.75))
+                    .mt(rems(-0.25))
+                    // The icons are in line with those of the pages.
+                    .pl_4()
+                    .pr_3()
                     .pt_1()
+                    .border_t_1()
+                    .border_color(with_alpha(0xffffff, LINE_ALPHA))
+                    .map(|d| {
+                        if large_cover.is_some() {
+                            // The cover has as much room above it as around it.
+                            d.pb_1().border_b_1().mb(rems(0.5))
+                        } else {
+                            // The player bar's line is below, as far as this one is above.
+                            d.mb(rems(-0.5))
+                        }
+                    })
                     .flex()
                     .items_center()
                     .gap_1()
@@ -494,6 +512,6 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     ),
             )
-            .children(self.render_large_cover(cx))
+            .children(large_cover)
     }
 }
