@@ -13,6 +13,14 @@ use crate::{
     ui::color_picker::ColorPickerTarget,
 };
 
+/// How a page is reached.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Going {
+    There,
+    Back,
+    Forward,
+}
+
 impl MusicPlayer {
     pub(crate) fn can_go_back(&self) -> bool {
         !self.nav_back_stack.is_empty()
@@ -28,7 +36,7 @@ impl MusicPlayer {
         };
         let cur = self.nav.clone();
         self.nav_forward_stack.push(cur);
-        self.navigate_internal(prev, false, cx);
+        self.navigate_internal(prev, Going::Back, cx);
     }
 
     pub(crate) fn go_forward(&mut self, cx: &mut Context<Self>) {
@@ -37,14 +45,14 @@ impl MusicPlayer {
         };
         let cur = self.nav.clone();
         self.nav_back_stack.push(cur);
-        self.navigate_internal(next, false, cx);
+        self.navigate_internal(next, Going::Forward, cx);
     }
 
     pub(crate) fn navigate(&mut self, target: NavView, cx: &mut Context<Self>) {
-        self.navigate_internal(target, true, cx);
+        self.navigate_internal(target, Going::There, cx);
     }
 
-    fn navigate_internal(&mut self, target: NavView, push_history: bool, cx: &mut Context<Self>) {
+    fn navigate_internal(&mut self, target: NavView, going: Going, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.drag = None;
         // Going somewhere means seeing it.
@@ -84,8 +92,8 @@ impl MusicPlayer {
             self.last_non_lyrics_view = target.clone();
         }
         if self.nav != target {
-            self.begin_page_change(&target);
-            if push_history {
+            self.begin_page_change(&target, going == Going::Back);
+            if going == Going::There {
                 self.nav_back_stack.push(self.nav.clone());
                 if self.nav_back_stack.len() > 64 {
                     self.nav_back_stack.remove(0);
@@ -104,11 +112,10 @@ impl MusicPlayer {
                 self.stats_smooth.sync();
                 self.load_stats(cx);
             }
-            match target {
-                NavView::Queue => self.scroll_queue_to_current(),
-                // What it's opened from stays as it is while it fades out.
-                NavView::Lyrics => {}
-                _ => self.reset_library_scroll(),
+            if target == NavView::Queue {
+                self.scroll_queue_to_current();
+            } else {
+                self.reset_library_scroll();
             }
         }
         cx.notify();

@@ -1,26 +1,93 @@
-//! The transition to and from the Lyrics and Queue pages. The queue fades in as
-//! it rises a little. The lyrics come in line by line over their background,
+//! The transitions between pages. A page fades in as it moves a little: from
+//! below or above, whichever way it is in the sidebar, or from the right for an
+//! album or artist, and from the left on the way back from one. The queue rises
+//! from the player bar. The lyrics come in line by line over their background,
 //! which only fades: see [`crate::lyrics::swap`]. The page that was open fades
 //! out meanwhile.
 
-use std::time::{Duration, Instant};
-
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
-
-use crate::{
-    app::{MusicPlayer, state::NavView},
-    lyrics::swap::{Entrance, Start},
-    theme::scaled,
-    ui::topbar::TOPBAR_HEIGHT,
+use std::{
+    mem,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
-/// How long a page takes to fade out, and the one behind it to show.
-const LEAVE: Duration = Duration::from_millis(140);
-/// How long the lyrics or the queue take to fade in.
-const ENTER: Duration = Duration::from_millis(220);
-/// How long the queue takes to rise, and from how far below.
-const RISE: Duration = Duration::from_millis(320);
-const RISE_FROM: f32 = 36.;
+use gpui::{
+    AnyElement, Context, ScrollHandle, UniformListScrollHandle, Window, div, prelude::*, px,
+};
+
+use crate::{
+    app::{
+        MusicPlayer,
+        state::{HistoryList, NavView, PlaylistViewCache},
+    },
+    lyrics::swap::{Entrance, Start},
+    theme::scaled,
+    ui::{smooth_scroll::SmoothScroll, topbar::TOPBAR_HEIGHT},
+};
+
+/// How long a page takes to fade out.
+const LEAVE: Duration = Duration::from_millis(100);
+
+/// How a page comes in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Way {
+    /// How far to the right of its place and below it starts (unscaled).
+    from: (f32, f32),
+    /// How long it takes to get there.
+    moving: Duration,
+    /// How long it takes to fade in.
+    fading: Duration,
+}
+
+impl Way {
+    const fn new(from: (f32, f32), moving: u64, fading: u64) -> Self {
+        Self {
+            from,
+            moving: Duration::from_millis(moving),
+            fading: Duration::from_millis(fading),
+        }
+    }
+
+    /// From `from` to `to`, which is where `back` leads or not. None if it's
+    /// about the same page.
+    fn between(from: &NavView, to: &NavView, back: bool) -> Option<Self> {
+        let beside = |side: f32| Self::new((32. * side, 0.), 260, 180);
+        let (was, is) = (place(from), place(to));
+        Some(match to {
+            NavView::Lyrics => Self::new((0., 0.), 0, 220),
+            NavView::Queue => Self::new((0., 36.), 320, 220),
+            // They were in front of it.
+            _ if comes_in(from) => Self::new((0., 0.), 0, 140),
+            _ if inside(to) => beside(if back && inside(from) { -1. } else { 1. }),
+            _ if inside(from) && (back || was == is) => beside(-1.),
+            _ if was == is => return None,
+            _ => Self::new((0., if is > was { 24. } else { -24. }), 260, 180),
+        })
+    }
+}
+
+/// These pages come in over the others, and go away again.
+fn comes_in(page: &NavView) -> bool {
+    matches!(page, NavView::Lyrics | NavView::Queue)
+}
+
+/// One album or artist.
+fn inside(page: &NavView) -> bool {
+    matches!(page, NavView::AlbumDetail(_) | NavView::ArtistDetail(_))
+}
+
+/// How far down the sidebar a page is.
+fn place(page: &NavView) -> usize {
+    match page {
+        NavView::Songs | NavView::Lyrics | NavView::Queue => 0,
+        NavView::Albums | NavView::AlbumDetail(_) => 1,
+        NavView::Artists | NavView::ArtistDetail(_) => 2,
+        NavView::Favorites => 3,
+        NavView::History(_) => 4,
+        NavView::Stats => 5,
+        NavView::Playlist(ix) => 6 + ix,
+    }
+}
 
 /// The color at the top of a page.
 #[derive(Clone, Copy, PartialEq)]
@@ -31,9 +98,23 @@ pub(crate) struct Wash {
     pub(crate) height: f32,
 }
 
+/// What pages of the same kind share, as the one that was just left had it.
+struct Kept {
+    library_scroll: UniformListScrollHandle,
+    grid_scroll: UniformListScrollHandle,
+    artist_albums_smooth: SmoothScroll,
+    history: Option<(HistoryList, Arc<[usize]>)>,
+    artist_albums: Option<(String, Vec<usize>)>,
+    artist_songs: Option<(String, Arc<[usize]>)>,
+    playlist: Option<PlaylistViewCache>,
+}
+
 /// The page that was open, on its way out.
 pub(crate) struct PageChange {
     from: NavView,
+    /// None once that page can't be drawn anymore.
+    kept: Option<Kept>,
+    way: Way,
     /// The lyrics have none.
     wash: Option<Wash>,
     /// How visible it was, if it hadn't quite come in yet.
@@ -46,34 +127,97 @@ fn part(since: Duration, time: Duration) -> f32 {
     (since.as_secs_f32() / time.as_secs_f32()).min(1.)
 }
 
-/// How far below its place the queue is, from 1 to 0: quick at first, then
+/// How much of its way a page still has to go, from 1 to 0: quick at first, then
 /// settling.
-fn below(since: Duration) -> f32 {
-    (1. - part(since, RISE)).powi(4)
+fn left_to_go(since: Duration, time: Duration) -> f32 {
+    if since >= time {
+        return 0.;
+    }
+    (1. - part(since, time)).powi(4)
 }
 
-/// These pages come in over the others, and go away again.
-fn comes_in(page: &NavView) -> bool {
-    matches!(page, NavView::Lyrics | NavView::Queue)
+/// These have the same buttons above them.
+fn lists_songs(page: &NavView) -> bool {
+    matches!(
+        page,
+        NavView::Songs | NavView::Favorites | NavView::History(_)
+    )
 }
 
 impl MusicPlayer {
-    /// Another page is about to be opened from the one that's open now.
-    pub(crate) fn begin_page_change(&mut self, to: &NavView) {
+    /// Another page is about to be opened from the one that's open now, maybe by
+    /// going `back`.
+    pub(crate) fn begin_page_change(&mut self, to: &NavView, back: bool) {
+        let visible = self.page_opacity();
         self.end_page_change();
         // Full screen already shows the lyrics, and the window is about to change.
-        if self.full_view.window_is_full || !(comes_in(to) || comes_in(&self.nav)) {
+        if self.full_view.window_is_full {
             return;
         }
+        let Some(way) = Way::between(&self.nav, to, back) else {
+            return;
+        };
         self.page_change = Some(PageChange {
             wash: self.page_wash(),
-            visible: self.page_opacity(),
+            visible,
             from: self.nav.clone(),
+            kept: Some(self.keep_page()),
+            way,
             since: Instant::now(),
         });
         if *to == NavView::Lyrics {
             self.lyrics_entered = Some(Entrance::Opened(Instant::now(), Start::Waiting));
         }
+    }
+
+    /// Set aside what the open page shares with others. The next starts over.
+    fn keep_page(&mut self) -> Kept {
+        let (library, grid) = (
+            UniformListScrollHandle::new(),
+            UniformListScrollHandle::new(),
+        );
+        self.library_smooth = SmoothScroll::new(library.0.borrow().base_handle.clone());
+        self.grid_smooth = SmoothScroll::new(grid.0.borrow().base_handle.clone());
+        let cache = &mut self.view_cache;
+        Kept {
+            library_scroll: mem::replace(&mut self.library_scroll, library),
+            grid_scroll: mem::replace(&mut self.grid_scroll, grid),
+            artist_albums_smooth: mem::replace(
+                &mut self.artist_albums_smooth,
+                SmoothScroll::across(ScrollHandle::new()),
+            ),
+            history: cache.history.take(),
+            artist_albums: cache.artist_albums.take(),
+            artist_songs: cache.artist_songs.take(),
+            playlist: cache.playlist.take(),
+        }
+    }
+
+    /// Trade that for what the open page has, or back.
+    fn swap_kept(&mut self, kept: &mut Kept) {
+        let cache = &mut self.view_cache;
+        mem::swap(&mut self.library_scroll, &mut kept.library_scroll);
+        mem::swap(&mut self.grid_scroll, &mut kept.grid_scroll);
+        mem::swap(
+            &mut self.artist_albums_smooth,
+            &mut kept.artist_albums_smooth,
+        );
+        mem::swap(&mut cache.history, &mut kept.history);
+        mem::swap(&mut cache.artist_albums, &mut kept.artist_albums);
+        mem::swap(&mut cache.artist_songs, &mut kept.artist_songs);
+        mem::swap(&mut cache.playlist, &mut kept.playlist);
+    }
+
+    /// The songs changed, so the lists of the page that was just left are wrong.
+    pub(crate) fn forget_leaving_page(&mut self) {
+        if let Some(change) = &mut self.page_change {
+            change.kept = None;
+        }
+    }
+
+    /// The playlist whose page was just left.
+    pub(super) fn leaving_playlist(&self) -> Option<&PlaylistViewCache> {
+        self.page_change.as_ref()?.kept.as_ref()?.playlist.as_ref()
     }
 
     fn end_page_change(&mut self) {
@@ -91,17 +235,26 @@ impl MusicPlayer {
         };
         // Once more after it's over, for what's drawn apart from the page.
         window.request_animation_frame();
-        if change.since.elapsed() >= RISE.max(ENTER).max(LEAVE) {
+        let way = &change.way;
+        if change.since.elapsed() >= way.moving.max(way.fading).max(LEAVE) {
             self.end_page_change();
         }
     }
 
     /// How visible the open page is.
     pub(crate) fn page_opacity(&self) -> f32 {
-        self.page_change.as_ref().map_or(1., |change| {
-            let time = if comes_in(&self.nav) { ENTER } else { LEAVE };
-            part(change.since.elapsed(), time)
-        })
+        self.page_change
+            .as_ref()
+            .map_or(1., |change| part(change.since.elapsed(), change.way.fading))
+    }
+
+    /// How visible the buttons above the open page are. They stay if the page
+    /// that was just left has the same.
+    pub(crate) fn page_buttons_opacity(&self) -> f32 {
+        match &self.page_change {
+            Some(change) if lists_songs(&change.from) && lists_songs(&self.nav) => 1.,
+            _ => self.page_opacity(),
+        }
     }
 
     /// How visible the page that was just left is.
@@ -166,11 +319,15 @@ impl MusicPlayer {
             return None;
         }
         // Pages look at which one is open.
-        let from = self.page_change.as_ref()?.from.clone();
-        let open = std::mem::replace(&mut self.nav, from);
+        let change = self.page_change.as_mut()?;
+        let mut kept = change.kept.take()?;
+        let open = mem::replace(&mut self.nav, change.from.clone());
+        self.swap_kept(&mut kept);
         self.ensure_view_cache();
         let page = self.render_main_view(window, cx);
+        self.swap_kept(&mut kept);
         self.nav = open;
+        self.page_change.as_mut()?.kept = Some(kept);
         Some(
             div()
                 .id("leaving-page")
@@ -193,22 +350,23 @@ impl MusicPlayer {
         let Some(change) = &self.page_change else {
             return page;
         };
-        let rises = self.nav == NavView::Queue;
-        let down = if rises {
-            (below(change.since.elapsed()) * scaled(RISE_FROM)).round()
-        } else {
-            0.
-        };
+        let left = left_to_go(change.since.elapsed(), change.way.moving);
+        let (across, down) = change.way.from;
+        let (across, down) = (
+            (scaled(across) * left).round(),
+            (scaled(down) * left).round(),
+        );
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            // It would be over the player bar.
-            .when(rises, gpui::Styled::overflow_hidden)
+            // It would be over the bars above and below.
+            .when((across, down) != (0., 0.), gpui::Styled::overflow_hidden)
             .child(
                 div()
                     .relative()
+                    .left(px(across))
                     .top(px(down))
                     .flex_1()
                     .min_h_0()
@@ -226,11 +384,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_queue_settles_in_its_place() {
-        let at = |ms| below(Duration::from_millis(ms));
+    fn pages_settle_in_their_place() {
+        let time = Duration::from_millis(320);
+        let at = |ms| left_to_go(Duration::from_millis(ms), time);
         assert_eq!((at(0), at(320), at(5000)), (1., 0., 0.));
         // Most of the way is in the first half.
         assert!(at(160) < 0.1);
-        assert_eq!(part(Duration::from_secs(9), ENTER), 1.);
+        assert_eq!(left_to_go(Duration::ZERO, Duration::ZERO), 0.);
+        assert_eq!(part(Duration::from_secs(9), time), 1.);
+    }
+
+    #[test]
+    fn pages_come_from_where_they_are() {
+        let from = |a: &NavView, b: &NavView, back| Way::between(a, b, back).map(|way| way.from);
+        let (songs, albums, stats) = (NavView::Songs, NavView::Albums, NavView::Stats);
+        let artist = NavView::ArtistDetail("a".into());
+        let [first, second] = [NavView::Playlist(0), NavView::Playlist(1)];
+        // Further down or up the sidebar.
+        for (a, b) in [(&songs, &albums), (&stats, &first), (&first, &second)] {
+            assert_eq!(from(a, b, false), Some((0., 24.)));
+            assert_eq!(from(b, a, false), Some((0., -24.)));
+        }
+        // Into an artist and out again.
+        assert_eq!(from(&songs, &artist, false), Some((32., 0.)));
+        assert_eq!(from(&artist, &songs, true), Some((-32., 0.)));
+        assert_eq!(from(&artist, &NavView::Artists, false), Some((-32., 0.)));
+        assert_eq!(from(&artist, &stats, false), Some((0., 24.)));
+        // The lists of the History page have their tabs in common.
+        let history = NavView::History;
+        assert_eq!(
+            from(
+                &history(HistoryList::Recent),
+                &history(HistoryList::MostPlayed),
+                false
+            ),
+            None
+        );
     }
 }

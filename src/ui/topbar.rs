@@ -322,7 +322,9 @@ impl MusicPlayer {
                     .child(if self.nav == NavView::Lyrics {
                         right_actions.min_w_0()
                     } else {
-                        right_actions.flex_none().opacity(self.page_opacity())
+                        right_actions
+                            .flex_none()
+                            .opacity(self.page_buttons_opacity())
                     })
                     .when(show_search, |d| d.child(search_box)),
             )

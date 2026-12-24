@@ -62,10 +62,12 @@ struct ListLook {
 }
 
 impl MusicPlayer {
-    /// What the open page shows, if it's the one of this playlist.
+    /// What the open page shows, if it's the one of this playlist, or what it
+    /// showed if it was just left.
     pub(crate) fn open_playlist(&self, pl_ix: usize) -> Option<&PlaylistViewCache> {
-        let cached = self.view_cache.playlist.as_ref();
-        cached.filter(|c| c.pl_ix == pl_ix)
+        let is_it = |cached: &&PlaylistViewCache| cached.pl_ix == pl_ix;
+        let open = self.view_cache.playlist.as_ref().filter(is_it);
+        open.or_else(|| self.leaving_playlist().filter(is_it))
     }
 
     pub(crate) fn render_user_playlist(&self, pl_ix: usize, cx: &mut Context<Self>) -> AnyElement {

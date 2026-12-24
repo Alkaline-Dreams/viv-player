@@ -15,6 +15,7 @@ use crate::{
 
 impl MusicPlayer {
     pub(crate) fn invalidate_view_cache(&mut self) {
+        self.forget_leaving_page();
         self.view_cache.songs_dirty = true;
         self.view_cache.history_dirty = true;
         self.view_cache.albums_dirty = true;
@@ -36,6 +37,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn invalidate_search_cache(&mut self) {
+        self.forget_leaving_page();
         // Songs that drop out of sight shouldn't stay selected.
         self.selection.clear();
         self.view_cache.songs_dirty = true;
@@ -46,11 +48,13 @@ impl MusicPlayer {
     }
 
     pub(crate) fn invalidate_songs_cache(&mut self) {
+        self.forget_leaving_page();
         self.view_cache.songs_dirty = true;
         self.view_cache.history_dirty = true;
     }
 
     pub(crate) fn invalidate_playlist_cache(&mut self) {
+        self.forget_leaving_page();
         self.view_cache.playlist_dirty = true;
         self.view_cache.playlist_grids_dirty = true;
         self.prune_custom_covers();
