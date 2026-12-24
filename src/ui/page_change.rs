@@ -76,6 +76,11 @@ fn inside(page: &NavView) -> bool {
     matches!(page, NavView::AlbumDetail(_) | NavView::ArtistDetail(_))
 }
 
+/// These have a cover at the top, whose shadow reaches behind the bar above.
+fn has_cover(page: &NavView) -> bool {
+    inside(page) || matches!(page, NavView::Playlist(_))
+}
+
 /// How far down the sidebar a page is.
 fn place(page: &NavView) -> usize {
     match page {
@@ -320,6 +325,7 @@ impl MusicPlayer {
         }
         // Pages look at which one is open.
         let change = self.page_change.as_mut()?;
+        let has_cover = has_cover(&change.from);
         let mut kept = change.kept.take()?;
         let open = mem::replace(&mut self.nav, change.from.clone());
         self.swap_kept(&mut kept);
@@ -332,10 +338,10 @@ impl MusicPlayer {
             div()
                 .id("leaving-page")
                 .absolute()
-                .top(px(scaled(TOPBAR_HEIGHT)))
-                .bottom_0()
-                .left_0()
-                .right_0()
+                .inset_0()
+                .pt(px(scaled(TOPBAR_HEIGHT)))
+                // Like the open page.
+                .when(has_cover, gpui::Styled::overflow_hidden)
                 .flex()
                 .flex_col()
                 .opacity(opacity)
@@ -347,22 +353,32 @@ impl MusicPlayer {
     /// The open page, wherever it is on its way in.
     pub(crate) fn render_open_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.render_main_view(window, cx);
-        let Some(change) = &self.page_change else {
+        let has_cover = has_cover(&self.nav);
+        if self.page_change.is_none() && !has_cover {
             return page;
-        };
-        let left = left_to_go(change.since.elapsed(), change.way.moving);
-        let (across, down) = change.way.from;
-        let (across, down) = (
-            (scaled(across) * left).round(),
-            (scaled(down) * left).round(),
-        );
+        }
+        let (across, down) = self.page_change.as_ref().map_or((0., 0.), |change| {
+            let left = left_to_go(change.since.elapsed(), change.way.moving);
+            let (across, down) = change.way.from;
+            (
+                (scaled(across) * left).round(),
+                (scaled(down) * left).round(),
+            )
+        });
+        let bar = px(scaled(TOPBAR_HEIGHT));
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             // It would be over the bars above and below.
-            .when((across, down) != (0., 0.), gpui::Styled::overflow_hidden)
+            .when(
+                has_cover || (across, down) != (0., 0.),
+                gpui::Styled::overflow_hidden,
+            )
+            // The cover's shadow goes behind the one above, moving or not, but
+            // not over the sidebar.
+            .when(has_cover, |d| d.mt(-bar).pt(bar))
             .child(
                 div()
                     .relative()
