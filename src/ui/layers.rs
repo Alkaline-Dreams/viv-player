@@ -41,7 +41,11 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    pub(crate) fn new(player: Entity<MusicPlayer>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        player: Entity<MusicPlayer>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let backdrop = cx.new(|_| BackdropLayer {
             player: player.downgrade(),
         });
@@ -52,7 +56,7 @@ impl Shell {
             player.wipe_layer = Some(wipe.downgrade());
             player.playing_bars.clone()
         });
-        let bars = cx.new(|cx| PlayingBars::new(spot, cx));
+        let bars = cx.new(|cx| PlayingBars::new(spot, window, cx));
         Self {
             backdrop,
             player,

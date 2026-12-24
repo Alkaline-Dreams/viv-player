@@ -65,6 +65,13 @@ mod shaders {
                 (s!("pixel"), s!("ps_4_1"), "title_pixel.cso"),
             ],
         );
+        program(
+            &["src/ui/glyphs.hlsl", "src/ui/playing_bars.hlsl"],
+            &[
+                (s!("vertex"), s!("vs_4_1"), "bars_vertex.cso"),
+                (s!("pixel"), s!("ps_4_1"), "bars_pixel.cso"),
+            ],
+        );
     }
 
     /// Compile what these files are together: each entry point, for what, and the

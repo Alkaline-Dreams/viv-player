@@ -91,7 +91,7 @@ fn main() {
             move |window, cx| {
                 let entity = cx.new(|cx| MusicPlayer::new(window, cx));
                 let _ = window_player.set(entity.downgrade());
-                cx.new(|cx| Shell::new(entity, cx))
+                cx.new(|cx| Shell::new(entity, window, cx))
             },
         )
         .detach_and_log_err(cx);
