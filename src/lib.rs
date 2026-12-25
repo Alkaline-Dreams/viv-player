@@ -116,6 +116,9 @@ pub(crate) fn start_app(cx: &mut App) {
     let player_entity = Rc::new(std::cell::OnceCell::new());
     let window_player = Rc::clone(&player_entity);
     cx.open_window(window_options, move |window, cx| {
+        // Touches come out of step with the frames, which made scrolling uneven.
+        #[cfg(target_os = "android")]
+        window.set_touch_resampling_enabled(true);
         let entity = cx.new(|cx| MusicPlayer::new(window, cx));
         let _ = window_player.set(entity.downgrade());
         cx.new(|cx| Shell::new(entity, window, cx))
