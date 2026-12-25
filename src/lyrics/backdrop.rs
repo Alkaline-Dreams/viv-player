@@ -15,11 +15,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use gpui::div;
 use gpui::{
     AnyElement, Bounds, Hsla, Pixels, Rgba, Size, Window, canvas, fill, prelude::*, px, rgb,
 };
 use image::{DynamicImage, imageops};
 
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use super::gpu;
 use crate::{audio::spectrum::BANDS, settings::BackgroundStyle};
 
@@ -774,7 +777,8 @@ pub struct LyricsBgState {
     /// The style to change to once any earlier change is done.
     wanted: BackgroundStyle,
     scene: Scene,
-    /// What GPUI runs the shaders for.
+    /// What GPUI runs the shaders for (Windows D3D11 and Android/Linux wgpu).
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     surface: gpui::ShaderSurface,
     /// It hasn't been shown with these colors yet, so there's nothing for
     /// another style to fade in from.
@@ -799,6 +803,7 @@ impl LyricsBgState {
             pace: 1.,
             wanted: BackgroundStyle::Liquid,
             scene: Scene::only(BackgroundStyle::Liquid, [0.; BANDS]),
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             surface: gpu::surface(),
             fresh: true,
             view: Rc::default(),
@@ -864,7 +869,14 @@ impl LyricsBgState {
     /// Whether a new frame shows as soon as the window is presented again,
     /// without anything being drawn for it.
     pub fn in_shader(&self) -> bool {
-        self.liquid && self.surface.is_usable()
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            self.liquid && self.surface.is_usable()
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            false
+        }
     }
 
     /// Call while the background isn't shown. Returning then doesn't cause a
@@ -898,25 +910,31 @@ impl LyricsBgState {
         if !self.in_shader() {
             return;
         }
-        // While one style changes into another, both get the size that the more
-        // detailed one needs.
-        let from = self.scene.from.filter(|_| self.scene.mix < 1.);
-        let (was, is) = (
-            from.map_or((0., 0.), BackgroundStyle::detail),
-            self.scene.style.detail(),
-        );
-        let size = pixel_size(view, scale, (was.0.max(is.0), was.1.max(is.1)));
-        let scene = Scene {
-            mix: smoothstep(self.scene.mix),
-            seconds: self.phase as f32,
-            view: (view.width.into(), view.height.into()),
-            scale,
-            ..self.scene
-        };
-        self.draw(size, &Motion::at(self.phase, aspect), &scene);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            // While one style changes into another, both get the size that the more
+            // detailed one needs.
+            let from = self.scene.from.filter(|_| self.scene.mix < 1.);
+            let (was, is) = (
+                from.map_or((0., 0.), BackgroundStyle::detail),
+                self.scene.style.detail(),
+            );
+            let size = pixel_size(view, scale, (was.0.max(is.0), was.1.max(is.1)));
+            let scene = Scene {
+                mix: smoothstep(self.scene.mix),
+                seconds: self.phase as f32,
+                view: (view.width.into(), view.height.into()),
+                scale,
+                ..self.scene
+            };
+            self.draw(size, &Motion::at(self.phase, aspect), &scene);
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let _ = (view, aspect, scale);
     }
 
     /// Tell the shaders what to draw next.
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn draw(&self, size: (u32, u32), motion: &Motion, scene: &Scene) {
         let params = gpu::Params::new(size, &self.spots(), motion, scene);
         let size = Size::new(size.0 as i32, size.1 as i32).map(gpui::DevicePixels);
@@ -970,6 +988,7 @@ impl LyricsBgState {
         // The cover's main color.
         let [r, g, b] = self.spots()[0].to_rgb();
         let plain: Hsla = Rgba { r, g, b, a: 1. }.into();
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let surface = self.in_shader().then(|| self.surface.clone());
         canvas(
             |_, _, _| {},
@@ -978,10 +997,13 @@ impl LyricsBgState {
                     return;
                 };
                 view.set(bounds.size);
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                 match surface {
                     Some(surface) => window.paint_shader_surface(bounds, surface),
                     None => window.paint_quad(fill(bounds, plain)),
                 }
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                window.paint_quad(fill(bounds, plain));
             },
         )
         .absolute()
@@ -995,23 +1017,30 @@ impl LyricsBgState {
     /// before the page is opened. It stays the same, so it's only drawn once,
     /// and frees the image that the page had.
     pub fn render_idle(&self) -> AnyElement {
-        const SIDE: u32 = 16;
-        let drawn = |frame: &gpui::ShaderSurfaceFrame| frame.image_size.width.0 == SIDE as i32;
-        if !self.surface.with_frame(drawn) {
-            self.draw((SIDE, SIDE), &Motion::at(self.phase, 1.), &self.scene);
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            div().into_any_element()
         }
-        let surface = self.surface.clone();
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window: &mut Window, _| {
-                window.paint_shader_surface(bounds, surface);
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size(px(1.))
-        .into_any_element()
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        {
+            const SIDE: u32 = 16;
+            let drawn = |frame: &gpui::ShaderSurfaceFrame| frame.image_size.width.0 == SIDE as i32;
+            if !self.surface.with_frame(drawn) {
+                self.draw((SIDE, SIDE), &Motion::at(self.phase, 1.), &self.scene);
+            }
+            let surface = self.surface.clone();
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window: &mut Window, _| {
+                    window.paint_shader_surface(bounds, surface);
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(px(1.))
+            .into_any_element()
+        }
     }
 }
 

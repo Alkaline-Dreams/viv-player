@@ -13,6 +13,7 @@
 
 pub mod anim;
 pub mod backdrop;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod gpu;
 pub mod online;
 pub mod pace;
@@ -26,7 +27,7 @@ use std::{path::Path, time::Duration};
 
 use lofty::{config::ParseOptions, file::TaggedFile, prelude::*, probe::Probe, tag::ItemKey};
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use wipe::tests::draw_text;
 use words::TimedText;
 pub use words::WordTimes;

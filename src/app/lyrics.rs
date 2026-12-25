@@ -524,16 +524,23 @@ impl MusicPlayer {
     /// The line being sung is drawn over the window, apart from the others. Not
     /// while something could be in front of it, or while the lyrics come and go.
     pub(crate) fn wipe_floats(&self) -> bool {
-        !self.page_covered()
-            && !self.lyrics_sync_open
-            && self.lyrics_swap.is_none()
-            && self.lyrics_entered.is_none()
-            && self.lyrics_anim.placed()
-            && matches!(
-                (self.lyrics(), self.lyrics_anim.current()),
-                (Some(Lyrics::Synced(lines)), Some(ix))
-                    if lines.get(ix).is_some_and(|line| !line.text.is_empty())
-            )
+        #[cfg(not(windows))]
+        {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            !self.page_covered()
+                && !self.lyrics_sync_open
+                && self.lyrics_swap.is_none()
+                && self.lyrics_entered.is_none()
+                && self.lyrics_anim.placed()
+                && matches!(
+                    (self.lyrics(), self.lyrics_anim.current()),
+                    (Some(Lyrics::Synced(lines)), Some(ix))
+                        if lines.get(ix).is_some_and(|line| !line.text.is_empty())
+                )
+        }
     }
 
     /// Move the wipe on without drawing anything again. Returns whether that's
@@ -651,12 +658,15 @@ impl MusicPlayer {
                     .is_some_and(|interval| interval >= WIPE_INTERVAL);
                 let together = !text || text_due || !slower;
                 if background && together && this.liquid_pacer.due(now) {
+                    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                     if this.lyrics_bg.in_shader() {
                         this.step_backdrop(window);
                         window.present_again();
                     } else {
                         redraw(this.backdrop_layer.as_ref(), cx);
                     }
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
+                    redraw(this.backdrop_layer.as_ref(), cx);
                 }
                 if text_due {
                     this.wipe_pacer.drew(now, Some(WIPE_INTERVAL));
@@ -664,7 +674,10 @@ impl MusicPlayer {
                     if wipe && !this.step_wipe() {
                         redraw(this.wipe_layer.as_ref(), cx);
                     } else {
+                        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                         window.present_again();
+                        #[cfg(any(target_os = "macos", target_os = "ios"))]
+                        cx.notify();
                     }
                 }
                 if background

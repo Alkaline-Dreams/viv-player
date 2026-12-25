@@ -12,11 +12,22 @@ use super::backdrop::{
 };
 use crate::audio::spectrum::BANDS;
 
-/// swirl.hlsl and visuals.hlsl, compiled.
+/// swirl.hlsl and visuals.hlsl, compiled (Windows D3D11).
+#[cfg(windows)]
 const PROGRAM: ShaderSurfaceProgram = ShaderSurfaceProgram {
     vertex: include_bytes!(concat!(env!("OUT_DIR"), "/vertex.cso")),
     image: include_bytes!(concat!(env!("OUT_DIR"), "/pixel.cso")),
     window: include_bytes!(concat!(env!("OUT_DIR"), "/window.cso")),
+};
+
+/// WGSL port of swirl.hlsl + visuals.hlsl (Android/Linux wgpu renderer).
+/// `gpui_renderer_wgpu` compiles the single UTF-8 WGSL module from `vertex`
+/// with entry points `vertex`, `pixel`, and `window`.
+#[cfg(not(windows))]
+const PROGRAM: ShaderSurfaceProgram = ShaderSurfaceProgram {
+    vertex: include_bytes!("backdrop.wgsl"),
+    image: &[],
+    window: &[],
 };
 
 pub(super) fn surface() -> ShaderSurface {
@@ -113,7 +124,7 @@ fn glow_linear(lab: Lab) -> [f32; 4] {
     ]
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(super) mod tests {
     use image::RgbaImage;
     use windows::Win32::{
