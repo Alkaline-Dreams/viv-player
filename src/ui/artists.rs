@@ -95,6 +95,7 @@ const SMALL_PICTURE: f32 = 120.;
 fn render_small_artist_album(
     ix: usize,
     album: &AlbumSummary,
+    compact: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
     let key = album.key.clone();
@@ -114,6 +115,7 @@ fn render_small_artist_album(
             scaled(56.),
             scaled(28.),
             group,
+            compact,
             cx,
         ))
         .child(
@@ -145,6 +147,7 @@ fn render_small_artist_album(
 fn render_artist_album(
     ix: usize,
     album: &AlbumSummary,
+    compact: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
     let key = album.key.clone();
@@ -156,7 +159,15 @@ fn render_artist_album(
         .w(px(cover))
         .flex_none()
         .cursor_pointer()
-        .child(playable_cover(ix, album, cover, scaled(34.), group, cx))
+        .child(playable_cover(
+            ix,
+            album,
+            cover,
+            scaled(34.),
+            group,
+            compact,
+            cx,
+        ))
         .child(
             div()
                 .mt_2()
@@ -183,7 +194,7 @@ fn render_artist_album(
 impl MusicPlayer {
     pub(crate) fn render_artists_grid(
         &self,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.library_tracks.is_empty() {
@@ -194,12 +205,12 @@ impl MusicPlayer {
             return self.no_matches("artists");
         }
 
-        let gap = scaled(8.);
-        let pad_x = scaled(16.);
-        let usable =
-            (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
+        let compact = self.compact_layout();
+        let gap = scaled(if compact { 6. } else { 8. });
+        let pad_x = scaled(if compact { 10. } else { 16. });
+        let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
         let (cols, width) = grid_columns(usable, card_min_width(usable, MIN_ARTIST_W, gap), gap);
-        let row_h = scaled(100.);
+        let row_h = scaled(if compact { 88. } else { 100. });
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -244,6 +255,12 @@ impl MusicPlayer {
                 !albums.is_empty() && self.nav == NavView::ArtistDetail(key.clone())
             });
         let below = if show_albums { ALBUMS_HEIGHT } else { 0. };
+        if self.compact_layout() {
+            return ArtistHeader {
+                picture: 132.,
+                small_albums: show_albums,
+            };
+        }
         let beside_large = self.header_cover(PICTURE, below);
         let small_albums = show_albums && beside_large < SMALL_PICTURE;
         ArtistHeader {
@@ -319,6 +336,7 @@ impl MusicPlayer {
             )
         });
 
+        let compact = self.compact_layout();
         let show_albums = show_albums && !artist_albums.is_empty();
         let header = self.artist_header();
         let small_albums = header.small_albums;
@@ -328,7 +346,7 @@ impl MusicPlayer {
             .id("artist-picture")
             .group("artist-picture")
             .cursor_pointer()
-            .child(edit_badge("artist-picture", false))
+            .child(edit_badge("artist-picture", false, compact))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit_picture(PictureOf::Artist(key.clone()), cx);
             }));
@@ -345,16 +363,16 @@ impl MusicPlayer {
                     this.artist_albums_smooth.on_scroll(ev.delta.precise());
                     cx.notify();
                 }))
-                .px_6()
+                .map(|d| if compact { d.px_4() } else { d.px_6() })
                 .map(|d| if small_albums { d.py_3() } else { d.py_4() })
                 .flex()
                 .items_start()
-                .gap(px(scaled(20.)))
+                .gap(px(scaled(if compact { 12. } else { 20. })))
                 .children(artist_albums.into_iter().enumerate().map(|(i, album)| {
                     if small_albums {
-                        render_small_artist_album(i, album, cx)
+                        render_small_artist_album(i, album, compact, cx)
                     } else {
-                        render_artist_album(i, album, cx)
+                        render_artist_album(i, album, compact, cx)
                     }
                 }))
         });
@@ -364,7 +382,7 @@ impl MusicPlayer {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(page_header(picture, artist.name, facts, buttons))
+            .child(page_header(picture, artist.name, facts, buttons, compact))
             .when_some(albums, |page, albums| {
                 let line = || {
                     div()

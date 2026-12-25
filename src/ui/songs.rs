@@ -115,6 +115,9 @@ impl MusicPlayer {
         table: SongTable,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.compact_layout() {
+            return self.render_compact_sort_header(count, table, cx);
+        }
         let s = &self.settings;
         let (current_sort, asc) = match table {
             SongTable::Library => (Some(s.song_sort), s.song_sort_asc),
@@ -265,8 +268,181 @@ impl MusicPlayer {
             .into_any_element()
     }
 
+    /// Compact mobile sort + quick Play/Shuffle bar over song lists.
+    fn render_compact_sort_header(
+        &self,
+        count: usize,
+        table: SongTable,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = &self.settings;
+        let (current_sort, asc) = match table {
+            SongTable::Library => (Some(s.song_sort), s.song_sort_asc),
+            SongTable::Playlist(ix) => match self.library_store.playlists.get(ix) {
+                Some(pl) => (pl.sort, !pl.sort_descending),
+                None => (None, true),
+            },
+            SongTable::Artist => (s.artist_sort, s.artist_sort_asc),
+        };
+        let mut choices: Vec<Option<SongSort>> = match table {
+            SongTable::Library => vec![
+                Some(SongSort::Title),
+                Some(SongSort::Artist),
+                Some(SongSort::Album),
+                Some(SongSort::Duration),
+            ],
+            SongTable::Playlist(_) => vec![
+                None,
+                Some(SongSort::Title),
+                Some(SongSort::Artist),
+                Some(SongSort::Album),
+                Some(SongSort::Duration),
+            ],
+            SongTable::Artist => vec![
+                None,
+                Some(SongSort::Title),
+                Some(SongSort::Album),
+                Some(SongSort::Duration),
+            ],
+        };
+        if s.play_history {
+            choices.push(Some(SongSort::Plays));
+            choices.push(Some(SongSort::LastPlayed));
+        }
+        let next_sort = choices
+            .iter()
+            .position(|&c| c == current_sort)
+            .map(|i| choices[(i + 1) % choices.len()])
+            .unwrap_or(choices[0]);
+
+        let sort_name = match current_sort {
+            None => match table {
+                SongTable::Playlist(_) => "Playlist",
+                SongTable::Artist => "Album order",
+                SongTable::Library => "Title",
+            },
+            Some(SongSort::Title) => "Title",
+            Some(SongSort::Artist) => "Artist",
+            Some(SongSort::Album) => "Album",
+            Some(SongSort::Duration) => "Time",
+            Some(SongSort::Plays) => "Plays",
+            Some(SongSort::LastPlayed) => "Played",
+        };
+        let favorites_view = self.nav == NavView::Favorites;
+        let arrow = if asc { Icon::ArrowUp } else { Icon::ArrowDown };
+
+        div()
+            .id("compact-sort-bar")
+            .flex_none()
+            .h(px(44.))
+            .px_3()
+            .border_b_1()
+            .border_color(with_alpha(0xffffff, LINE_ALPHA))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id("compact-sort-cycle")
+                            .h(px(30.))
+                            .px_2p5()
+                            .rounded(px(crate::theme::CORNER))
+                            .bg(rgb(crate::theme::BUTTON))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(TEXT))
+                            .child(format!("Sort: {sort_name}"))
+                            .on_click(cx.listener(move |this, _, _, cx| match table {
+                                SongTable::Library => {
+                                    if let Some(sort) = next_sort {
+                                        this.set_song_sort(sort, cx);
+                                    }
+                                }
+                                SongTable::Playlist(ix) => this.sort_playlist(ix, next_sort, cx),
+                                SongTable::Artist => this.set_artist_sort(next_sort, cx),
+                            })),
+                    )
+                    .when_some(current_sort, |d, sort| {
+                        d.child(
+                            div()
+                                .id("compact-sort-dir")
+                                .size(px(30.))
+                                .rounded(px(crate::theme::CORNER))
+                                .bg(rgb(crate::theme::BUTTON))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(icon(arrow, 15., TEXT))
+                                .on_click(cx.listener(move |this, _, _, cx| match table {
+                                    SongTable::Library => this.set_song_sort(sort, cx),
+                                    SongTable::Playlist(ix) => {
+                                        this.sort_playlist(ix, Some(sort), cx);
+                                    }
+                                    SongTable::Artist => this.set_artist_sort(Some(sort), cx),
+                                })),
+                        )
+                    }),
+            )
+            .when(table == SongTable::Library && count > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            action_btn("compact-play-all", Some(Icon::Play), "Play", true)
+                                .h(px(30.))
+                                .px_2p5()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let songs = this.cached_visible_song_arc();
+                                    if favorites_view {
+                                        this.play_favorites_list(&songs, 0, false, cx);
+                                    } else {
+                                        this.play_library_list(&songs, 0, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            action_btn("compact-shuffle-all", Some(Icon::Shuffle), "Shuffle", false)
+                                .h(px(30.))
+                                .px_2p5()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let songs = this.cached_visible_song_arc();
+                                    if favorites_view {
+                                        this.play_favorites_list(&songs, 0, true, cx);
+                                    } else {
+                                        this.shuffle_library_list(&songs, cx);
+                                    }
+                                })),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
     /// A song list that slides sideways along with the sort bar above it.
     pub(crate) fn sliding_table(&self, list: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        if self.compact_layout() {
+            return div()
+                .id("sliding-table")
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(list)
+                .into_any_element();
+        }
         div()
             .id("sliding-table")
             .flex_1()
@@ -308,11 +484,14 @@ impl MusicPlayer {
             discs.len() > 1
         };
         let num_width = if multi_disc { 44. } else { number_width(count) };
-        let slides = matches!(
-            self.nav,
-            NavView::Songs | NavView::Favorites | NavView::ArtistDetail(_)
-        );
-        let show_album = !use_album_track_numbers && (slides || self.table_overhang() == 0.);
+        let compact = self.compact_layout();
+        let slides = !compact
+            && matches!(
+                self.nav,
+                NavView::Songs | NavView::Favorites | NavView::ArtistDetail(_)
+            );
+        let show_album =
+            !compact && !use_album_track_numbers && (slides || self.table_overhang() == 0.);
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let playing_path = self.playing_track_path();
         let selected_count = self.selected_count();

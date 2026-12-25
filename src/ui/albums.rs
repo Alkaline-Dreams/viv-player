@@ -81,7 +81,7 @@ pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Ic
 
 /// The pencil on a picture that can be changed, which shows while the mouse is
 /// over `group`. While the picture is being changed it's a cross, and stays.
-pub(super) fn edit_badge(group: &'static str, open: bool) -> Div {
+pub(super) fn edit_badge(group: &'static str, open: bool, always_show: bool) -> Div {
     div()
         .absolute()
         .bottom(px(scaled(10.)))
@@ -92,7 +92,13 @@ pub(super) fn edit_badge(group: &'static str, open: bool) -> Div {
         .items_center()
         .justify_center()
         .bg(rgb(PANEL))
-        .opacity(if open { 1. } else { 0. })
+        .opacity(if open {
+            1.
+        } else if always_show {
+            0.85
+        } else {
+            0.
+        })
         .group_hover(group, |s| s.opacity(1.))
         .child(icon(if open { Icon::Close } else { Icon::Edit }, 18., TEXT))
 }
@@ -103,7 +109,45 @@ pub(super) fn page_header(
     title: SharedString,
     facts: Div,
     buttons: Div,
+    compact: bool,
 ) -> Div {
+    if compact {
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_4()
+            .child(cover)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xl()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .line_clamp(2)
+                            .child(title),
+                    )
+                    .child(facts)
+                    .child(
+                        buttons
+                            .pt_2()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap_2(),
+                    ),
+            );
+    }
     div()
         .flex()
         .items_end()
@@ -130,15 +174,21 @@ pub(super) fn page_header(
 }
 
 /// An album's cover, with a button of `button` pixels to play it that shows
-/// while the mouse is over `group`.
+/// while the mouse is over `group`. On touch screens (`compact`) the invisible
+/// hover button is omitted so taps anywhere on the card open the album.
 pub(super) fn playable_cover(
     ix: usize,
     album: &AlbumSummary,
     cover_px: f32,
     button: f32,
     group: SharedString,
+    compact: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Div {
+    let tile = cover_tile(album.thumb.clone(), cover_px, Icon::Disc);
+    if compact {
+        return tile;
+    }
     let play_indices = album.track_indices.clone();
     let p = palette();
     let play = div()
@@ -164,13 +214,14 @@ pub(super) fn playable_cover(
             cx.stop_propagation();
             this.play_library_list(&play_indices, 0, cx);
         }));
-    cover_tile(album.thumb.clone(), cover_px, Icon::Disc).child(play)
+    tile.child(play)
 }
 
 fn render_album_card(
     ix: usize,
     album: &AlbumSummary,
     cover_px: f32,
+    compact: bool,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
     let key = album.key.clone();
@@ -183,7 +234,15 @@ fn render_album_card(
         .cursor_pointer()
         .flex()
         .flex_col()
-        .child(playable_cover(ix, album, cover_px, scaled(40.), group, cx))
+        .child(playable_cover(
+            ix,
+            album,
+            cover_px,
+            scaled(40.),
+            group,
+            compact,
+            cx,
+        ))
         .child(
             div()
                 .pt_1p5()
@@ -215,7 +274,7 @@ impl MusicPlayer {
         (page - SONGS_ROOM - HEADER_PADDING - below).clamp(MIN_HEADER_COVER, full)
     }
 
-    pub(crate) fn render_albums_grid(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_albums_grid(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
@@ -224,13 +283,20 @@ impl MusicPlayer {
             return self.no_matches("albums");
         }
 
-        let gap = scaled(20.);
-        let pad_x = scaled(24.);
-        let usable =
-            (f32::from(window.viewport_size().width) - self.sidebar_width() - pad_x * 2.).max(200.);
-        let (cols, cover_px) = grid_columns(usable, card_min_width(usable, MIN_COVER, gap), gap);
+        let compact = self.compact_layout();
+        let gap = scaled(if compact { 12. } else { 20. });
+        let pad_x = scaled(if compact { 14. } else { 24. });
+        let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
+        let (cols, cover_px) = if compact {
+            let cols = if usable >= 520. { 3 } else { 2 };
+            let width = ((usable - gap * (cols - 1) as f32) / cols as f32).floor();
+            (cols, width)
+        } else {
+            grid_columns(usable, card_min_width(usable, MIN_COVER, gap), gap)
+        };
         // The cover, two lines of text under it, and the space between rows.
-        let row_h = cover_px + scaled(88.);
+        let row_h = cover_px + scaled(if compact { 68. } else { 88. });
+        let row_pt = scaled(if compact { 12. } else { 20. });
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -247,14 +313,13 @@ impl MusicPlayer {
                             .w_full()
                             .h(px(row_h))
                             .px(px(pad_x))
-                            .pt(px(scaled(20.)))
+                            .pt(px(row_pt))
                             .flex()
                             .items_start()
                             .gap(px(gap))
-                            .children(
-                                (start..end)
-                                    .map(|ix| render_album_card(ix, &albums[ix], cover_px, cx)),
-                            )
+                            .children((start..end).map(|ix| {
+                                render_album_card(ix, &albums[ix], cover_px, compact, cx)
+                            }))
                     })
                     .collect()
             }),
@@ -294,13 +359,15 @@ impl MusicPlayer {
         if !album.total_duration.is_zero() {
             details.push(format_duration_long(album.total_duration));
         }
+        let compact = self.compact_layout();
         let facts = div()
             .flex()
             .flex_col()
+            .when(compact, gpui::Styled::items_center)
             .child(
                 div()
                     .id("album-hero-artist")
-                    .self_start()
+                    .when(!compact, gpui::Styled::self_start)
                     .max_w_full()
                     .truncate()
                     .when(has_real_artist, |d| {
@@ -323,7 +390,11 @@ impl MusicPlayer {
         let buttons = play_buttons(album.track_indices, cx);
 
         // Like a playlist's: point at the cover to change it.
-        let side = scaled(self.header_cover(ALBUM_HERO_ART, 0.));
+        let side = scaled(if compact {
+            148.
+        } else {
+            self.header_cover(ALBUM_HERO_ART, 0.)
+        });
         let tile = cover_tile(album.thumb.clone(), side, Icon::Disc)
             .id("album-cover-edit")
             .group("album-cover")
@@ -341,7 +412,7 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(0.)
+                    .opacity(if compact { 0.85 } else { 0. })
                     .group_hover("album-cover", |s| s.opacity(1.))
                     .child(icon(Icon::Edit, scaled(17.), TEXT)),
             );
@@ -352,7 +423,7 @@ impl MusicPlayer {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(page_header(cover, album.title, facts, buttons))
+            .child(page_header(cover, album.title, facts, buttons, compact))
             .child(self.render_library_track_list(Arc::from(filtered), true, false, cx))
             .into_any_element()
     }

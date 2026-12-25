@@ -42,6 +42,7 @@ impl MusicPlayer {
                 .child(icon(glyph, 20., if enabled { TEXT } else { DIM }))
         };
 
+        let compact = self.compact_layout();
         let history_nav = div()
             // Level with the middle of the title's capitals.
             .relative()
@@ -49,23 +50,27 @@ impl MusicPlayer {
             .flex()
             .items_center()
             .gap_1()
-            .child(
-                hist_btn("nav-back", Icon::ChevronLeft, can_back, "Back (Alt+←)")
-                    .when(can_back, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
-                    }),
-            )
-            .child(
-                hist_btn(
-                    "nav-forward",
-                    Icon::ChevronRight,
-                    can_fwd,
-                    "Forward (Alt+→)",
+            .when(!compact || can_back, |d| {
+                d.child(
+                    hist_btn("nav-back", Icon::ChevronLeft, can_back, "Back (Alt+←)").when(
+                        can_back,
+                        |d| d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                    ),
                 )
-                .when(can_fwd, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-                }),
-            );
+            })
+            .when(!compact, |d| {
+                d.child(
+                    hist_btn(
+                        "nav-forward",
+                        Icon::ChevronRight,
+                        can_fwd,
+                        "Forward (Alt+→)",
+                    )
+                    .when(can_fwd, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
+                    }),
+                )
+            });
 
         // Album, artist and playlist pages have their own big title below.
         let title: Option<(&str, Option<String>)> = match &self.nav {
@@ -90,6 +95,7 @@ impl MusicPlayer {
                 let place = (!self.tracks.is_empty()).then(|| self.tracks.len().to_string());
                 Some(("Queue", place))
             }
+            NavView::Library => Some(("Library", None)),
             NavView::Stats => Some(("Stats", None)),
             NavView::Lyrics => Some(("Lyrics", None)),
             NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
@@ -186,8 +192,10 @@ impl MusicPlayer {
 
         let search_box = div()
             .id("search-box")
-            .w(px(scaled(260.)))
-            .min_w(px(scaled(104.)))
+            .when(compact, gpui::Styled::w_full)
+            .when(!compact, |d| {
+                d.w(px(scaled(260.))).min_w(px(scaled(104.)))
+            })
             .h(px(scaled(36.)))
             .px_3()
             .flex()
@@ -289,7 +297,61 @@ impl MusicPlayer {
             _ => div().flex().items_center().gap_2(),
         };
 
-        let show_search = !matches!(self.nav, NavView::Stats | NavView::Lyrics);
+        let show_search = !matches!(self.nav, NavView::Stats | NavView::Lyrics | NavView::Library);
+
+        if compact {
+            let search_open = show_search && (search_focused || !self.search_query.is_empty());
+            let top_right = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(
+                    matches!(self.nav, NavView::Queue | NavView::Stats | NavView::Lyrics),
+                    |d| {
+                        d.child(if self.nav == NavView::Lyrics {
+                            right_actions.min_w_0()
+                        } else {
+                            right_actions.flex_none()
+                        })
+                    },
+                )
+                .when(show_search && !search_open, |d| {
+                    d.child(
+                        icon_button("compact-search-btn", Icon::Search, 36., 19., TEXT).on_click(
+                            cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                        ),
+                    )
+                })
+                .child(
+                    icon_button("compact-settings-btn", Icon::Settings, 36., 19., TEXT)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                );
+
+            return div()
+                .flex_none()
+                .w_full()
+                .flex()
+                .flex_col()
+                .when(title_here, |d| {
+                    d.border_b_1()
+                        .border_color(with_alpha(0xffffff, LINE_ALPHA))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_3()
+                        .h(px(scaled(52.)))
+                        .child(div().flex_1().min_w_0().flex().items_center().child(left))
+                        .child(top_right),
+                )
+                .when(search_open, |d| {
+                    d.child(div().px_3().pb_2().w_full().child(search_box))
+                });
+        }
 
         div()
             .flex()

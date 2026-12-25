@@ -119,6 +119,9 @@ impl MusicPlayer {
     }
 
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
+        if self.compact_layout() {
+            return self.render_compact_song_row(row, cx);
+        }
         let p = palette();
         let ix = row.ix;
         let is_current = row.is_current;
@@ -385,6 +388,156 @@ impl MusicPlayer {
                     cx.new(|_| card)
                 },
             )
+    }
+
+    /// Touch-friendly single-column song row for narrow mobile screens.
+    fn render_compact_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = palette();
+        let ix = row.ix;
+        let is_current = row.is_current;
+        let is_playing_now = is_current && self.is_playing();
+        let bars_spot =
+            (is_playing_now && self.bars_can_float()).then(|| self.playing_bars.clone());
+        let is_fav = self.library_store.favorites.contains(&row.path);
+        let is_selected = self.selection.contains(&row.key);
+        let menu_here = self
+            .context_menu
+            .as_ref()
+            .is_some_and(|m| m.target == row.menu);
+
+        let subtitle = match (&row.note, row.note_last) {
+            (Some(note), false) if !row.artist.label.is_empty() => {
+                format!("{} \u{00b7} {note}", row.artist.label)
+            }
+            (Some(note), false) => note.clone(),
+            _ => row.artist.label.to_string(),
+        };
+        let trailing = if row.note_last {
+            row.note
+        } else {
+            row.duration.map(format_time)
+        };
+
+        let thumb = div()
+            .relative()
+            .flex_none()
+            .child(thumbnail(row.thumb.clone(), thumb_size()))
+            .when(is_current && self.active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(CORNER))
+                        .bg(with_alpha(0x000000, 0.55))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .map(|overlay| {
+                            if is_playing_now {
+                                overlay.child(playing_marker(row.anim_t, p.accent, bars_spot))
+                            } else {
+                                overlay.child(icon(Icon::Pause, 16., p.accent))
+                            }
+                        }),
+                )
+            });
+
+        let (menu, menu_2) = (row.menu.clone(), row.menu);
+        let more_button = div()
+            .id(("song-more", ix))
+            .size(px(scaled(38.)))
+            .flex_none()
+            .rounded(px(CORNER))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(button_hover()))
+            .child(icon(Icon::More, 18., MUTED))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_context_menu(menu.clone(), ev.position, cx);
+                }),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation());
+
+        let play = row.play;
+        div()
+            .id(("song-row", ix))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .w_full()
+            .h(px(row_height()))
+            .pl_3()
+            .pr_1p5()
+            .cursor_pointer()
+            .when(is_current, |d| {
+                d.bg(with_alpha(p.accent, PLAYING_ALPHA))
+                    .child(accent_edge(scaled(36.)))
+            })
+            .when(!is_current && menu_here, |d| d.bg(row_hover()))
+            .when(is_selected, |d| d.bg(rgb(p.tint)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    this.open_context_menu(menu_2.clone(), ev.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(thumb)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .when(is_current, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .text_color(rgb(if is_current { p.hover } else { TEXT }))
+                            .child(row.title),
+                    )
+                    .when(!subtitle.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(if row.artist.known { MUTED } else { DIM }))
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(is_fav, |d| {
+                        d.child(div().px_0p5().child(icon(Icon::HeartFilled, 14., p.accent)))
+                    })
+                    .children(trailing.map(|text| {
+                        div()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(text)
+                    }))
+                    .child(more_button),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if is_current && this.active {
+                    this.toggle_play(cx);
+                } else {
+                    play(this, cx);
+                }
+            }))
     }
 
     /// Songs are being dragged over the list they're from.

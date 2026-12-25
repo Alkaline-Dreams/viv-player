@@ -51,6 +51,9 @@ impl MusicPlayer {
 
     /// There's room for it under the playlists.
     pub(super) fn large_cover_possible(&self) -> bool {
+        if self.compact_layout() {
+            return false;
+        }
         let sidebar = self.window_height - scaled(PLAYER_BAR_HEIGHT);
         self.current.is_some() && sidebar - self.large_cover_side() >= scaled(SIDEBAR_LIST_ROOM)
     }
@@ -670,7 +673,8 @@ impl MusicPlayer {
             .justify_between()
             .gap_3()
             .px_4()
-            .py_2p5()
+            .pt_2p5()
+            .pb(px(10.) + self.window_insets.bottom)
             // The playing song's color, from under its cover outward.
             .bg(linear_gradient(
                 90.,

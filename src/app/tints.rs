@@ -236,7 +236,12 @@ impl MusicPlayer {
             }
             _ => None,
         };
-        self.tints.page = match (cover.and_then(|c| self.tints.now(&c)), &self.nav) {
+        let page_color = if self.compact_layout() {
+            cover.and_then(|c| self.tints.soon(&c, cx)).flatten()
+        } else {
+            cover.and_then(|c| self.tints.now(&c))
+        };
+        self.tints.page = match (page_color, &self.nav) {
             // Only the cover's own color, a little darker on the right.
             (Some(color), _) => {
                 let color = vivid_tint_of(color);

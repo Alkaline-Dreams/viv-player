@@ -131,7 +131,14 @@ impl MusicPlayer {
         let Some(duration) = self.duration.filter(|d| !d.is_zero()) else {
             return (self.position.as_secs(), 0, 0);
         };
-        let width = f32::from(self.seek_bounds.get().size.width);
+        let seek_w = f32::from(self.seek_bounds.get().size.width);
+        let width = if seek_w > 0. {
+            seek_w
+        } else if self.compact_layout() {
+            self.window_width
+        } else {
+            0.
+        };
         let filled = self.position.as_secs_f32() / duration.as_secs_f32() * width;
         (
             self.position.as_secs(),

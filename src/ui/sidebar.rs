@@ -35,9 +35,19 @@ fn drop_highlight(style: StyleRefinement) -> StyleRefinement {
 }
 
 impl MusicPlayer {
+    /// Narrow portrait screen (phones): replace the left sidebar with a bottom
+    /// navigation bar and a compact mini-player. Desktop windows enforce
+    /// `WINDOW_MIN_WIDTH = 840`, so desktop always uses the full sidebar.
+    pub(crate) fn compact_layout(&self) -> bool {
+        self.window_width > 0. && self.window_width < 720.
+    }
+
     /// Sidebar width at the current UI scale: the user's dragged width
     /// (stored unscaled in settings) times the window-size scale.
     pub(crate) fn sidebar_width(&self) -> f32 {
+        if self.compact_layout() {
+            return 0.;
+        }
         let base = self
             .settings
             .sidebar_width

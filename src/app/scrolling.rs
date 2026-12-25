@@ -310,6 +310,9 @@ impl MusicPlayer {
 
     /// How wide the open song table is: the page, unless that's too narrow.
     pub(crate) fn table_width(&self) -> f32 {
+        if self.compact_layout() {
+            return self.page_width();
+        }
         self.page_width().max(scaled(TABLE_MIN_WIDTH))
     }
 

@@ -280,7 +280,11 @@ impl MusicPlayer {
                 .text_color(with_alpha(TEXT, 0.85))
                 .on_click(cx.listener(|this, _, window, cx| this.open_lyrics_editor(window, cx)))
         };
-        let opacity = self.buttons_opacity();
+        let opacity = if self.compact_layout() {
+            1.
+        } else {
+            self.buttons_opacity()
+        };
         let actions = div()
             .flex()
             .items_center()
@@ -389,7 +393,7 @@ impl MusicPlayer {
             }))
             .flex()
             .flex_col()
-            .px_10();
+            .map(|d| if self.compact_layout() { d.px_5() } else { d.px_10() });
 
         match &loaded.lyrics {
             Lyrics::Synced(lines) => {

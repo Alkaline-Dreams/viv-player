@@ -41,7 +41,7 @@ impl MusicPlayer {
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let selected_count = self.selected_count();
 
-        let show_album = self.table_overhang() == 0.;
+        let show_album = !self.compact_layout() && self.table_overhang() == 0.;
         let list = uniform_list(
             "playlist",
             row_count,

@@ -141,10 +141,11 @@ impl MusicPlayer {
             );
         }
 
+        let compact = self.compact_layout();
         let figures = div()
             .flex()
             .flex_wrap()
-            .gap_x_10()
+            .map(|d| if compact { d.gap_x_6() } else { d.gap_x_10() })
             .gap_y_3()
             .child(figure(heard_label(stats.heard), "Listened"))
             .child(figure(format_number(stats.plays), "Plays"))
@@ -179,8 +180,7 @@ impl MusicPlayer {
                     .flex()
                     .flex_col()
                     .gap_8()
-                    .px_6()
-                    .py_5()
+                    .map(|d| if compact { d.px_4().py_4() } else { d.px_6().py_5() })
                     .child(figures)
                     .child(charts)
                     .child(self.render_top_lists(stats, cx)),

@@ -2,12 +2,16 @@
 
 use std::sync::atomic::Ordering as AtomicOrdering;
 
+#[cfg(not(target_os = "android"))]
+use gpui::WindowBounds;
 use gpui::{
     BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
-    MouseMoveEvent, NavigationDirection, Window, WindowBounds, canvas, div, linear_color_stop,
+    MouseMoveEvent, NavigationDirection, ObjectFit, Window, canvas, div, linear_color_stop,
     linear_gradient, prelude::*, px, relative, rgb,
 };
 
+#[cfg(not(target_os = "android"))]
+use crate::settings;
 use crate::{
     actions::{
         CloseMenu, FocusSearch, NavBack, NavForward, NextBackground, NextTrack, OpenSettings,
@@ -20,13 +24,15 @@ use crate::{
         state::{ActiveInput, NavView, SliderKind},
         tints::Tint,
     },
-    settings::{self, palette},
+    settings::palette,
     theme::{
-        BASE_REM, BG, CORNER, LINE_ALPHA, PANEL, TEXT, UI_SCALE_BITS, row_height, scaled, ui_scale,
-        ui_scale_for, with_alpha,
+        BASE_REM, BG, CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, TRACK_BG, UI_SCALE_BITS, row_height,
+        scaled, ui_scale, ui_scale_for, with_alpha,
     },
     ui::{
         albums::{ALBUM_HERO_ART, HEADER_PADDING},
+        decoded_images::art_at,
+        icons::{Icon, icon},
         page_change::Wash,
         playlist_page::PLAYLIST_HERO_ART,
         topbar::TOPBAR_HEIGHT,
@@ -95,8 +101,22 @@ impl Render for MusicPlayer {
         if self.active_input.is_some() && !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }
-        self.window_width = f32::from(window.viewport_size().width);
-        self.window_height = f32::from(window.viewport_size().height);
+        let insets = window.insets().effective();
+        #[cfg(target_os = "android")]
+        if insets != self.window_insets {
+            log::info!(
+                "window insets changed: top={:.1} right={:.1} bottom={:.1} left={:.1}",
+                f32::from(insets.top),
+                f32::from(insets.right),
+                f32::from(insets.bottom),
+                f32::from(insets.left),
+            );
+        }
+        self.window_insets = insets;
+        self.scale_factor = window.scale_factor().max(1.);
+        let viewport = window.viewport_size();
+        self.window_width = (f32::from(viewport.width) - f32::from(insets.left + insets.right)).max(1.);
+        self.window_height = (f32::from(viewport.height) - f32::from(insets.top + insets.bottom)).max(1.);
         let scale = ui_scale_for(self.window_width, self.window_height);
         if (scale - ui_scale()).abs() > 0.005 {
             let row_before = row_height();
@@ -105,31 +125,35 @@ impl Render for MusicPlayer {
             self.keep_rows_in_view(row_height() / row_before);
         }
         self.table_slide.offset = self.table_slide.offset.min(self.table_overhang());
+        #[cfg(not(target_os = "android"))]
         if self.full_view.open != self.full_view.window_is_full {
             self.full_view.window_is_full = self.full_view.open;
             window.toggle_fullscreen();
         }
-        let wb = match window.window_bounds() {
-            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => {
-                settings::SavedWindowBounds {
+        #[cfg(not(target_os = "android"))]
+        {
+            let wb = match window.window_bounds() {
+                WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => {
+                    settings::SavedWindowBounds {
+                        x: f32::from(b.origin.x),
+                        y: f32::from(b.origin.y),
+                        width: f32::from(b.size.width),
+                        height: f32::from(b.size.height),
+                        maximized: true,
+                    }
+                }
+                WindowBounds::Windowed(b) => settings::SavedWindowBounds {
                     x: f32::from(b.origin.x),
                     y: f32::from(b.origin.y),
                     width: f32::from(b.size.width),
                     height: f32::from(b.size.height),
-                    maximized: true,
-                }
+                    maximized: false,
+                },
+            };
+            // Full screen, keep the size and place to go back to.
+            if wb.width >= 640. && wb.height >= 460. && !window.is_fullscreen() {
+                self.settings.window_bounds = Some(wb);
             }
-            WindowBounds::Windowed(b) => settings::SavedWindowBounds {
-                x: f32::from(b.origin.x),
-                y: f32::from(b.origin.y),
-                width: f32::from(b.size.width),
-                height: f32::from(b.size.height),
-                maximized: false,
-            },
-        };
-        // Full screen, keep the size and place to go back to.
-        if wb.width >= 640. && wb.height >= 460. && !window.is_fullscreen() {
-            self.settings.window_bounds = Some(wb);
         }
         self.ensure_view_cache();
         self.sync_selection();
@@ -390,34 +414,48 @@ impl Render for MusicPlayer {
                 if self.full_view.open {
                     return d.child(self.render_full_view(window, cx));
                 }
-                d.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_sidebar(cx))
-                        .child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .child(self.lyrics_bg.place(self.lyrics_on_screen()))
-                                .children(
-                                    self.page_washes()
-                                        .into_iter()
-                                        .map(|(wash, opacity)| render_page_wash(wash, opacity)),
-                                )
-                                .children(leaving_page)
-                                .child(self.render_topbar(cx))
-                                .child(self.render_open_page(window, cx))
-                                .child(view_frame())
-                                .child(self.render_sidebar_edge(cx)),
-                        ),
-                )
-                .child(self.render_player_bar(cx))
+                let compact = self.compact_layout();
+                let main_area = div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.lyrics_bg.place(self.lyrics_on_screen()))
+                    .children(
+                        self.page_washes()
+                            .into_iter()
+                            .map(|(wash, opacity)| render_page_wash(wash, opacity, compact)),
+                    )
+                    .children(leaving_page)
+                    .child(self.render_topbar(cx))
+                    .child(self.render_open_page(window, cx))
+                    .when(!compact, |d| {
+                        d.child(view_frame()).child(self.render_sidebar_edge(cx))
+                    });
+                // Keep all non-fullscreen chrome strictly clear of the status bar,
+                // display cutouts, and side navbars. The bottom bar handles `insets.bottom`
+                // internally so its PANEL background extends cleanly behind the navbar.
+                let body = d
+                    .pt(insets.top)
+                    .pr(insets.right)
+                    .pl(insets.left);
+                if compact {
+                    body.child(main_area)
+                        .child(self.render_compact_player_bar(cx))
+                        .child(self.render_bottom_nav(cx))
+                } else {
+                    body.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(self.render_sidebar(cx))
+                            .child(main_area),
+                    )
+                    .child(self.render_player_bar(cx))
+                }
             })
             .when(self.external_drag_over && !self.dialog_open(), |d| {
                 d.child(
@@ -458,13 +496,29 @@ impl Render for MusicPlayer {
 ///
 /// `opacity` can't be left to the element: it would apply to the color and to
 /// what darkens it one by one, and the color would show through at the bottom.
-fn render_page_wash(wash: Wash, opacity: f32) -> Div {
-    // In enough parts that none of them shows.
-    const PARTS: u8 = 10;
+fn render_page_wash(wash: Wash, opacity: f32, compact: bool) -> Div {
     let (start, end) = wash.colors.unwrap_or_else(|| {
         let accent = Tint::accent().over(BG, 0.16);
         (accent, accent)
     });
+    if compact {
+        // Mobile GPUs are fill-rate bound: use a single clean vertical gradient
+        // instead of 60+ overlapping strips and giant blurred BoxShadow hills.
+        let height = scaled(wash.height).round();
+        return div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(height))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(with_alpha(start, opacity * 0.92), 0.),
+                linear_color_stop(with_alpha(BG, 0.), 1.),
+            ));
+    }
+    // In enough parts that none of them shows.
+    const PARTS: u8 = 10;
     // Most of the color is in the upper half, and it's nearly gone by the
     // songs.
     let darkness = |t: f32| (t * t * (3. - 2. * t)).powf(1.3) * opacity;
@@ -583,5 +637,202 @@ impl MusicPlayer {
         )
         .absolute()
         .size_0()
+    }
+
+    /// Compact touch-friendly mini-player bar used on narrow phone screens.
+    fn render_compact_player_bar(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette();
+        let track = self.current_track();
+        let playing = self.is_playing();
+        let progress = self
+            .duration
+            .filter(|d| !d.is_zero())
+            .map_or(0., |d| (self.position.as_secs_f32() / d.as_secs_f32()).clamp(0., 1.));
+        let thumb = track.and_then(|t| t.thumb.clone());
+        let title: gpui::SharedString = track
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| "Nothing playing".into());
+        let artist: gpui::SharedString = track
+            .and_then(|t| t.artist.clone())
+            .unwrap_or_default();
+
+        div()
+            .flex_none()
+            .w_full()
+            .bg(rgb(self.tints.song.over(PANEL, 0.35)))
+            .border_t_1()
+            .border_color(with_alpha(0xffffff, LINE_ALPHA))
+            .flex()
+            .flex_col()
+            // Slim playback progress hairline along the top edge.
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .bg(rgb(TRACK_BG))
+                    .child(div().h_full().w(relative(progress)).bg(rgb(p.accent))),
+            )
+            .child(
+                div()
+                    .h(px(62.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .id("compact-now-playing")
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx)))
+                            .child(
+                                div()
+                                    .size(px(44.))
+                                    .flex_none()
+                                    .rounded(px(CORNER))
+                                    .overflow_hidden()
+                                    .bg(rgb(TRACK_BG))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .map(|tile| match thumb {
+                                        Some(img) => tile.child(
+                                            art_at(img, 44.)
+                                                .size_full()
+                                                .object_fit(ObjectFit::Cover),
+                                        ),
+                                        None => tile.child(icon(Icon::Music, 20., MUTED)),
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .truncate()
+                                            .child(title),
+                                    )
+                                    .when(!artist.is_empty(), |col| {
+                                        col.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MUTED))
+                                                .truncate()
+                                                .child(artist),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("compact-play-pause")
+                            .size(px(44.))
+                            .rounded(px(CORNER))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
+                            .child(icon(
+                                if playing { Icon::Pause } else { Icon::Play },
+                                22.,
+                                TEXT,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("compact-next")
+                            .size(px(44.))
+                            .rounded(px(CORNER))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.next(cx)))
+                            .child(icon(Icon::Next, 20., TEXT)),
+                    ),
+            )
+    }
+
+    /// Touch bottom navigation bar replacing the sidebar on narrow phone screens.
+    fn render_bottom_nav(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette();
+        let tab = |id: &'static str, label: &'static str, glyph: Icon, target: NavView, active: bool| {
+            let color = if active { p.accent } else { MUTED };
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(56.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_0p5()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
+                .child(icon(glyph, 20., color))
+                .child(div().text_xs().text_color(rgb(color)).child(label))
+        };
+
+        div()
+            .flex_none()
+            .w_full()
+            .bg(rgb(PANEL))
+            .pb(self.window_insets.bottom)
+            .border_t_1()
+            .border_color(with_alpha(0xffffff, LINE_ALPHA))
+            .flex()
+            .items_center()
+            .child(tab(
+                "nav-tab-songs",
+                "Songs",
+                Icon::Music,
+                NavView::Songs,
+                self.nav == NavView::Songs,
+            ))
+            .child(tab(
+                "nav-tab-albums",
+                "Albums",
+                Icon::Disc,
+                NavView::Albums,
+                matches!(self.nav, NavView::Albums | NavView::AlbumDetail(_)),
+            ))
+            .child(tab(
+                "nav-tab-artists",
+                "Artists",
+                Icon::Users,
+                NavView::Artists,
+                matches!(self.nav, NavView::Artists | NavView::ArtistDetail(_)),
+            ))
+            .child(tab(
+                "nav-tab-library",
+                "Library",
+                Icon::Folder,
+                NavView::Library,
+                matches!(
+                    self.nav,
+                    NavView::Library
+                        | NavView::Favorites
+                        | NavView::History(_)
+                        | NavView::Stats
+                        | NavView::Playlist(_)
+                ),
+            ))
+            .child(tab(
+                "nav-tab-queue",
+                "Queue",
+                Icon::Queue,
+                NavView::Queue,
+                self.nav == NavView::Queue,
+            ))
     }
 }

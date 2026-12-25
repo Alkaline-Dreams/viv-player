@@ -183,7 +183,11 @@ impl MusicPlayer {
                     (RowKey::Queued(t.id), t.path.clone())
                 })
                 .collect(),
-            NavView::Albums | NavView::Artists | NavView::Stats | NavView::Lyrics => Vec::new(),
+            NavView::Albums
+            | NavView::Artists
+            | NavView::Library
+            | NavView::Stats
+            | NavView::Lyrics => Vec::new(),
         }
     }
 
@@ -196,7 +200,11 @@ impl MusicPlayer {
         }
         let selected = |key: RowKey| self.selection.contains(&key);
         match &self.nav {
-            NavView::Albums | NavView::Artists | NavView::Stats | NavView::Lyrics => 0,
+            NavView::Albums
+            | NavView::Artists
+            | NavView::Library
+            | NavView::Stats
+            | NavView::Lyrics => 0,
             // Songs leave the queue when they end.
             NavView::Queue => {
                 let queued = self.tracks.iter();

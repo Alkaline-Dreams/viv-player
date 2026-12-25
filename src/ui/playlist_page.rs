@@ -228,7 +228,12 @@ impl MusicPlayer {
             .custom_cover()
             .and_then(|cover| self.custom_covers.get(&cover).cloned());
 
-        let cover_px = scaled(self.header_cover(PLAYLIST_HERO_ART, 0.));
+        let compact = self.compact_layout();
+        let cover_px = scaled(if compact {
+            148.
+        } else {
+            self.header_cover(PLAYLIST_HERO_ART, 0.)
+        });
         let cover_tile = div()
             .id("pl-hero-icon-tile")
             .group("pl-cover")
@@ -260,7 +265,7 @@ impl MusicPlayer {
                         custom_img,
                         cover_px,
                     ))
-                    .child(edit_badge("pl-cover", picking_cover)),
+                    .child(edit_badge("pl-cover", picking_cover, compact)),
             );
 
         let cover_picker_panel =
@@ -270,8 +275,7 @@ impl MusicPlayer {
             .id("pl-hero")
             .flex()
             .flex_col()
-            .px_6()
-            .py_5()
+            .map(|d| if compact { d.px_4().py_4() } else { d.px_6().py_5() })
             // The cover picker can be taller than a small window.
             .when(picking_cover, |d| {
                 d.min_h_0()
@@ -286,13 +290,23 @@ impl MusicPlayer {
                 div()
                     .flex_none()
                     .flex()
-                    .items_end()
-                    .gap_5()
+                    .map(|d| {
+                        if compact {
+                            d.flex_col().items_center().gap_3()
+                        } else {
+                            d.items_end().gap_5()
+                        }
+                    })
                     .child(cover_tile)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .map(|d| {
+                                if compact {
+                                    d.w_full().items_center().text_center()
+                                } else {
+                                    d.flex_1().min_w_0()
+                                }
+                            })
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -300,14 +314,15 @@ impl MusicPlayer {
                                 // Editing: an input box in place of the title.
                                 Some(edit) => div()
                                     .id("pl-title-edit")
-                                    .ml(px(-10.))
+                                    .when(!compact, |d| d.ml(px(-10.)))
+                                    .when(compact, gpui::Styled::w_full)
                                     .px(px(8.))
                                     .py_0p5()
                                     .rounded(px(CORNER))
                                     .bg(rgb(BUTTON))
                                     .border_2()
                                     .border_color(Hsla::from(rgb(p.accent)))
-                                    .text_3xl()
+                                    .map(|d| if compact { d.text_2xl() } else { d.text_3xl() })
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .cursor_text()
                                     // Clicks inside keep editing (the window's
@@ -323,7 +338,7 @@ impl MusicPlayer {
                                         edit,
                                         self.rename_layout.clone(),
                                         p.accent,
-                                        scaled(46.),
+                                        scaled(if compact { 38. } else { 46. }),
                                         true,
                                     ))
                                     .into_any_element(),
@@ -331,14 +346,13 @@ impl MusicPlayer {
                                 None => div()
                                     .id("pl-title")
                                     .group("pl-title")
-                                    .self_start()
+                                    .when(!compact, |d| d.self_start().ml(px(-10.)))
                                     .max_w_full()
-                                    .ml(px(-10.))
                                     .px(px(8.))
                                     .py_0p5()
                                     .flex()
                                     .items_center()
-                                    .gap_3()
+                                    .gap_2()
                                     .rounded(px(CORNER))
                                     .border_2()
                                     .border_color(gpui::transparent_black())
@@ -348,16 +362,22 @@ impl MusicPlayer {
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .text_3xl()
+                                            .map(|d| {
+                                                if compact { d.text_2xl() } else { d.text_3xl() }
+                                            })
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .child(title_str),
                                     )
                                     .child(
                                         div()
                                             .flex_none()
-                                            .opacity(0.)
+                                            .opacity(if compact { 0.6 } else { 0. })
                                             .group_hover("pl-title", |s| s.opacity(1.))
-                                            .child(icon(Icon::Edit, 20., MUTED)),
+                                            .child(icon(
+                                                Icon::Edit,
+                                                if compact { 16. } else { 20. },
+                                                MUTED,
+                                            )),
                                     )
                                     .tooltip(|_, cx| {
                                         cx.new(|_| TextTooltip("Click to rename".into())).into()
@@ -379,6 +399,7 @@ impl MusicPlayer {
                                         .pt_3()
                                         .flex()
                                         .flex_wrap()
+                                        .when(compact, gpui::Styled::justify_center)
                                         .gap_2()
                                         .child(
                                             action_btn("pl-play", Some(Icon::Play), "Play", true)

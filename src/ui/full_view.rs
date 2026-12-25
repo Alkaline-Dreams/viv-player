@@ -2,12 +2,15 @@
 //! background drawn at the screen's own resolution.
 
 use gpui::{
-    AnyElement, App, Context, Div, Hsla, SharedString, Stateful, Window, div, prelude::*, px,
-    relative, rgb,
+    AnyElement, App, Context, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful,
+    Window, div, prelude::*, px, relative, rgb,
 };
 
 use crate::{
-    app::{MusicPlayer, state::Track},
+    app::{
+        MusicPlayer,
+        state::{ContextTarget, NavView, Track},
+    },
     audio::playback::Repeat,
     settings::palette,
     tags::metadata::LARGE_COVER_PX,
@@ -22,7 +25,11 @@ use crate::{
 
 impl MusicPlayer {
     pub(crate) fn render_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.compact_layout() {
+            return self.render_compact_full_view(window, cx);
+        }
         let pointer = self.buttons_opacity();
+        let insets = self.window_insets;
         div()
             .relative()
             .size_full()
@@ -30,7 +37,19 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .child(self.lyrics_bg.place(true))
-            .child(self.render_full_content(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pt(insets.top)
+                    .pr(insets.right)
+                    .pb(insets.bottom)
+                    .pl(insets.left)
+                    .flex()
+                    .flex_col()
+                    .child(self.render_full_content(window, cx)),
+            )
             .when(pointer > 0., |d| {
                 d.child(
                     glass_button(
@@ -40,8 +59,8 @@ impl MusicPlayer {
                         with_alpha(TEXT, 0.9),
                     )
                     .absolute()
-                    .top_5()
-                    .right_5()
+                    .top(px(20.) + insets.top)
+                    .right(px(20.) + insets.right)
                     .opacity(pointer)
                     .tooltip(|_, cx| {
                         cx.new(|_| TextTooltip("Leave full screen (Esc)".into()))
@@ -50,6 +69,303 @@ impl MusicPlayer {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
                 )
             })
+    }
+
+    /// Touch-first portrait Now Playing screen for mobile phones.
+    fn render_compact_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let insets = self.window_insets;
+        let p = palette();
+        let current = self.current_track();
+        let is_fav = current.is_some_and(|t| self.library_store.favorites.contains(&t.path));
+        let more_path = current.map(|t| t.path.clone());
+        let header_label: SharedString = current
+            .and_then(|t| t.album.clone())
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| "Now Playing".into());
+
+        let top_bar = div()
+            .flex_none()
+            .h(px(52.))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                glass_button(
+                    "leave-full-view",
+                    Icon::ChevronLeft,
+                    40.,
+                    with_alpha(TEXT, 0.95),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_center()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(with_alpha(TEXT, 0.72))
+                    .child(header_label),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .when(current.is_some(), |d| {
+                        d.child(
+                            glass_button(
+                                "full-fav",
+                                if is_fav {
+                                    Icon::HeartFilled
+                                } else {
+                                    Icon::Heart
+                                },
+                                38.,
+                                if is_fav {
+                                    rgb(p.accent).into()
+                                } else {
+                                    with_alpha(TEXT, 0.85)
+                                },
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx)),
+                            ),
+                        )
+                        .child(
+                            glass_button("full-info", Icon::Info, 38., with_alpha(TEXT, 0.85))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toggle_track_info_current(cx);
+                                })),
+                        )
+                        .when_some(more_path, |d, path| {
+                            d.child(
+                                glass_button(
+                                    "full-more",
+                                    Icon::More,
+                                    38.,
+                                    with_alpha(TEXT, 0.85),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_context_menu(
+                                            ContextTarget::Playing(path.clone()),
+                                            ev.position,
+                                            cx,
+                                        );
+                                    }),
+                                )
+                                .on_click(|_, _, cx| cx.stop_propagation()),
+                            )
+                        })
+                    }),
+            );
+
+        let body: AnyElement = match (current, &self.shown_song) {
+            (None, _) => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(with_alpha(TEXT, 0.85))
+                .child("Nothing playing")
+                .into_any_element(),
+            (Some(_), None) => div().flex_1().into_any_element(),
+            (Some(current), Some(shown)) => {
+                let track = &shown.track;
+                let lyrics = self
+                    .meta
+                    .as_ref()
+                    .filter(|_| track.id == current.id)
+                    .and_then(|meta| meta.lyrics.as_ref());
+                let (w, h) = (self.window_width.max(1.), self.window_height.max(1.));
+                let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
+                let player_w = (w - 40.).max(240.);
+
+                if let Some(loaded) = lyrics {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_5()
+                                .pt_1()
+                                .pb_2()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(cover_square(shown, 56.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_base()
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(with_alpha(TEXT, 1.))
+                                                .child(track.title.clone()),
+                                        )
+                                        .children(track.artist.clone().map(|artist| {
+                                            div()
+                                                .truncate()
+                                                .text_sm()
+                                                .text_color(with_alpha(TEXT, 0.8))
+                                                .child(artist)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .child(self.render_lyric_lines(loaded, 0.82, cx)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_5()
+                                .pt_2()
+                                .pb_3()
+                                .child(self.render_full_player(player_w, cx)),
+                        )
+                        .into_any_element()
+                } else {
+                    let side = (w - 48.)
+                        .min((h - 330.).max(160.))
+                        .min(max_side)
+                        .floor();
+                    let pill_btn = |id: &'static str, glyph: Icon, label: &'static str| {
+                        div()
+                            .id(id)
+                            .h(px(36.))
+                            .px_3p5()
+                            .rounded(px(CORNER))
+                            .bg(with_alpha(0xffffff, 0.10))
+                            .hover(|s| s.bg(with_alpha(0xffffff, 0.18)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(with_alpha(TEXT, 0.9))
+                            .child(icon_tinted(glyph, 16., with_alpha(TEXT, 0.9)))
+                            .child(label)
+                    };
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .px_6()
+                        .pt_2()
+                        .pb_4()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(cover_square(shown, side)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .line_clamp(2)
+                                        .text_color(with_alpha(TEXT, 1.))
+                                        .child(track.title.clone()),
+                                )
+                                .children(track.artist.clone().map(|artist| {
+                                    div()
+                                        .truncate()
+                                        .text_sm()
+                                        .text_color(with_alpha(TEXT, 0.85))
+                                        .child(artist)
+                                }))
+                                .children(track.album.clone().map(|album| {
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(with_alpha(TEXT, 0.65))
+                                        .child(album)
+                                })),
+                        )
+                        .child(self.render_full_player((w - 48.).max(240.), cx))
+                        .child(
+                            div()
+                                .flex_none()
+                                .pt_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap_3()
+                                .child(pill_btn("full-open-lyrics", Icon::Lyrics, "Lyrics").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_full_view(cx);
+                                        this.navigate(NavView::Lyrics, cx);
+                                    }),
+                                ))
+                                .child(pill_btn("full-open-queue", Icon::Queue, "Queue").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_full_view(cx);
+                                        this.navigate(NavView::Queue, cx);
+                                    }),
+                                )),
+                        )
+                        .into_any_element()
+                }
+            }
+        };
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(self.lyrics_bg.place(true))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pt(insets.top)
+                    .pr(insets.right)
+                    .pb(insets.bottom)
+                    .pl(insets.left)
+                    .flex()
+                    .flex_col()
+                    .child(top_bar)
+                    .child(body),
+            )
     }
 
     fn render_full_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -75,8 +391,7 @@ impl MusicPlayer {
             .filter(|_| track.id == current.id)
             .and_then(|meta| meta.lyrics.as_ref());
 
-        let screen = window.viewport_size();
-        let (w, h) = (f32::from(screen.width), f32::from(screen.height));
+        let (w, h) = (self.window_width.max(1.), self.window_height.max(1.));
         let tall = h > w * STACK_NAMES_AT;
         let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
         let margin = (w.min(h) * 0.07).round();

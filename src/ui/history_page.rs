@@ -16,11 +16,13 @@ impl MusicPlayer {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }
+        let compact = self.compact_layout();
         let tabs = div()
             .flex_none()
             .flex()
-            .gap_1()
-            .px_4()
+            .flex_wrap()
+            .gap_1p5()
+            .map(|d| if compact { d.px_3() } else { d.px_4() })
             .py_2()
             .border_b_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))

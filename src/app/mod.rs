@@ -192,9 +192,13 @@ pub(crate) struct MusicPlayer {
     pub(crate) crop_editor: Option<CropEditor>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
-    /// Size of the window's content, as of the last frame.
+    /// Size of the window's usable safe content area, as of the last frame.
     pub(crate) window_width: f32,
     pub(crate) window_height: f32,
+    /// Display pixel density (physical pixels per logical pixel).
+    pub(crate) scale_factor: f32,
+    /// System UI and keyboard insets (status bar, display cutouts, Android navbar, IME).
+    pub(crate) window_insets: gpui::Edges<Pixels>,
     pub(crate) table_slide: TableSlide,
     pub(crate) tints: tints::Tints,
     /// When the playing song's cover began to move to the sidebar or back.
@@ -471,6 +475,8 @@ impl MusicPlayer {
             scrollbar_grab: 0.,
             window_width: 0.,
             window_height: 0.,
+            scale_factor: 1.,
+            window_insets: gpui::Edges::default(),
             tints: tints::Tints::default(),
             cover_slide: None,
             table_slide: TableSlide::default(),

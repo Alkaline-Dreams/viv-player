@@ -307,6 +307,8 @@ pub(crate) enum NavView {
     AlbumDetail(AlbumKey),
     Artists,
     ArtistDetail(String),
+    /// Mobile hub for Playlists, Favorites, History, Stats, and library actions.
+    Library,
     Favorites,
     History(HistoryList),
     Stats,

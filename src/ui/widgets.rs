@@ -589,6 +589,9 @@ impl MusicPlayer {
         target: ScrollTarget,
         cx: &mut Context<Self>,
     ) -> Div {
+        if self.compact_layout() {
+            return div().relative().min_h_0().flex().flex_col().child(list);
+        }
         let p = palette();
         let geom = self.scrollbar_geom(target);
         // A list that was just opened hasn't been laid out yet, so where the

@@ -50,7 +50,19 @@ impl Way {
 
     /// From `from` to `to`, which is where `back` leads or not. None if it's
     /// about the same page.
-    fn between(from: &NavView, to: &NavView, back: bool) -> Option<Self> {
+    fn between(from: &NavView, to: &NavView, back: bool, compact: bool) -> Option<Self> {
+        if compact {
+            let side = |dir: f32| Self::new((20. * dir, 0.), 190, 140);
+            let (was, is) = (mobile_tab(from), mobile_tab(to));
+            return Some(match to {
+                NavView::Lyrics => Self::new((0., 0.), 0, 160),
+                _ if *from == NavView::Lyrics => Self::new((0., 0.), 0, 120),
+                _ if mobile_subpage(to) => side(if back { -1. } else { 1. }),
+                _ if mobile_subpage(from) && (back || was == is) => side(-1.),
+                _ if was == is => return None,
+                _ => side(if is > was { 1. } else { -1. }),
+            });
+        }
         let beside = |side: f32| Self::new((32. * side, 0.), 260, 180);
         let (was, is) = (place(from), place(to));
         Some(match to {
@@ -64,6 +76,34 @@ impl Way {
             _ => Self::new((0., if is > was { 24. } else { -24. }), 260, 180),
         })
     }
+}
+
+/// Bottom-tab index on mobile, so tab switches slide horizontally.
+fn mobile_tab(page: &NavView) -> usize {
+    match page {
+        NavView::Songs | NavView::Lyrics => 0,
+        NavView::Albums | NavView::AlbumDetail(_) => 1,
+        NavView::Artists | NavView::ArtistDetail(_) => 2,
+        NavView::Library
+        | NavView::Favorites
+        | NavView::History(_)
+        | NavView::Stats
+        | NavView::Playlist(_) => 3,
+        NavView::Queue => 4,
+    }
+}
+
+/// Pages pushed inside a mobile tab rather than switching top-level tabs.
+fn mobile_subpage(page: &NavView) -> bool {
+    matches!(
+        page,
+        NavView::AlbumDetail(_)
+            | NavView::ArtistDetail(_)
+            | NavView::Favorites
+            | NavView::History(_)
+            | NavView::Stats
+            | NavView::Playlist(_)
+    )
 }
 
 /// These pages come in over the others, and go away again.
@@ -87,10 +127,11 @@ fn place(page: &NavView) -> usize {
         NavView::Songs | NavView::Lyrics | NavView::Queue => 0,
         NavView::Albums | NavView::AlbumDetail(_) => 1,
         NavView::Artists | NavView::ArtistDetail(_) => 2,
-        NavView::Favorites => 3,
-        NavView::History(_) => 4,
-        NavView::Stats => 5,
-        NavView::Playlist(ix) => 6 + ix,
+        NavView::Library => 3,
+        NavView::Favorites => 4,
+        NavView::History(_) => 5,
+        NavView::Stats => 6,
+        NavView::Playlist(ix) => 7 + ix,
     }
 }
 
@@ -138,7 +179,7 @@ fn left_to_go(since: Duration, time: Duration) -> f32 {
     if since >= time {
         return 0.;
     }
-    (1. - part(since, time)).powi(4)
+    (1. - part(since, time)).powi(3)
 }
 
 /// These have the same buttons above them.
@@ -159,14 +200,16 @@ impl MusicPlayer {
         if self.full_view.window_is_full {
             return;
         }
-        let Some(way) = Way::between(&self.nav, to, back) else {
+        let Some(way) = Way::between(&self.nav, to, back, self.compact_layout()) else {
             return;
         };
+        let compact = self.compact_layout();
+        let kept = self.keep_page();
         self.page_change = Some(PageChange {
             wash: self.page_wash(),
             visible,
             from: self.nav.clone(),
-            kept: Some(self.keep_page()),
+            kept: (!compact).then_some(kept),
             way,
             since: Instant::now(),
         });
@@ -248,9 +291,16 @@ impl MusicPlayer {
 
     /// How visible the open page is.
     pub(crate) fn page_opacity(&self) -> f32 {
-        self.page_change
-            .as_ref()
-            .map_or(1., |change| part(change.since.elapsed(), change.way.fading))
+        self.page_change.as_ref().map_or(1., |change| {
+            let t = part(change.since.elapsed(), change.way.fading);
+            if self.compact_layout() {
+                // Without the leaving page underneath, start partially visible so
+                // there is no dark flash while halving per-frame layout work.
+                0.35 + 0.65 * (1. - (1. - t).powi(2))
+            } else {
+                t
+            }
+        })
     }
 
     /// How visible the buttons above the open page are. They stay if the page
@@ -264,6 +314,9 @@ impl MusicPlayer {
 
     /// How visible the page that was just left is.
     fn leaving_page_opacity(&self) -> f32 {
+        if self.compact_layout() {
+            return 0.;
+        }
         self.page_change.as_ref().map_or(0., |change| {
             // Mostly gone by the time there's something to read on the next.
             change.visible * (1. - part(change.since.elapsed(), LEAVE)).powi(2)
@@ -357,13 +410,12 @@ impl MusicPlayer {
         if self.page_change.is_none() && !has_cover {
             return page;
         }
+        let dpr = self.scale_factor.max(1.);
+        let snap = |v: f32| (v * dpr).round() / dpr;
         let (across, down) = self.page_change.as_ref().map_or((0., 0.), |change| {
             let left = left_to_go(change.since.elapsed(), change.way.moving);
             let (across, down) = change.way.from;
-            (
-                (scaled(across) * left).round(),
-                (scaled(down) * left).round(),
-            )
+            (snap(scaled(across) * left), snap(scaled(down) * left))
         });
         let bar = px(scaled(TOPBAR_HEIGHT));
         div()
@@ -405,14 +457,15 @@ mod tests {
         let at = |ms| left_to_go(Duration::from_millis(ms), time);
         assert_eq!((at(0), at(320), at(5000)), (1., 0., 0.));
         // Most of the way is in the first half.
-        assert!(at(160) < 0.1);
+        assert!(at(160) < 0.15);
         assert_eq!(left_to_go(Duration::ZERO, Duration::ZERO), 0.);
         assert_eq!(part(Duration::from_secs(9), time), 1.);
     }
 
     #[test]
     fn pages_come_from_where_they_are() {
-        let from = |a: &NavView, b: &NavView, back| Way::between(a, b, back).map(|way| way.from);
+        let from =
+            |a: &NavView, b: &NavView, back| Way::between(a, b, back, false).map(|way| way.from);
         let (songs, albums, stats) = (NavView::Songs, NavView::Albums, NavView::Stats);
         let artist = NavView::ArtistDetail("a".into());
         let [first, second] = [NavView::Playlist(0), NavView::Playlist(1)];
