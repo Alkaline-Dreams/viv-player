@@ -17,9 +17,11 @@
 
 use std::time::Duration;
 
+#[cfg(windows)]
+use gpui::{ShaderTextRun, WrapBoundary};
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, ShaderTextRun, SharedString, TextAlign, TextRun,
-    TextStyle, Window, WrapBoundary, WrappedLine, point, px, size,
+    App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, TextStyle, Window,
+    WrappedLine, point, px, size,
 };
 
 pub use super::wipe::Swept;
@@ -415,61 +417,69 @@ pub fn paint_swept(
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) -> Option<Swept> {
-    let line_height = style.line_height_in_pixels(window.rem_size());
-    let line = shape(text, style, lit, bounds.size.width, window)?;
-    let layout = &line.unwrapped_layout;
-    let total = f32::from(layout.width);
-    let path = sweep.path(total, |at| f32::from(layout.x_for_index(at)));
-
-    let scale = window.scale_factor();
-    let lift = f32::from(layout.font_size) * LIFT * scale * raise;
-    let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
-    let swept = Swept::new(path, sweep, (unlit, lit), lift, scale);
-
-    let glyphs: Vec<_> = layout
-        .runs
-        .iter()
-        .enumerate()
-        .flat_map(|(run_ix, run)| {
-            let glyphs = run.glyphs.iter().enumerate();
-            glyphs.map(move |(glyph_ix, glyph)| (run_ix, glyph_ix, run.font_id, glyph))
-        })
-        .collect();
-    let mut wraps = line.wrap_boundaries.iter().peekable();
-    let mut row = 0;
-    let mut row_start = px(0.);
-    let mut letters = Vec::with_capacity(glyphs.len());
-    for (i, &(run_ix, glyph_ix, font_id, glyph)) in glyphs.iter().enumerate() {
-        let starts_row = |b: &&WrapBoundary| b.run_ix == run_ix && b.glyph_ix == glyph_ix;
-        if wraps.next_if(starts_row).is_some() {
-            row += 1;
-            row_start = glyph.position.x;
-        }
-        let opacity = fade.row_opacity(bounds.top(), line_height, row);
-        if opacity <= 0. {
-            continue;
-        }
-        let start = f32::from(glyph.position.x);
-        let end = glyphs
-            .get(i + 1)
-            .map_or(total, |(.., next)| f32::from(next.position.x))
-            .max(start);
-        letters.push(ShaderTextRun {
-            origin: point(
-                bounds.left() + glyph.position.x - row_start,
-                bounds.top() + line_height * row as f32 + baseline + glyph.position.y,
-            ),
-            font_id,
-            glyph_id: glyph.id,
-            font_size: layout.font_size,
-            is_emoji: glyph.is_emoji,
-            data: swept.letter(start, end, f32::from(row_start - bounds.left()), opacity),
-        });
+    #[cfg(not(windows))]
+    {
+        let _ = (text, style, sweep, raise, unlit, lit, fade, bounds, window);
+        None
     }
-    // With room for letters that lean out of their space or go up.
-    let area = bounds.dilate(line_height);
-    window.paint_shader_text(area, swept.text(), letters).ok()?;
-    Some(swept)
+    #[cfg(windows)]
+    {
+        let line_height = style.line_height_in_pixels(window.rem_size());
+        let line = shape(text, style, lit, bounds.size.width, window)?;
+        let layout = &line.unwrapped_layout;
+        let total = f32::from(layout.width);
+        let path = sweep.path(total, |at| f32::from(layout.x_for_index(at)));
+
+        let scale = window.scale_factor();
+        let lift = f32::from(layout.font_size) * LIFT * scale * raise;
+        let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+        let swept = Swept::new(path, sweep, (unlit, lit), lift, scale);
+
+        let glyphs: Vec<_> = layout
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(|(run_ix, run)| {
+                let glyphs = run.glyphs.iter().enumerate();
+                glyphs.map(move |(glyph_ix, glyph)| (run_ix, glyph_ix, run.font_id, glyph))
+            })
+            .collect();
+        let mut wraps = line.wrap_boundaries.iter().peekable();
+        let mut row = 0;
+        let mut row_start = px(0.);
+        let mut letters = Vec::with_capacity(glyphs.len());
+        for (i, &(run_ix, glyph_ix, font_id, glyph)) in glyphs.iter().enumerate() {
+            let starts_row = |b: &&WrapBoundary| b.run_ix == run_ix && b.glyph_ix == glyph_ix;
+            if wraps.next_if(starts_row).is_some() {
+                row += 1;
+                row_start = glyph.position.x;
+            }
+            let opacity = fade.row_opacity(bounds.top(), line_height, row);
+            if opacity <= 0. {
+                continue;
+            }
+            let start = f32::from(glyph.position.x);
+            let end = glyphs
+                .get(i + 1)
+                .map_or(total, |(.., next)| f32::from(next.position.x))
+                .max(start);
+            letters.push(ShaderTextRun {
+                origin: point(
+                    bounds.left() + glyph.position.x - row_start,
+                    bounds.top() + line_height * row as f32 + baseline + glyph.position.y,
+                ),
+                font_id,
+                glyph_id: glyph.id,
+                font_size: layout.font_size,
+                is_emoji: glyph.is_emoji,
+                data: swept.letter(start, end, f32::from(row_start - bounds.left()), opacity),
+            });
+        }
+        // With room for letters that lean out of their space or go up.
+        let area = bounds.dilate(line_height);
+        window.paint_shader_text(area, swept.text(), letters).ok()?;
+        Some(swept)
+    }
 }
 
 #[cfg(test)]

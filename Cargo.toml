@@ -2,15 +2,23 @@
 name = "viv-player"
 version = "0.3.0"
 edition = "2024"
-description = "V.IV Player: a music player for Windows built with GPUI and rodio"
+description = "V.IV Player: a music player built with GPUI and rodio"
 license = "MIT"
 repository = "https://github.com/Alkaline-Dreams/viv-player"
+
+[lib]
+name = "viv_player_lib"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "viv-player"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
 ebur128 = "0.1.11" # measures how loud songs are
 gpui = "0.3.0"
-gpui_platform = "0.3.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 lofty = "0.26.0"
 rodio = { version = "0.23.0", features = ["symphonia-alac"] }
@@ -18,6 +26,29 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"
 serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
 serde_json = "1.0.157"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+gpui_platform = "0.3.0"
+
+[target.'cfg(not(windows))'.dependencies]
+# Cross-platform HTTPS client for LRCLIB online lyrics (WinHTTP is used on Windows).
+# Uses `ring` rather than `aws-lc-sys` so Android NDK cross-compilation from Windows
+# needs no CMake/NASM toolchain.
+ureq = { version = "3", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d4262a4d2b5cb75faf609b9e325e4df08f78c4", default-features = false, features = [
+    "clipboard",
+    "file_selector",
+    "media_session",
+    "path_provider",
+    "permission_handler",
+    "url_launcher",
+] }
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+log = "0.4"
 
 # Media keys and the media flyout. Same versions GPUI already uses.
 [target.'cfg(windows)'.dependencies]
@@ -91,21 +122,21 @@ codegen-units = 1
 # GPUI 0.3.0 with one addition: it can run shaders of ours, for the lyrics
 # and their background. All of its crates have to come from the same place.
 [patch.crates-io]
-gpui = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui-macros = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_derive_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_http_client = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_apple = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_ios = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_linux = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_macos = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_web = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_platform_windows = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_renderer_d3d11 = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_renderer_wgpu = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_scheduler = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_shared_string = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_sum_tree = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
-gpui_util = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "ec3132f4422c27fc6dc9464cac595a2f249237ca" }
+gpui = { path = "../gpui-viv/crates/gpui" }
+gpui-macros = { path = "../gpui-viv/crates/gpui_macros" }
+gpui_derive_refineable = { path = "../gpui-viv/crates/refineable/derive_refineable" }
+gpui_http_client = { path = "../gpui-viv/crates/http_client" }
+gpui_platform = { path = "../gpui-viv/crates/gpui_platform" }
+gpui_platform_apple = { path = "../gpui-viv/crates/gpui_platform_apple" }
+gpui_platform_ios = { path = "../gpui-viv/crates/gpui_platform_ios" }
+gpui_platform_linux = { path = "../gpui-viv/crates/gpui_platform_linux" }
+gpui_platform_macos = { path = "../gpui-viv/crates/gpui_platform_macos" }
+gpui_platform_web = { path = "../gpui-viv/crates/gpui_platform_web" }
+gpui_platform_windows = { path = "../gpui-viv/crates/gpui_platform_windows" }
+gpui_refineable = { path = "../gpui-viv/crates/refineable" }
+gpui_renderer_d3d11 = { path = "../gpui-viv/crates/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "../gpui-viv/crates/gpui_renderer_wgpu" }
+gpui_scheduler = { path = "../gpui-viv/crates/gpui_scheduler" }
+gpui_shared_string = { path = "../gpui-viv/crates/gpui_shared_string" }
+gpui_sum_tree = { path = "../gpui-viv/crates/sum_tree" }
+gpui_util = { path = "../gpui-viv/crates/gpui_util" }

@@ -5,23 +5,21 @@
 //! new numbers for the shaders in scrolling_title.hlsl, and nothing is laid out
 //! or painted again.
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, rc::Rc, time::Instant};
+#[cfg(windows)]
+use std::time::Duration;
 
-use gpui::{
-    AnyElement, Bounds, FontWeight, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun,
-    SharedString, TextRun, TextStyle, Window, canvas, div, prelude::*, px, relative,
-};
+#[cfg(windows)]
+use gpui::{Bounds, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun, TextRun, canvas};
+use gpui::{AnyElement, FontWeight, SharedString, TextStyle, Window, div, prelude::*, px, relative};
 
 use crate::{
     theme::{TEXT, with_alpha},
     ui::lyrics_view::NAME_LINE_HEIGHT,
 };
 
-/// scrolling_title.hlsl, compiled along with the app by build.rs.
+/// scrolling_title.hlsl, compiled along with the app by build.rs (Windows D3D11).
+#[cfg(windows)]
 const PROGRAM: ShaderTextProgram = ShaderTextProgram {
     vertex: include_bytes!(concat!(env!("OUT_DIR"), "/title_vertex.cso")),
     pixel: include_bytes!(concat!(env!("OUT_DIR"), "/title_pixel.cso")),
@@ -59,6 +57,7 @@ fn shift_at(seconds: f32, length: f32, speed: f32) -> f32 {
 
 /// What the shaders are told for each frame. Matches `Params` in
 /// scrolling_title.hlsl.
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct Params {
@@ -69,6 +68,7 @@ struct Params {
     unused: [f32; 3],
 }
 
+#[cfg(windows)]
 impl Params {
     fn as_bytes(&self) -> &[u8] {
         // Shaders take whole rows of four numbers, so there are no gaps.
@@ -79,6 +79,7 @@ impl Params {
 }
 
 /// A row that has been painted, and can be scrolled. In pixels of the window.
+#[cfg(windows)]
 struct Painted {
     text: ShaderText,
     params: Params,
@@ -88,6 +89,7 @@ struct Painted {
     fade: f32,
 }
 
+#[cfg(windows)]
 impl Painted {
     fn new(color: Rgba, view: [f32; 2], length: f32, font_size: f32) -> Self {
         let params = Params {
@@ -125,10 +127,13 @@ impl Painted {
 
 /// The scrolling row, if there is one.
 pub(crate) struct TitleScroll {
+    #[cfg(windows)]
     text: SharedString,
     /// When it first came to rest.
+    #[cfg(windows)]
     since: Instant,
     /// Once it's painted.
+    #[cfg(windows)]
     painted: Option<Painted>,
 }
 
@@ -137,8 +142,11 @@ pub(crate) type SharedTitle = Rc<RefCell<TitleScroll>>;
 impl Default for TitleScroll {
     fn default() -> Self {
         Self {
+            #[cfg(windows)]
             text: SharedString::default(),
+            #[cfg(windows)]
             since: Instant::now(),
+            #[cfg(windows)]
             painted: None,
         }
     }
@@ -147,33 +155,50 @@ impl Default for TitleScroll {
 impl TitleScroll {
     /// The player is about to be drawn, with the title or without.
     pub(crate) fn redrawing(&mut self, shown: bool) {
-        self.painted = None;
-        if !shown {
-            // It starts over when it's back.
-            self.text = SharedString::default();
+        #[cfg(windows)]
+        {
+            self.painted = None;
+            if !shown {
+                // It starts over when it's back.
+                self.text = SharedString::default();
+            }
         }
+        #[cfg(not(windows))]
+        let _ = shown;
     }
 
     /// It doesn't look as it should by now. While the music is paused, it stays
     /// at rest once it is.
     pub(crate) fn due(&mut self, now: Instant, playing: bool) -> bool {
-        let Some(painted) = &self.painted else {
-            return false;
-        };
-        let shift = painted.shift(now.saturating_duration_since(self.since));
-        if shift == 0. && !playing {
-            self.since = now;
+        #[cfg(windows)]
+        {
+            let Some(painted) = &self.painted else {
+                return false;
+            };
+            let shift = painted.shift(now.saturating_duration_since(self.since));
+            if shift == 0. && !playing {
+                self.since = now;
+            }
+            shift != painted.params.shift
         }
-        shift != painted.params.shift
+        #[cfg(not(windows))]
+        {
+            let _ = (now, playing);
+            false
+        }
     }
 
     /// Scroll it to where it should be, without drawing anything again.
     pub(crate) fn step(&mut self, now: Instant) {
+        #[cfg(windows)]
         if let Some(painted) = &mut self.painted {
             painted.scroll_to(painted.shift(now.saturating_duration_since(self.since)));
         }
+        #[cfg(not(windows))]
+        let _ = now;
     }
 
+    #[cfg(windows)]
     fn paint(
         &mut self,
         text: &SharedString,
@@ -230,6 +255,7 @@ impl TitleScroll {
 
 /// Where the second row of `title` starts, if it needs more than two in this
 /// width.
+#[cfg(windows)]
 fn second_row(
     title: &SharedString,
     style: &TextStyle,
@@ -272,40 +298,49 @@ pub(crate) fn two_row_title(
         .line_height(relative(NAME_LINE_HEIGHT))
         .font_weight(FontWeight::BOLD)
         .text_color(style.color);
-    let Some(second) = second_row(title, &style, px(width), window) else {
-        return text.line_clamp(2).child(title.clone()).into_any_element();
-    };
-    let (first, rest) = title.split_at(second);
-    let rest = SharedString::from(rest.trim().to_string());
-    let line_height = style.line_height_in_pixels(window.rem_size());
-    let scroll = scroll.clone();
-    text.flex()
-        .flex_col()
-        .child(
-            div()
-                .whitespace_nowrap()
-                .child(SharedString::from(first.trim_end().to_string())),
-        )
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, (), window, _| {
-                    scroll.borrow_mut().paint(&rest, &style, bounds, window);
-                },
+    #[cfg(not(windows))]
+    {
+        let _ = (width, scroll);
+        return text
+            .line_clamp(2)
+            .text_ellipsis()
+            .child(title.clone())
+            .into_any_element();
+    }
+    #[cfg(windows)]
+    {
+        let Some(second) = second_row(title, &style, px(width), window) else {
+            return text.line_clamp(2).child(title.clone()).into_any_element();
+        };
+        let (first, rest) = title.split_at(second);
+        let rest = SharedString::from(rest.trim().to_string());
+        let line_height = style.line_height_in_pixels(window.rem_size());
+        let scroll = scroll.clone();
+        text.flex()
+            .flex_col()
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(first.trim_end().to_string())),
             )
-            .flex_none()
-            .w_full()
-            .h(line_height),
-        )
-        .into_any_element()
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| {
+                        scroll.borrow_mut().paint(&rest, &style, bounds, window);
+                    },
+                )
+                .flex_none()
+                .w_full()
+                .h(line_height),
+            )
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{ShaderTextGlyph, rgb};
-
     use super::*;
-    use crate::lyrics::draw_text;
 
     const LENGTH: f32 = 900.;
     const PER_SECOND: f32 = 60.;
@@ -349,67 +384,75 @@ mod tests {
         }
     }
 
-    const SIDE: u32 = 20;
-    /// Where the letter is, before it scrolls.
-    const LEFT: u32 = 40;
+    #[cfg(windows)]
+    mod shader_tests {
+        use gpui::{ShaderTextGlyph, rgb};
 
-    /// How bright each pixel across the middle is, with one solid letter there.
-    fn draw(kind: u32, shift: f32, fade: f32) -> Vec<[u8; 4]> {
-        let width = 100;
-        let mut painted = Painted::new(rgb(0xffffff), [20., 80.], 200., 1.);
-        painted.fade = fade;
-        painted.scroll_to(shift);
-        let glyph = ShaderTextGlyph {
-            origin: [LEFT as f32, 10.],
-            size: [SIDE as f32; 2],
-            kind,
-            ..Default::default()
-        };
-        let image = draw_text(&painted.text, (width, 40), &[glyph], SIDE);
-        (0..width).map(|x| image.get_pixel(x, 20).0).collect()
-    }
+        use super::*;
+        use crate::lyrics::draw_text;
 
-    #[test]
-    fn moves_by_parts_of_pixels() {
-        let row = draw(0, 10.25, 0.);
-        // From 29.75 to 49.75.
-        let level = |x: usize| f32::from(row[x][0]) / 255.;
-        for (x, want) in [
-            (28, 0.),
-            (29, 0.25),
-            (30, 1.),
-            (48, 1.),
-            (49, 0.75),
-            (50, 0.),
-        ] {
-            assert!((level(x) - want).abs() < 0.01, "{x}: {}", level(x));
+        const SIDE: u32 = 20;
+        /// Where the letter is, before it scrolls.
+        const LEFT: u32 = 40;
+
+        /// How bright each pixel across the middle is, with one solid letter there.
+        fn draw(kind: u32, shift: f32, fade: f32) -> Vec<[u8; 4]> {
+            let width = 100;
+            let mut painted = Painted::new(rgb(0xffffff), [20., 80.], 200., 1.);
+            painted.fade = fade;
+            painted.scroll_to(shift);
+            let glyph = ShaderTextGlyph {
+                origin: [LEFT as f32, 10.],
+                size: [SIDE as f32; 2],
+                kind,
+                ..Default::default()
+            };
+            let image = draw_text(&painted.text, (width, 40), &[glyph], SIDE);
+            (0..width).map(|x| image.get_pixel(x, 20).0).collect()
         }
-    }
 
-    #[test]
-    fn subpixels_move_by_thirds_of_pixels() {
-        // Two thirds to the right of 39: only the last of its subpixels is lit.
-        let row = draw(2, 1. / 3., 0.);
-        assert_eq!(row[38][..3], [0, 0, 0]);
-        let [r, g, b, _] = row[39];
-        assert!(r < 3 && g < 3 && b > 252, "{:?}", row[39]);
-        assert_eq!(row[45][..3], [255, 255, 255]);
-        let [r, g, b, _] = row[59];
-        assert!(r > 252 && g > 252 && b < 3, "{:?}", row[59]);
-    }
+        #[test]
+        fn moves_by_parts_of_pixels() {
+            let row = draw(0, 10.25, 0.);
+            // From 29.75 to 49.75.
+            let level = |x: usize| f32::from(row[x][0]) / 255.;
+            for (x, want) in [
+                (28, 0.),
+                (29, 0.25),
+                (30, 1.),
+                (48, 1.),
+                (49, 0.75),
+                (50, 0.),
+            ] {
+                assert!((level(x) - want).abs() < 0.01, "{x}: {}", level(x));
+            }
+        }
 
-    #[test]
-    fn fades_where_it_is_cut_off() {
-        // Scrolled to the left end, which starts at 20.
-        let row = draw(0, 20., 10.);
-        assert!(row[20][0] < 5 && row[39][0] == 255);
-        assert!((21..30).all(|x| row[x][0] >= row[x - 1][0]));
-        assert!((100..155).contains(&row[25][0]), "{}", row[25][0]);
-        // At rest nothing is faded there.
-        let mut painted = Painted::new(rgb(0xffffff), [20., 80.], 200., 1.);
-        painted.scroll_to(0.);
-        assert_eq!(painted.params.fades[0], 0.);
-        painted.scroll_to(200.);
-        assert_eq!(painted.params.fades[0], 0.);
+        #[test]
+        fn subpixels_move_by_thirds_of_pixels() {
+            // Two thirds to the right of 39: only the last of its subpixels is lit.
+            let row = draw(2, 1. / 3., 0.);
+            assert_eq!(row[38][..3], [0, 0, 0]);
+            let [r, g, b, _] = row[39];
+            assert!(r < 3 && g < 3 && b > 252, "{:?}", row[39]);
+            assert_eq!(row[45][..3], [255, 255, 255]);
+            let [r, g, b, _] = row[59];
+            assert!(r > 252 && g > 252 && b < 3, "{:?}", row[59]);
+        }
+
+        #[test]
+        fn fades_where_it_is_cut_off() {
+            // Scrolled to the left end, which starts at 20.
+            let row = draw(0, 20., 10.);
+            assert!(row[20][0] < 5 && row[39][0] == 255);
+            assert!((21..30).all(|x| row[x][0] >= row[x - 1][0]));
+            assert!((100..155).contains(&row[25][0]), "{}", row[25][0]);
+            // At rest nothing is faded there.
+            let mut painted = Painted::new(rgb(0xffffff), [20., 80.], 200., 1.);
+            painted.scroll_to(0.);
+            assert_eq!(painted.params.fades[0], 0.);
+            painted.scroll_to(200.);
+            assert_eq!(painted.params.fades[0], 0.);
+        }
     }
 }

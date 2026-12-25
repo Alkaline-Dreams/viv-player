@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches BG = 0x181818 and PANEL = 0x202020 in src/theme.rs -->
+    <color name="viv_bg">#FF181818</color>
+    <color name="viv_panel">#FF202020</color>
+</resources>

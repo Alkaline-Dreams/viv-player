@@ -29,11 +29,18 @@ pub static QUEUE: JsonFile = JsonFile::new("queue");
 pub static POSITION: JsonFile = JsonFile::new("position").unsynced();
 
 pub fn app_data_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
-    Some(base.join("V.IV Player"))
+    #[cfg(target_os = "android")]
+    {
+        gpui_mobile::packages::path_provider::support_directory().ok()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))?;
+        Some(base.join("V.IV Player"))
+    }
 }
 
 pub struct JsonFile {

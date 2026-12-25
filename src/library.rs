@@ -400,11 +400,20 @@ pub struct LibraryStore {
     pub loudness: BTreeMap<PathBuf, Loudness>,
 }
 
-/// The user's OS `Music` directory (`%USERPROFILE%\Music` on Windows), if present.
+/// The user's OS `Music` directory (`%USERPROFILE%\Music` on Windows,
+/// `/storage/emulated/0/Music` on Android), if present.
 pub fn default_music_folder() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let dir = Path::new(&home).join("Music");
-    dir.is_dir().then_some(dir)
+    #[cfg(target_os = "android")]
+    {
+        let dir = PathBuf::from("/storage/emulated/0/Music");
+        dir.is_dir().then_some(dir)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+        let dir = Path::new(&home).join("Music");
+        dir.is_dir().then_some(dir)
+    }
 }
 
 /// One unique track in the in-memory music library.

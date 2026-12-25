@@ -150,8 +150,45 @@ pub fn get(host: &str, path: &str, client: &str) -> anyhow::Result<Reply> {
 }
 
 #[cfg(not(windows))]
-pub fn get(_host: &str, _path: &str, _client: &str) -> anyhow::Result<Reply> {
-    anyhow::bail!("only works on Windows")
+pub fn get(host: &str, path: &str, client: &str) -> anyhow::Result<Reply> {
+    use std::io::Read as _;
+
+    const MAX_BODY: usize = 8 * 1024 * 1024;
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let url = format!("https://{host}{path}");
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::WebPki)
+        .build();
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .tls_config(tls)
+        .user_agent(client)
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    let mut response = agent.get(&url).call()?;
+    let status = response.status().as_u16();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(Duration::from_secs);
+
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take((MAX_BODY + 1) as u64)
+        .read_to_end(&mut body)?;
+    anyhow::ensure!(body.len() <= MAX_BODY, "the reply is too large");
+    Ok(Reply {
+        status,
+        retry_after,
+        body,
+    })
 }
 
 #[cfg(test)]

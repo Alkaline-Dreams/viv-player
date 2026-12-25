@@ -2,17 +2,22 @@
 //! for as long as the line does: every frame of the wipe is a few new numbers for
 //! the shaders in wipe.hlsl, and nothing is laid out or painted again.
 
+#[cfg(windows)]
 use gpui::{Hsla, Rgba, ShaderText, ShaderTextProgram};
 
-use super::sweep::{Path, RISE, SINK, Sweep};
+#[cfg(windows)]
+use super::sweep::{Path, RISE, SINK};
+use super::sweep::Sweep;
 
-/// wipe.hlsl, compiled along with the app by build.rs.
+/// wipe.hlsl, compiled along with the app by build.rs (Windows D3D11).
+#[cfg(windows)]
 const PROGRAM: ShaderTextProgram = ShaderTextProgram {
     vertex: include_bytes!(concat!(env!("OUT_DIR"), "/wipe_vertex.cso")),
     pixel: include_bytes!(concat!(env!("OUT_DIR"), "/wipe_pixel.cso")),
 };
 
 /// What the shaders are told for each frame. Matches `Params` in wipe.hlsl.
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct Params {
@@ -28,6 +33,7 @@ struct Params {
     unused: [f32; 3],
 }
 
+#[cfg(windows)]
 impl Params {
     fn as_bytes(&self) -> &[u8] {
         // Shaders take whole rows of four numbers, so there are no gaps.
@@ -38,12 +44,14 @@ impl Params {
 }
 
 /// A line that has been painted, and can be moved through its wipe.
+#[cfg(windows)]
 pub struct Swept {
     text: ShaderText,
     path: Path,
     params: Params,
 }
 
+#[cfg(windows)]
 impl Swept {
     /// `lift` is how high letters go, in pixels on screen, of which there are
     /// `scale` for each that the text is laid out in.
@@ -101,7 +109,17 @@ impl Swept {
     }
 }
 
-#[cfg(test)]
+/// Non-Windows placeholder (`wipe_floats()` returns `false` on non-Windows so
+/// lyrics use pure-GPUI `fading_text`).
+#[cfg(not(windows))]
+pub struct Swept;
+
+#[cfg(not(windows))]
+impl Swept {
+    pub fn move_to(&self, _: &Sweep) {}
+}
+
+#[cfg(all(test, windows))]
 pub(crate) mod tests {
     use gpui::{ShaderTextGlyph, ShaderTextPlacement, black};
     use image::RgbaImage;

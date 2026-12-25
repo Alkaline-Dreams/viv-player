@@ -11,9 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
 use gpui::{
     Bounds, ContentMask, Context, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun,
     Window, canvas, point, prelude::*, px,
+};
+#[cfg(not(windows))]
+use gpui::{
+    Bounds, ContentMask, Context, Corners, Pixels, Window, canvas, fill, point, prelude::*, px,
+    size,
 };
 
 use crate::{
@@ -21,18 +27,20 @@ use crate::{
     ui::widgets::eq_bar_level,
 };
 
-/// playing_bars.hlsl, compiled along with the app by build.rs.
+/// playing_bars.hlsl, compiled along with the app by build.rs (Windows D3D11).
+#[cfg(windows)]
 const PROGRAM: ShaderTextProgram = ShaderTextProgram {
     vertex: include_bytes!(concat!(env!("OUT_DIR"), "/bars_vertex.cso")),
     pixel: include_bytes!(concat!(env!("OUT_DIR"), "/bars_pixel.cso")),
 };
 
-/// How often the bars move. Windows' timers go in steps of about 16 ms, and
-/// this is just under two.
+/// How often the bars move on Windows (D3D11 shader params update).
+#[cfg(windows)]
 const FRAME: Duration = Duration::from_millis(30);
 /// How often to look for them while there are none on screen.
 const LOOK: Duration = Duration::from_millis(200);
 /// A window that hasn't shown a frame for this long is likely minimized.
+#[cfg(windows)]
 const LONGEST_FRAME: Duration = Duration::from_millis(250);
 /// The tallest and shortest a bar gets, how wide they are and how far apart.
 pub(crate) const BAR_MAX_H: f32 = 10.5;
@@ -74,6 +82,7 @@ pub(crate) type SharedSpot = Rc<RefCell<BarsSpot>>;
 
 /// What the shaders are told for each frame. Matches `Params` in
 /// playing_bars.hlsl.
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Params {
@@ -81,6 +90,7 @@ struct Params {
     heights: [f32; BARS.next_multiple_of(4)],
 }
 
+#[cfg(windows)]
 impl Params {
     fn as_bytes(&self) -> &[u8] {
         // Shaders take whole rows of four numbers, so there are no gaps.
@@ -91,6 +101,7 @@ impl Params {
 }
 
 /// The bars once they're painted.
+#[cfg(windows)]
 struct Painted {
     text: ShaderText,
     color: Rgba,
@@ -99,6 +110,7 @@ struct Painted {
     params: Params,
 }
 
+#[cfg(windows)]
 impl Painted {
     fn new(color: Rgba, scale: f32, seconds: f32, hidden: bool) -> Self {
         let params = Self::params_at(color, scale, seconds, hidden);
@@ -138,6 +150,7 @@ impl Painted {
 }
 
 /// What the shaders are told of each bar around `marker`, on whole pixels.
+#[cfg(windows)]
 fn places(marker: Bounds<Pixels>, scale: f32) -> [[f32; 8]; BARS] {
     let on_pixel = |at: Pixels| (f32::from(at) * scale).round();
     let start = marker.center().x - px(BARS_W / 2.);
@@ -156,6 +169,7 @@ fn places(marker: Bounds<Pixels>, scale: f32) -> [[f32; 8]; BARS] {
     })
 }
 
+#[cfg(windows)]
 fn paint(marker: Bounds<Pixels>, text: ShaderText, window: &mut Window) -> Option<()> {
     // Any letter does. The shaders put a bar in its place.
     let style = window.text_style();
@@ -178,9 +192,29 @@ fn paint(marker: Bounds<Pixels>, text: ShaderText, window: &mut Window) -> Optio
         .ok()
 }
 
+/// Pure-GPUI quad fallback for non-Windows renderers (e.g. Android wgpu).
+#[cfg(not(windows))]
+fn paint_quads(marker: Bounds<Pixels>, color: u32, seconds: f32, window: &mut Window) {
+    let start = marker.center().x - px(BARS_W / 2.);
+    let fill_color = with_alpha(color, 0.85);
+    let radii = Corners::all(px(BAR_W / 2.));
+    for i in 0..BARS {
+        let height = lerp(BAR_MIN_H, BAR_MAX_H, eq_bar_level(seconds, i));
+        let left = start + px((BAR_W + BAR_GAP) * (i % 3) as f32);
+        let top = if i < 3 {
+            marker.top() + px(BAR_MAX_H - height)
+        } else {
+            marker.bottom() - px(BAR_MAX_H)
+        };
+        let rect = Bounds::new(point(left, top), size(px(BAR_W), px(height)));
+        window.paint_quad(fill(rect, fill_color).corner_radii(radii));
+    }
+}
+
 /// Draws the bars, and moves them while there are some.
 pub(crate) struct PlayingBars {
     spot: SharedSpot,
+    #[cfg(windows)]
     painted: Rc<RefCell<Option<Painted>>>,
     started: Instant,
     /// Since when the window has had a frame to show.
@@ -190,14 +224,21 @@ pub(crate) struct PlayingBars {
 impl PlayingBars {
     pub(crate) fn new(spot: SharedSpot, window: &Window, cx: &mut Context<Self>) -> Self {
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(moving) = this.update_in(cx, |this, window, _| this.step(window)) {
+            while let Ok(moving) = this.update_in(cx, |this, window, cx| this.step(window, cx)) {
+                #[cfg(windows)]
                 let wait = if moving { FRAME } else { LOOK };
+                #[cfg(not(windows))]
+                let wait = {
+                    let _ = moving;
+                    LOOK
+                };
                 cx.background_executor().timer(wait).await;
             }
         })
         .detach();
         Self {
             spot,
+            #[cfg(windows)]
             painted: Rc::default(),
             started: Instant::now(),
             waiting: Rc::default(),
@@ -205,56 +246,108 @@ impl PlayingBars {
     }
 
     /// Move the bars on. Returns whether there are any to be seen.
-    fn step(&self, window: &Window) -> bool {
-        let mut painted = self.painted.borrow_mut();
-        let Some(painted) = painted.as_mut() else {
-            return false;
-        };
-        if let Some(since) = self.waiting.get() {
-            return since.elapsed() < LONGEST_FRAME;
+    fn step(&self, window: &Window, #[allow(unused_variables)] cx: &mut Context<Self>) -> bool {
+        #[cfg(windows)]
+        {
+            let mut painted = self.painted.borrow_mut();
+            let Some(painted) = painted.as_mut() else {
+                return false;
+            };
+            if let Some(since) = self.waiting.get() {
+                return since.elapsed() < LONGEST_FRAME;
+            }
+            let hidden = self.spot.borrow().covered(window);
+            if painted.move_to(self.started.elapsed().as_secs_f32(), hidden) {
+                self.waiting.set(Some(Instant::now()));
+                let waiting = self.waiting.clone();
+                window.on_next_frame(move |_, _| waiting.set(None));
+                window.present_again();
+            }
+            true
         }
-        let hidden = self.spot.borrow().covered(window);
-        if painted.move_to(self.started.elapsed().as_secs_f32(), hidden) {
-            self.waiting.set(Some(Instant::now()));
-            let waiting = self.waiting.clone();
-            window.on_next_frame(move |_, _| waiting.set(None));
-            window.present_again();
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            let spot = *self.spot.borrow();
+            let (Some(marker), Some(visible)) = (spot.marker, spot.visible) else {
+                return false;
+            };
+            if !marker.intersects(&visible) {
+                return false;
+            }
+            // Kick off the hardware-vsync `on_next_frame` loop if it isn't
+            // already running (e.g. right after playback starts).
+            if self.waiting.get().is_none() {
+                cx.notify();
+            }
+            true
         }
-        true
     }
 }
 
 impl Render for PlayingBars {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spot = self.spot.clone();
+        #[cfg(windows)]
         let painted = self.painted.clone();
         let started = self.started;
+        #[cfg(not(windows))]
+        let (me, waiting) = (cx.entity().downgrade(), self.waiting.clone());
+        #[cfg(windows)]
+        let _ = cx;
         canvas(
             |_, _, _| {},
             // The song list has been drawn by now, so its row is where it says.
             move |_, (), window, _| {
                 let spot = *spot.borrow();
+                #[cfg(windows)]
                 let mut painted = painted.borrow_mut();
-                *painted = None;
+                #[cfg(windows)]
+                {
+                    *painted = None;
+                }
                 let (Some(marker), Some(visible)) = (spot.marker, spot.visible) else {
+                    #[cfg(not(windows))]
+                    waiting.set(None);
                     return;
                 };
                 if !marker.intersects(&visible) {
+                    #[cfg(not(windows))]
+                    waiting.set(None);
                     return;
                 }
-                let bars = Painted::new(
-                    with_alpha(spot.color, 0.85).into(),
-                    window.scale_factor(),
-                    started.elapsed().as_secs_f32(),
-                    spot.covered(window),
-                );
                 let clip = Some(ContentMask { bounds: visible });
-                let text = bars.text.clone();
-                if window
-                    .with_content_mask(clip, |window| paint(marker, text, window))
-                    .is_some()
+                #[cfg(windows)]
                 {
-                    *painted = Some(bars);
+                    let bars = Painted::new(
+                        with_alpha(spot.color, 0.85).into(),
+                        window.scale_factor(),
+                        started.elapsed().as_secs_f32(),
+                        spot.covered(window),
+                    );
+                    let text = bars.text.clone();
+                    if window
+                        .with_content_mask(clip, |window| paint(marker, text, window))
+                        .is_some()
+                    {
+                        *painted = Some(bars);
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    if !spot.covered(window) {
+                        let secs = started.elapsed().as_secs_f32();
+                        window.with_content_mask(clip, |window| {
+                            paint_quads(marker, spot.color, secs, window);
+                        });
+                    }
+                    // Lock directly to Android's AChoreographer vsync (60/90/120 Hz)
+                    // with zero timer drift.
+                    waiting.set(Some(Instant::now()));
+                    let me = me.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = me.update(cx, |_, cx| cx.notify());
+                    });
                 }
             },
         )
@@ -264,7 +357,7 @@ impl Render for PlayingBars {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use gpui::{ShaderTextGlyph, rgb, size};
     use image::RgbaImage;

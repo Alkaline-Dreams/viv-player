@@ -321,10 +321,107 @@ mod win {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub use android_media::MediaKeys;
+
+#[cfg(target_os = "android")]
+mod android_media {
+    use std::{
+        sync::mpsc::{Receiver, channel},
+        time::{Duration, Instant},
+    };
+
+    use gpui_mobile::packages::media_session::{self, MediaAction};
+
+    use super::{MediaKey, NowPlaying, PlayState, Status, Timeline, Window};
+
+    pub struct MediaKeys {
+        events: Receiver<MediaKey>,
+        shown_state: Option<PlayState>,
+        shown_song: Option<NowPlaying>,
+        shown_length: Option<Duration>,
+        shown_timeline: Option<Timeline>,
+    }
+
+    impl MediaKeys {
+        pub fn new(_window: &Window) -> Option<Self> {
+            if let Err(err) = media_session::init() {
+                log::warn!("Android media_session init failed: {err}");
+                return None;
+            }
+            let (tx, rx) = channel();
+            let action_tx = tx.clone();
+            media_session::set_action_handler(move |action| {
+                let key = match action {
+                    MediaAction::Play => MediaKey::Play,
+                    MediaAction::Pause => MediaKey::Pause,
+                    MediaAction::Stop => MediaKey::Stop,
+                    MediaAction::Next => MediaKey::Next,
+                    MediaAction::Previous => MediaKey::Previous,
+                };
+                let _ = action_tx.send(key);
+            });
+            media_session::set_seek_handler(move |pos_ms| {
+                let _ = tx.send(MediaKey::Seek(Duration::from_millis(pos_ms)));
+            });
+            Some(Self {
+                events: rx,
+                shown_state: None,
+                shown_song: None,
+                shown_length: None,
+                shown_timeline: None,
+            })
+        }
+
+        pub fn take_pressed(&self) -> Vec<MediaKey> {
+            self.events.try_iter().collect()
+        }
+
+        pub fn update(&mut self, status: Status) {
+            if self.shown_song != status.song || self.shown_length != status.length {
+                if let Some(song) = &status.song {
+                    let duration_ms = status
+                        .length
+                        .map_or(0, |d| d.as_millis().min(u64::MAX as u128) as u64);
+                    let _ = media_session::set_metadata(&song.title, &song.artist, duration_ms);
+                }
+                self.shown_song = status.song;
+                self.shown_length = status.length;
+            }
+
+            let now_timeline = Timeline {
+                position: status.position,
+                length: status.length,
+                playing: status.state == PlayState::Playing,
+                at: Instant::now(),
+            };
+            let state_changed = self.shown_state != Some(status.state);
+            let timeline_outdated = self
+                .shown_timeline
+                .as_ref()
+                .is_none_or(|prev| prev.outdated(&now_timeline));
+            if state_changed || timeline_outdated {
+                let is_playing = status.state == PlayState::Playing;
+                let pos_ms = status.position.as_millis().min(u64::MAX as u128) as u64;
+                let speed = if is_playing { 1.0 } else { 0.0 };
+                let _ = media_session::set_playback_state(is_playing, pos_ms, speed);
+                self.shown_state = Some(status.state);
+                self.shown_timeline = Some(now_timeline);
+            }
+        }
+    }
+
+    impl Drop for MediaKeys {
+        fn drop(&mut self) {
+            let _ = media_session::release();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub struct MediaKeys;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 impl MediaKeys {
     pub fn new(_window: &Window) -> Option<Self> {
         None
