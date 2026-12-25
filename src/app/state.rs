@@ -321,6 +321,16 @@ pub(crate) enum NavView {
     Lyrics,
 }
 
+impl NavView {
+    /// It has a tab of its own at the bottom of a phone.
+    pub(crate) fn is_tab(&self) -> bool {
+        matches!(
+            self,
+            Self::Songs | Self::Albums | Self::Artists | Self::Library | Self::Queue
+        )
+    }
+}
+
 /// The lists on the History page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HistoryList {

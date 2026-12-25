@@ -104,9 +104,18 @@ impl MusicPlayer {
         if self.nav != target {
             self.begin_page_change(&target, going == Going::Back);
             if going == Going::There {
-                self.nav_back_stack.push(self.nav.clone());
-                if self.nav_back_stack.len() > 64 {
-                    self.nav_back_stack.remove(0);
+                if self.compact_layout() && target.is_tab() {
+                    // The tabs are where things start. Android's Back goes to the
+                    // first one, and from there out of the app.
+                    self.nav_back_stack.clear();
+                    if target != NavView::Songs {
+                        self.nav_back_stack.push(NavView::Songs);
+                    }
+                } else {
+                    self.nav_back_stack.push(self.nav.clone());
+                    if self.nav_back_stack.len() > 64 {
+                        self.nav_back_stack.remove(0);
+                    }
                 }
                 self.nav_forward_stack.clear();
             }

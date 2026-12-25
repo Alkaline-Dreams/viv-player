@@ -43,6 +43,7 @@ impl MusicPlayer {
         };
 
         let compact = self.compact_layout();
+        let arrows = !compact || can_back && !self.nav.is_tab();
         let history_nav = div()
             // Level with the middle of the title's capitals.
             .relative()
@@ -50,7 +51,7 @@ impl MusicPlayer {
             .flex()
             .items_center()
             .gap_1()
-            .when(!compact || can_back, |d| {
+            .when(arrows, |d| {
                 d.child(
                     hist_btn("nav-back", Icon::ChevronLeft, can_back, "Back (Alt+←)")
                         .when(can_back, |d| {
@@ -106,7 +107,7 @@ impl MusicPlayer {
             .items_center()
             .gap_3()
             .min_w_0()
-            .child(history_nav)
+            .when(arrows, |d| d.child(history_nav))
             .when_some(title, |d, (title, meta)| {
                 d.child(
                     div()
