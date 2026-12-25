@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 #[cfg(not(target_os = "android"))]
 use gpui::WindowBounds;
 use gpui::{
-    BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
-    MouseMoveEvent, NavigationDirection, ObjectFit, TouchDragEvent, TouchPhase, Window, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
+    Background, BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla,
+    MouseButton, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels, TouchDragEvent,
+    TouchPhase, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    rgb,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -433,6 +434,7 @@ impl Render for MusicPlayer {
                     return d.child(self.render_full_view(window, cx));
                 }
                 let compact = self.compact_layout();
+                let above = compact.then_some(insets.top);
                 let main_area = div()
                     .relative()
                     .flex_1()
@@ -444,7 +446,7 @@ impl Render for MusicPlayer {
                     .children(
                         self.page_washes()
                             .into_iter()
-                            .map(|(wash, opacity)| render_page_wash(wash, opacity, compact)),
+                            .map(|(wash, opacity)| render_page_wash(wash, opacity, above)),
                     )
                     .children(leaving_page)
                     .child(self.render_topbar(cx))
@@ -517,21 +519,23 @@ impl Render for MusicPlayer {
 ///
 /// `opacity` can't be left to the element: it would apply to the color and to
 /// what darkens it one by one, and the color would show through at the bottom.
-fn render_page_wash(wash: Wash, opacity: f32, compact: bool) -> Div {
+///
+/// On a phone, `above` is the height of the status bar, which it starts behind.
+fn render_page_wash(wash: Wash, opacity: f32, above: Option<Pixels>) -> Div {
     let (start, end) = wash.colors.unwrap_or_else(|| {
         let accent = Tint::accent().over(BG, 0.16);
         (accent, accent)
     });
-    if compact {
+    if let Some(above) = above {
         // Mobile GPUs are fill-rate bound: use a single clean vertical gradient
         // instead of 60+ overlapping strips and giant blurred BoxShadow hills.
         let height = scaled(wash.height).round();
         return div()
             .absolute()
-            .top_0()
+            .top(-above)
             .left_0()
             .w_full()
-            .h(px(height))
+            .h(above + px(height))
             .bg(linear_gradient(
                 180.,
                 linear_color_stop(with_alpha(start, opacity * 0.92), 0.),
@@ -682,6 +686,30 @@ impl MusicPlayer {
         .size_0()
     }
 
+    /// The playing song's color behind the small player and the tabs, from left to
+    /// right. See `song_shade`.
+    fn song_color(&self) -> Background {
+        let color = |amount| rgb(self.tints.song.over(PANEL, amount));
+        linear_gradient(
+            90.,
+            linear_color_stop(color(0.55), 0.),
+            linear_color_stop(color(0.2), 1.),
+        )
+    }
+
+    /// Goes over that color, which runs out from the top of the small player to the
+    /// bottom of the tabs. This is for the part of them that starts at `top` and is
+    /// this high.
+    fn song_shade(&self, top: f32, height: f32) -> Div {
+        let whole = SMALL_PLAYER_HEIGHT + TABS_HEIGHT + f32::from(self.window_insets.bottom);
+        let shade = |at: f32| with_alpha(PANEL, (at / whole).min(1.));
+        div().absolute().inset_0().bg(linear_gradient(
+            180.,
+            linear_color_stop(shade(top), 0.),
+            linear_color_stop(shade(top + height), 1.),
+        ))
+    }
+
     /// Compact touch-friendly mini-player bar used on narrow phone screens.
     pub(super) fn render_compact_player_bar(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
@@ -701,7 +729,8 @@ impl MusicPlayer {
             .flex_none()
             .w_full()
             .h(px(SMALL_PLAYER_HEIGHT))
-            .bg(rgb(self.tints.song.over(PANEL, 0.35)))
+            .bg(self.song_color())
+            .child(self.song_shade(0., SMALL_PLAYER_HEIGHT))
             .border_t_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .flex()
@@ -840,14 +869,15 @@ impl MusicPlayer {
                     .child(div().text_xs().text_color(rgb(color)).child(label))
             };
 
+        let height = px(TABS_HEIGHT) + self.window_insets.bottom;
         div()
+            .relative()
             .flex_none()
             .w_full()
-            .bg(rgb(PANEL))
-            .h(px(TABS_HEIGHT) + self.window_insets.bottom)
+            .bg(self.song_color())
+            .child(self.song_shade(SMALL_PLAYER_HEIGHT, f32::from(height)))
+            .h(height)
             .pb(self.window_insets.bottom)
-            .border_t_1()
-            .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .flex()
             .items_center()
             .child(tab(
