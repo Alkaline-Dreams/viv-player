@@ -16,8 +16,8 @@ use crate::{
     tags::metadata::LARGE_COVER_PX,
     theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
     ui::{
-        cover_shadow::{Spot, shadow_at},
-        decoded_images::{large_art_at, prepare_large_art},
+        cover_shadow::{Spot, keep_shadow, stretched_shadow_at},
+        decoded_images::{keep_large_art_at, large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
         lyrics_wipe::WipedLine,
         topbar::TOPBAR_HEIGHT,
@@ -59,7 +59,7 @@ pub(crate) fn stretched_cover(song: &ShownSong, side: f32, drawn_side: f32) -> D
                     .flex_none()
                     .w(px(width))
                     .h(px(height))
-                    .child(shadow_at(Some(&cover), spot, side, true))
+                    .child(stretched_shadow_at(&cover, spot, side, drawn_side))
                     .child(
                         large_art_at(cover, drawn_side, just_opened)
                             .size_full()
@@ -74,6 +74,20 @@ pub(crate) fn stretched_cover(song: &ShownSong, side: f32, drawn_side: f32) -> D
             .justify_center()
             .bg(with_alpha(0x000000, 0.25))
             .child(icon_tinted(Icon::Music, side * 0.3, with_alpha(TEXT, 0.5))),
+    }
+}
+
+/// Have all that [`stretched_cover`] draws ready for a cover at this size.
+pub(super) fn keep_cover(
+    song: &ShownSong,
+    drawn_side: f32,
+    window: &mut Window,
+    cx: &mut Context<MusicPlayer>,
+) {
+    if let Some(cover) = &song.cover {
+        let (width, height) = fit(song.cover_size, drawn_side);
+        keep_shadow(cover, width.max(height), drawn_side);
+        keep_large_art_at(cover, drawn_side, window, cx);
     }
 }
 

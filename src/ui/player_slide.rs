@@ -14,7 +14,7 @@ use crate::{
     app::{MusicPlayer, state::NavView},
     lyrics::swap::{Entrance, Start},
     theme::lerp,
-    ui::page_change::part,
+    ui::{lyrics_view::keep_cover, page_change::part},
 };
 
 /// Of the small player, with its lines at the top.
@@ -24,6 +24,23 @@ pub(super) const TABS_HEIGHT: f32 = 57.;
 
 const OPENING: Duration = Duration::from_millis(340);
 const CLOSING: Duration = Duration::from_millis(280);
+const TURNING: Duration = Duration::from_millis(400);
+
+/// Side of the small cover above the lyrics.
+pub(super) const SMALL_COVER: f32 = 56.;
+
+/// The sizes an image of the cover is kept in for its way between the large and
+/// the small one. Shrinking an image to less than half would make it shimmer.
+fn drawn_sides(large: f32) -> [f32; 3] {
+    [SMALL_COVER, (SMALL_COVER * large).sqrt(), large]
+}
+
+/// Which of these a cover of this `side` is drawn with.
+pub(super) fn drawn_side(side: f32, large: f32) -> f32 {
+    let mut sides = drawn_sides(large).into_iter();
+    // Not quite, as the last step may be a rounding error away.
+    sides.find(|drawn| side < drawn + 0.5).unwrap_or(large)
+}
 
 pub(crate) struct Slide {
     opening: bool,
@@ -33,6 +50,8 @@ pub(crate) struct Slide {
     /// the large cover is read for it, and would be missing from the movement.
     since: Option<Instant>,
     drawn: bool,
+    /// It's the cover on its way to the lyrics, or back.
+    turning: bool,
 }
 
 impl Slide {
@@ -42,16 +61,33 @@ impl Slide {
             from,
             since: None,
             drawn: false,
+            turning: false,
+        }
+    }
+
+    fn turning(to_lyrics: bool, from: f32) -> Self {
+        Self {
+            turning: true,
+            ..Self::new(to_lyrics, from)
         }
     }
 
     /// How far up it is, from 0 to 1.
     fn risen(&self, now: Instant) -> f32 {
         let to = if self.opening { 1. } else { 0. };
-        let time = if self.opening { OPENING } else { CLOSING };
-        let t = self
+        let time = match (self.turning, self.opening) {
+            (true, _) => TURNING,
+            (false, true) => OPENING,
+            (false, false) => CLOSING,
+        };
+        let mut t = self
             .since
             .map_or(0., |since| part(now.duration_since(since), time));
+        if self.turning {
+            // The cover is small enough to follow with the eye, so it gets going
+            // gently instead of being elsewhere in the next frame.
+            t = t.powf(1.6);
+        }
         // Quick at first, then settling.
         to + (self.from - to) * (1. - t).powi(3)
     }
@@ -129,7 +165,7 @@ impl MusicPlayer {
     /// Have the full-screen player on a phone show the lyrics, or the large cover.
     pub(crate) fn turn_to_lyrics(&mut self, lyrics: bool, cx: &mut Context<Self>) {
         let turned = self.turned_to_lyrics();
-        self.full_view.turn = Some(Slide::new(lyrics, turned));
+        self.full_view.turn = Some(Slide::turning(lyrics, turned));
         self.full_view.lyrics = lyrics;
         self.full_view.swipe = None;
         if lyrics {
@@ -138,6 +174,21 @@ impl MusicPlayer {
             self.lyrics_entered = Some(Entrance::Opened(Instant::now(), Start::Waiting));
         }
         cx.notify();
+    }
+
+    /// Have the cover ready in all sizes it has on its way to the lyrics and back.
+    pub(crate) fn keep_turning_cover(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.compact_layout() || !self.full_view.shown() {
+            return;
+        }
+        let large = f32::from(self.full_view.cover_places.large.get().size.width);
+        if let Some(shown) = self.shown_song.as_ref().filter(|shown| shown.has_lyrics)
+            && large > 0.
+        {
+            for side in drawn_sides(large) {
+                keep_cover(shown, side, window, cx);
+            }
+        }
     }
 
     /// Back to the large cover, or else out of full screen.
@@ -277,6 +328,35 @@ mod tests {
         assert!(slide.step(at(500)));
         assert!(!slide.step(at(540)));
         assert_eq!(slide.risen(at(540)), 1.);
+    }
+
+    #[test]
+    fn the_cover_gets_going_gently() {
+        let start = Instant::now();
+        let mut turn = Slide::turning(true, 0.);
+        turn.step(start);
+        turn.step(start);
+        let at = |ms| turn.risen(start + Duration::from_millis(ms));
+        assert!(at(16) < 0.03 && at(200) > 0.6, "{} {}", at(16), at(200));
+        // Never a large part of the way in one frame.
+        let steps = (0..25).map(|frame| at((frame + 1) * 16) - at(frame * 16));
+        assert!(steps.fold(0., f32::max) < 0.09);
+        assert_eq!(at(400), 1.);
+    }
+
+    #[test]
+    fn a_cover_is_never_shrunk_much() {
+        let large = 363.;
+        for side in 56..=363 {
+            let side = side as f32;
+            let drawn = drawn_side(side, large);
+            assert!(
+                drawn + 0.5 > side && drawn < side * 2.6,
+                "{side} from {drawn}"
+            );
+        }
+        assert_eq!(drawn_side(SMALL_COVER, large), SMALL_COVER);
+        assert_eq!(drawn_side(large + 0.1, large), large);
     }
 
     #[test]

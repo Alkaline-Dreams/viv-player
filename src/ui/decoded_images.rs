@@ -332,6 +332,19 @@ fn decode_at(bytes: &[u8], target: u32) -> SmoothSlot {
     SmoothSlot::Scaled(render_image(ready.into_rgba8()))
 }
 
+/// Have a cover ready for [`large_art_at`] to draw at this size, which would
+/// otherwise leave it out for some frames at first. For each frame until then.
+pub fn keep_large_art_at(image: &Arc<Image>, logical_px: f32, window: &mut Window, cx: &mut App) {
+    let native = image.format == ImageFormat::Gif
+        || matches!(
+            scaled_copy(image, logical_px, ImageFilter::Smooth, true),
+            SmoothSlot::Passthrough
+        );
+    if native {
+        prepare_large_art(image, window, cx);
+    }
+}
+
 /// Decode a cover that [`large_art`] will draw soon. Returns whether it's
 /// done; until then it would draw as nothing.
 pub fn prepare_large_art(image: &Arc<Image>, window: &mut Window, cx: &mut App) -> bool {

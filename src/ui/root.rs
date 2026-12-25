@@ -166,6 +166,7 @@ impl Render for MusicPlayer {
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_cover_swipe(window, cx);
+        self.keep_turning_cover(window, cx);
         self.step_lyrics(window, cx);
         self.step_lyrics_editor(window);
         self.step_smooth_scroll(window);

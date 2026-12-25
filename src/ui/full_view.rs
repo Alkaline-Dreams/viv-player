@@ -19,7 +19,7 @@ use crate::{
     ui::{
         icons::{Icon, icon_tinted},
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square, stretched_cover},
-        player_slide::note_place,
+        player_slide::{SMALL_COVER, drawn_side, note_place},
         scrolling_title::two_row_title,
         widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look, touch_grip},
     },
@@ -278,7 +278,6 @@ impl MusicPlayer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        const SMALL: f32 = 56.;
         let turned = if has_lyrics {
             self.turned_to_lyrics()
         } else {
@@ -398,10 +397,10 @@ impl MusicPlayer {
                             div()
                                 .relative()
                                 .flex_none()
-                                .size(px(SMALL))
+                                .size(px(SMALL_COVER))
                                 .child(note_place(places, |places| &places.small))
                                 // The moving one is drawn in its place.
-                                .when(!turning, |d| d.child(cover_square(shown, SMALL))),
+                                .when(!turning, |d| d.child(cover_square(shown, SMALL_COVER))),
                         )
                         .child(names),
                 )
@@ -421,7 +420,7 @@ impl MusicPlayer {
                 .absolute()
                 .left(px(left))
                 .top(px(top))
-                .child(stretched_cover(shown, side, large))
+                .child(stretched_cover(shown, side, drawn_side(side, large)))
         });
 
         div()

@@ -175,6 +175,36 @@ fn stretched(shadow: Arc<RenderImage>, reach: Reach, spot: Spot) -> Div {
 /// cropped to a square.
 pub(super) fn shadow_at(cover: Option<&Arc<Image>>, spot: Spot, side: f32, whole: bool) -> Div {
     let reach = Reach::new(spot.width.max(spot.height), side);
+    shadow_with(cover, spot, side, whole, reach)
+}
+
+/// Like [`shadow_at`], but one in the shape of its cover reaches as far as that
+/// of a cover of `drawn_side` pixels, so that a cover that changes its size
+/// doesn't need a new one each time.
+pub(super) fn stretched_shadow_at(
+    cover: &Arc<Image>,
+    spot: Spot,
+    side: f32,
+    drawn_side: f32,
+) -> Div {
+    let longest = spot.width.max(spot.height) / side.max(1.) * drawn_side;
+    let reach = Reach::new(longest, drawn_side);
+    shadow_with(Some(cover), spot, side, true, reach)
+}
+
+/// Have the shadow of a cover ready that isn't cropped, whose longer edge has
+/// `longest` pixels in a square of `side`.
+pub(super) fn keep_shadow(cover: &Arc<Image>, longest: f32, side: f32) {
+    outline_shadow(cover, Reach::new(longest, side), true);
+}
+
+fn shadow_with(
+    cover: Option<&Arc<Image>>,
+    spot: Spot,
+    side: f32,
+    whole: bool,
+    reach: Reach,
+) -> Div {
     let outline = cover.map_or(Outline::Solid, |cover| outline_shadow(cover, reach, whole));
     let layer = div().absolute();
     match outline {
