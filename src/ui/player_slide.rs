@@ -131,6 +131,7 @@ impl MusicPlayer {
         let turned = self.turned_to_lyrics();
         self.full_view.turn = Some(Slide::new(lyrics, turned));
         self.full_view.lyrics = lyrics;
+        self.full_view.swipe = None;
         if lyrics {
             self.update_lyric_line();
             self.lyrics_anim.snap_next_frame();

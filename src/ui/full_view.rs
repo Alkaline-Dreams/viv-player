@@ -21,7 +21,7 @@ use crate::{
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square, stretched_cover},
         player_slide::note_place,
         scrolling_title::two_row_title,
-        widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look},
+        widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look, touch_grip},
     },
 };
 
@@ -92,7 +92,7 @@ impl MusicPlayer {
 
         let top_bar = div()
             .flex_none()
-            .h(px(52.))
+            .h(px(COMPACT_TOP_BAR))
             .w_full()
             .px_3()
             .flex()
@@ -179,13 +179,16 @@ impl MusicPlayer {
                     .as_ref()
                     .filter(|_| shown.track.id == current.id)
                     .and_then(|meta| meta.lyrics.as_ref());
-                let has_lyrics = lyrics.is_some();
+                // Until the next song is there, the last one's lyrics are gone,
+                // but it still shows.
+                let waiting = shown.track.id != current.id || self.meta.is_none();
+                let has_lyrics = lyrics.is_some() || waiting && shown.has_lyrics;
                 let on_lyrics = has_lyrics && self.full_view.lyrics;
                 let pill = |id, glyph, label, on: bool| {
                     let rest = if on { 0.24 } else { 0.10 };
                     div()
                         .id(id)
-                        .h(px(36.))
+                        .h(px(COMPACT_PILL))
                         .px_3p5()
                         .rounded(px(CORNER))
                         .bg(with_alpha(0xffffff, rest))
@@ -209,7 +212,7 @@ impl MusicPlayer {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(self.render_cover_or_lyrics(shown, lyrics, window, cx))
+                    .child(self.render_cover_or_lyrics(shown, lyrics, has_lyrics, window, cx))
                     .child(self.render_full_player((self.window_width - 48.).max(240.), cx))
                     .child(
                         div()
@@ -271,11 +274,11 @@ impl MusicPlayer {
         &self,
         shown: &ShownSong,
         lyrics: Option<&LoadedLyrics>,
+        has_lyrics: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         const SMALL: f32 = 56.;
-        let has_lyrics = lyrics.is_some();
         let turned = if has_lyrics {
             self.turned_to_lyrics()
         } else {
@@ -285,18 +288,23 @@ impl MusicPlayer {
         let places = &self.full_view.cover_places;
         let track = &shown.track;
         let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
-        let large = (self.window_width - 48.)
-            .min((self.window_height - 330.).max(160.))
+        // The cover is in the same place for every song, however long its names are.
+        let width = self.window_width - 48.;
+        let rem = f32::from(window.rem_size());
+        let names_h = (COMPACT_NAMES * rem).ceil();
+        let insets = f32::from(self.window_insets.top + self.window_insets.bottom);
+        let around = insets
+            + COMPACT_TOP_BAR
+            + names_h
+            + player_height(width.max(240.))
+            + COMPACT_PILL
+            // The padding and gaps.
+            + 4. * rem;
+        let large = width
+            .min((self.window_height - around).max(160.))
             .min(max_side)
             .floor();
-        // The moving one is drawn in place of these.
-        let cover = |side: f32| {
-            div()
-                .relative()
-                .flex_none()
-                .size(px(side))
-                .when(!turning, |d| d.child(cover_square(shown, side)))
-        };
+
         let line = |text: SharedString, alpha: f32| {
             div()
                 .truncate()
@@ -318,9 +326,16 @@ impl MusicPlayer {
                         .items_center()
                         .justify_center()
                         .child(
-                            cover(large)
+                            div()
                                 .id("full-cover")
+                                .relative()
+                                .flex_none()
+                                .size(px(large))
                                 .child(note_place(places, |places| &places.large))
+                                .when(!turning, |d| {
+                                    d.child(self.render_cover_strip(shown, large))
+                                        .child(touch_grip(0., Self::grab_cover, cx))
+                                })
                                 .when(has_lyrics, |d| {
                                     d.cursor_pointer().on_click(
                                         cx.listener(|this, _, _, cx| this.turn_to_lyrics(true, cx)),
@@ -331,8 +346,11 @@ impl MusicPlayer {
                 .child(
                     div()
                         .flex_none()
+                        .h(px(names_h))
                         .flex()
                         .flex_col()
+                        // Shorter ones stay next to the player.
+                        .justify_end()
                         .gap_0p5()
                         .opacity((1. - turned / 0.4).max(0.))
                         .child(
@@ -347,50 +365,56 @@ impl MusicPlayer {
                         .children(track.album.clone().map(|a| line(a, 0.65).text_xs())),
                 )
         });
-        let with_lyrics = lyrics
-            .filter(|_| turned > 0. || self.full_view.lyrics)
-            .map(|loaded| {
-                let visible = ((turned - 0.4) / 0.6).clamp(0., 1.);
-                let names = div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .opacity(visible)
-                    .child(
-                        line(track.title.clone(), 1.)
-                            .text_base()
-                            .font_weight(gpui::FontWeight::BOLD),
-                    )
-                    .children(track.artist.clone().map(|a| line(a, 0.8).text_sm()));
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("full-song")
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| this.turn_to_lyrics(false, cx)))
-                            .child(cover(SMALL).child(note_place(places, |places| &places.small)))
-                            .child(names),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            // They have a margin of their own.
-                            .mx(rems(-1.25))
-                            .opacity(visible)
-                            .child(self.render_lyric_lines(loaded, 0.82, cx)),
-                    )
-            });
+        let with_lyrics = (has_lyrics && (turned > 0. || self.full_view.lyrics)).then(|| {
+            let visible = ((turned - 0.4) / 0.6).clamp(0., 1.);
+            let names = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .opacity(visible)
+                .child(
+                    line(track.title.clone(), 1.)
+                        .text_base()
+                        .font_weight(gpui::FontWeight::BOLD),
+                )
+                .children(track.artist.clone().map(|a| line(a, 0.8).text_sm()));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .id("full-song")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.turn_to_lyrics(false, cx)))
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .size(px(SMALL))
+                                .child(note_place(places, |places| &places.small))
+                                // The moving one is drawn in its place.
+                                .when(!turning, |d| d.child(cover_square(shown, SMALL))),
+                        )
+                        .child(names),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        // They have a margin of their own.
+                        .mx(rems(-1.25))
+                        .opacity(visible)
+                        .children(lyrics.map(|loaded| self.render_lyric_lines(loaded, 0.82, cx))),
+                )
+        });
         let moving = turning.then(|| {
             let (left, top, side) = places.between(turned);
             div()
@@ -633,6 +657,13 @@ impl MusicPlayer {
 }
 
 const PLAY_BUTTON: f32 = 84.;
+
+/// Heights on a phone.
+const COMPACT_TOP_BAR: f32 = 52.;
+const COMPACT_PILL: f32 = 36.;
+/// Room for two lines of title, the artist and the album, in rems: their text
+/// sizes at the usual line height, and the gaps between them.
+const COMPACT_NAMES: f32 = (2. * 1.25 + 0.875 + 0.75) * 1.618 + 2. * 0.125;
 
 /// `v` scaled to a full-screen player `width` wide.
 fn player_size(v: f32, width: f32) -> f32 {

@@ -403,6 +403,7 @@ impl MusicPlayer {
         // It still shows while it slides down.
         if self.full_view.slide.is_none() || risen == 0. {
             self.full_view.lyrics = false;
+            self.full_view.swipe = None;
             self.full_view.turn = None;
             self.shown_song = None;
             self.song_wait = None;

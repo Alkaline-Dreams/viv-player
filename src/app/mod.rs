@@ -69,8 +69,9 @@ use crate::{
     theme::BASE_REM,
     ui::{
         color_picker::ColorPickerState,
+        cover_swipe::{Beside, CoverSwipe},
         crop_editor::CropEditor,
-        decoded_images::{self, DecodedImages},
+        decoded_images::{self, DecodedImages, header_size},
         player_slide::{CoverPlaces, Slide},
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
@@ -315,6 +316,11 @@ pub(crate) struct FullView {
     /// Between those two.
     pub(crate) turn: Option<Slide>,
     pub(crate) cover_places: Rc<CoverPlaces>,
+    /// The covers on their way sideways, on a phone.
+    pub(crate) swipe: Option<CoverSwipe>,
+    pub(crate) beside: Vec<Beside>,
+    /// The playing song is the previous one, rather than a next one.
+    pub(crate) went_back: bool,
 }
 
 impl FullView {
@@ -335,6 +341,21 @@ pub(crate) struct ShownSong {
     pub(crate) has_lyrics: bool,
     /// When the page was opened on this song, rather than changing to it.
     pub(crate) opened: Option<Instant>,
+}
+
+impl ShownSong {
+    pub(crate) fn new(track: Track, cover: Option<Arc<gpui::Image>>, has_lyrics: bool) -> Self {
+        Self {
+            track,
+            cover_size: cover
+                .as_ref()
+                .and_then(|cover| header_size(&cover.bytes))
+                .unwrap_or((1, 1)),
+            cover,
+            has_lyrics,
+            opened: None,
+        }
+    }
 }
 
 impl Drop for MusicPlayer {

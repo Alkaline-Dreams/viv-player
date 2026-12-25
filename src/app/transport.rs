@@ -358,6 +358,7 @@ impl MusicPlayer {
                 return;
             };
             self.skip_queue_to(ix);
+            self.full_view.went_back = false;
             self.meta = None;
             self.song_wait = None;
         }
@@ -416,6 +417,7 @@ impl MusicPlayer {
         let path = track.path.clone();
         let tag_duration = track.duration;
 
+        self.full_view.went_back = false;
         let resume_pos = self.restored_resume_pos.take().filter(|_| same_track);
         if !same_track {
             self.meta = None;
@@ -645,13 +647,13 @@ impl MusicPlayer {
     }
 
     /// The queue entry after the playing one, if there is any.
-    fn next_index(&self) -> Option<usize> {
+    pub(crate) fn next_index(&self) -> Option<usize> {
         let ix = usize::from(self.current.is_some());
         (ix < self.tracks.len()).then_some(ix)
     }
 
     /// Whether [`Self::next`] would play something rather than stop.
-    fn has_next(&self) -> bool {
+    pub(crate) fn has_next(&self) -> bool {
         self.next_index().is_some() || (self.repeat != Repeat::Off && self.can_refill())
     }
 
@@ -690,6 +692,7 @@ impl MusicPlayer {
         };
         let (id, path) = (track.id, track.path.clone());
         self.duration = track.duration;
+        self.full_view.went_back = false;
         self.meta = None;
         self.song_wait = None;
         self.lyrics_anim.reset();
@@ -704,12 +707,19 @@ impl MusicPlayer {
             self.begin_play(cx);
             return;
         }
+        self.play_previous(cx);
+    }
+
+    /// Go back to the song before, however far into this one it is.
+    pub(crate) fn play_previous(&mut self, cx: &mut Context<Self>) {
+        self.catch_up_gapless(cx);
         if !self.ensure_engine() {
             cx.notify();
             return;
         }
         if self.take_queue_back(cx) {
             self.play_first(false, Duration::ZERO, cx);
+            self.full_view.went_back = true;
         } else if self.active {
             self.seek_to(Duration::ZERO, cx);
         } else {

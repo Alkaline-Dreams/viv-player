@@ -165,6 +165,7 @@ impl Render for MusicPlayer {
         self.step_full_view(window);
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
+        self.step_cover_swipe(window, cx);
         self.step_lyrics(window, cx);
         self.step_lyrics_editor(window);
         self.step_smooth_scroll(window);
@@ -666,6 +667,7 @@ impl MusicPlayer {
                             TouchPhase::Ended => this.end_drag(cx),
                             TouchPhase::Cancelled => {
                                 this.seek_preview = None;
+                                this.let_go_of_cover();
                                 this.end_drag(cx);
                             }
                         })

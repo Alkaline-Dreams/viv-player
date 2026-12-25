@@ -17,7 +17,7 @@ use crate::{
     theme::{CORNER, TEXT, lerp, scaled, ui_scale, with_alpha},
     ui::{
         cover_shadow::{Spot, shadow_at},
-        decoded_images::{header_size, large_art_at, prepare_large_art},
+        decoded_images::{large_art_at, prepare_large_art},
         icons::{Icon, icon_tinted},
         lyrics_wipe::WipedLine,
         topbar::TOPBAR_HEIGHT,
@@ -198,16 +198,16 @@ impl MusicPlayer {
             Some(meta) => meta.large_art.clone(),
             None => track.thumb.clone(),
         };
-        self.shown_song = Some(ShownSong {
-            track: track.clone(),
-            cover_size: cover
-                .as_ref()
-                .and_then(|cover| header_size(&cover.bytes))
-                .unwrap_or((1, 1)),
-            cover,
-            has_lyrics,
+        let song = ShownSong {
             opened,
-        });
+            ..ShownSong::new(track.clone(), cover, has_lyrics)
+        };
+        let id = song.track.id;
+        if let Some(old) = self.shown_song.replace(song)
+            && old.track.id != id
+        {
+            self.cover_changed(old);
+        }
     }
 
     /// The Lyrics page is open and shows the cover, because the song has no

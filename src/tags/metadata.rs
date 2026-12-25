@@ -309,6 +309,17 @@ pub struct TrackMeta {
 }
 
 impl TrackMeta {
+    fn find_cover(&mut self, path: &Path, tagged: Option<&lofty::file::TaggedFile>) {
+        if let Some(pic) = tagged.and_then(best_picture) {
+            self.use_cover(pic.data());
+        }
+        if self.art.is_none()
+            && let Some(bytes) = folder_cover_path(path).and_then(|p| std::fs::read(p).ok())
+        {
+            self.use_cover(&bytes);
+        }
+    }
+
     fn use_cover(&mut self, bytes: &[u8]) {
         let hash = hash_bytes(bytes);
         let key = ThumbKey::Picture(hash);
@@ -394,23 +405,23 @@ impl TrackMeta {
 /// Blocking: read this on a background thread.
 pub fn read(path: &Path) -> TrackMeta {
     let mut meta = TrackMeta::default();
-    let tagged = Probe::open(path)
-        .ok()
-        .map(|p| p.options(ParseOptions::new().read_properties(false)))
-        .and_then(|p| p.read().ok());
+    let tagged = read_tags(path);
     meta.lyrics = lyrics::load(path, tagged.as_ref());
-
-    if let Some(file) = &tagged
-        && let Some(pic) = best_picture(file)
-    {
-        meta.use_cover(pic.data());
-    }
-    if meta.art.is_none()
-        && let Some(bytes) = folder_cover_path(path).and_then(|p| std::fs::read(p).ok())
-    {
-        meta.use_cover(&bytes);
-    }
+    meta.find_cover(path, tagged.as_ref());
     meta
+}
+
+/// Blocking: only the sharper cover, which [`read`] then has ready as well.
+pub fn read_large_cover(path: &Path) -> Option<Arc<Image>> {
+    let mut meta = TrackMeta::default();
+    meta.find_cover(path, read_tags(path).as_ref());
+    meta.large_art
+}
+
+fn read_tags(path: &Path) -> Option<lofty::file::TaggedFile> {
+    let probe = Probe::open(path).ok()?;
+    let options = ParseOptions::new().read_properties(false);
+    probe.options(options).read().ok()
 }
 
 /// The front cover if the file has one, else its first picture.

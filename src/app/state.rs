@@ -83,6 +83,8 @@ impl Track {
 pub(crate) enum SliderKind {
     Seek,
     Volume,
+    /// The cover of the full-screen player on a phone.
+    Cover,
     ColorSv,
     ColorHue,
     /// Moving the image in the crop window.

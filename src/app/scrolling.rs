@@ -211,6 +211,7 @@ impl MusicPlayer {
                 cx.notify();
             }
             Some(SliderKind::LyricsWaveform) => self.scrub_lyrics_waveform(position, cx),
+            Some(SliderKind::Cover) => self.drag_cover(position, cx),
             Some(SliderKind::Volume) => {
                 let v = fraction_in(self.volume_bounds.get(), position);
                 self.set_volume(v, cx);
@@ -402,7 +403,9 @@ impl MusicPlayer {
         {
             self.seek_fraction(fraction, cx);
         }
-        self.dragging = None;
+        if self.dragging.take() == Some(SliderKind::Cover) {
+            self.drop_cover(cx);
+        }
         cx.notify();
     }
 }
