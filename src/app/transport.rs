@@ -506,6 +506,7 @@ impl MusicPlayer {
                     this.lyrics_smooth.sync();
                     this.update_lyric_line();
                     this.find_missing_lyrics(cx);
+                    this.go_on_to_lyrics(cx);
                     cx.notify();
                 }
             })

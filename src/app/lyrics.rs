@@ -76,12 +76,12 @@ impl MusicPlayer {
     /// What to look for online for the playing song, if the user wants that and
     /// it hasn't got it.
     fn wanted_lyrics(&self) -> Option<Wanted> {
+        let track = self.current_track()?;
         let any = match self.settings.lyrics_lookup {
-            LyricsLookup::Off => return None,
-            LyricsLookup::Exact => false,
+            LyricsLookup::Off if self.full_view.lyrics_asked != Some(track.id) => return None,
+            LyricsLookup::Off | LyricsLookup::Exact => false,
             LyricsLookup::First => true,
         };
-        let track = self.current_track()?;
         if self.library_store.no_lyrics_lookup.contains(&track.path) {
             return None;
         }
@@ -109,9 +109,12 @@ impl MusicPlayer {
             return;
         }
         self.lyrics_lookup = Some((id, Lookup::Looking));
+        let asked = self.full_view.lyrics_asked == Some(id);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LOOKUP_DELAY).await;
+            if !asked {
+                cx.background_executor().timer(LOOKUP_DELAY).await;
+            }
             let wanted = this.update(cx, |this, cx| {
                 if this.lyrics_lookup != Some((id, Lookup::Looking)) {
                     return None;
@@ -152,10 +155,90 @@ impl MusicPlayer {
                     Ok(None) => Some((id, Lookup::NotFound)),
                     Err(trouble) => Some((id, Lookup::Failed(trouble))),
                 };
+                this.go_on_to_lyrics(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Have the full-screen player on a phone show the playing song's lyrics. If
+    /// it has none, they're looked for first, and then it's up to the user.
+    pub(crate) fn ask_for_lyrics(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current_track().map(|track| track.id) else {
+            return;
+        };
+        self.full_view.lyrics_asked = Some(id);
+        // It may be reachable again.
+        if matches!(self.current_lookup(), Some(Lookup::Failed(_))) {
+            self.lyrics_lookup = None;
+        }
+        self.go_on_to_lyrics(cx);
+    }
+
+    /// The lyrics the user asked for are being looked for.
+    pub(crate) fn finding_asked_lyrics(&self) -> bool {
+        let playing = self.current_track().map(|track| track.id);
+        playing.is_some()
+            && self.full_view.lyrics_asked == playing
+            && (self.meta.is_none() || self.current_lookup() == Some(Lookup::Looking))
+    }
+
+    /// The next step from [`Self::ask_for_lyrics`], each time more is known.
+    pub(crate) fn go_on_to_lyrics(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.full_view.lyrics_asked else {
+            return;
+        };
+        cx.notify();
+        let song = self.current_track().filter(|track| track.id == asked);
+        let song = song.map(|track| track.path.clone());
+        let (Some(path), true) = (song, self.full_view.open && self.compact_layout()) else {
+            self.full_view.lyrics_asked = None;
+            return;
+        };
+        if self.meta.is_none() {
+            if self.meta_loading.is_none() {
+                self.load_metadata(asked, path, cx);
+            }
+            return;
+        }
+        if self.lyrics().is_none() {
+            if self.current_lookup().is_none() {
+                self.find_missing_lyrics(cx);
+            }
+            if self.current_lookup() == Some(Lookup::Looking) {
+                return;
+            }
+        }
+        self.full_view.lyrics_asked = None;
+        if self.lyrics().is_some() {
+            // From the cover, even if the song before was on its lyrics.
+            self.full_view.lyrics &= self.full_view.turn.is_some();
+            self.turn_to_lyrics(true, cx);
+        } else if !self.dialog_open() && !self.show_settings {
+            self.open_lyrics_matches(true, cx);
+        }
+    }
+
+    /// The Lyrics page is for wide windows. On a phone, the full-screen player
+    /// has the lyrics.
+    pub(crate) fn leave_lyrics_page(&mut self) {
+        if self.nav != NavView::Lyrics || !self.compact_layout() {
+            return;
+        }
+        self.nav = self.last_non_lyrics_view.clone();
+        self.nav_back_stack.retain(|view| *view != NavView::Lyrics);
+        // It was opened from there.
+        if self.nav_back_stack.last() == Some(&self.nav) {
+            self.nav_back_stack.pop();
+        }
+        self.nav_forward_stack
+            .retain(|view| *view != NavView::Lyrics);
+        self.page_change = None;
+        self.full_view.open = true;
+        self.full_view.slide = None;
+        self.full_view.turn = None;
+        self.full_view.lyrics = self.lyrics().is_some();
     }
 
     /// Use these lyrics from online for a song from now on. `by_user`: they were
@@ -315,12 +398,23 @@ impl MusicPlayer {
         if self.current_track().is_some_and(|t| t.id == swap.track_id)
             && let Some(meta) = &mut self.meta
         {
+            let had_none = meta.lyrics.is_none();
             meta.lyrics = swap.next;
             self.lyrics_changed();
             let from = self.lyrics_anim.current().unwrap_or(0);
             self.lyrics_entered = self
                 .lyrics_showing()
                 .then(|| Entrance::Replaced(Instant::now(), from));
+            // The cover was there without any, so it has to make room.
+            if had_none
+                && self.compact_layout()
+                && self.full_view.open
+                && self.full_view.lyrics
+                && self.lyrics().is_some()
+            {
+                self.full_view.lyrics = false;
+                self.turn_to_lyrics(true, cx);
+            }
             if swap.then_find {
                 self.find_missing_lyrics(cx);
             }
@@ -408,6 +502,7 @@ impl MusicPlayer {
             self.shown_song = None;
             self.song_wait = None;
         }
+        self.full_view.lyrics_asked = None;
         self.context_menu = None;
         self.lyrics_sync_open = false;
         self.update_lyric_line();

@@ -182,7 +182,7 @@ impl MusicPlayer {
             return;
         }
         let large = f32::from(self.full_view.cover_places.large.get().size.width);
-        if let Some(shown) = self.shown_song.as_ref().filter(|shown| shown.has_lyrics)
+        if let Some(shown) = &self.shown_song
             && large > 0.
         {
             for side in drawn_sides(large) {

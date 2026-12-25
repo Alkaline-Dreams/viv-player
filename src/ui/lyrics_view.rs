@@ -346,9 +346,9 @@ impl MusicPlayer {
                         d.child(
                             lyrics_button("lyrics-change", label)
                                 .text_color(with_alpha(TEXT, 0.85))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.open_lyrics_matches(cx)),
-                                ),
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_lyrics_matches(false, cx);
+                                })),
                         )
                     })
                     .child(edit)
@@ -363,7 +363,7 @@ impl MusicPlayer {
                 let find = (lookup != Some(Lookup::Looking)).then(|| {
                     lyrics_button("lyrics-find", "Find online")
                         .text_color(with_alpha(TEXT, 0.85))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_lyrics_matches(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_lyrics_matches(false, cx)))
                 });
                 actions
                     .children(news.map(|news| note(news.into())))

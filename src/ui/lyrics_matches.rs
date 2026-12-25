@@ -33,6 +33,8 @@ pub(crate) struct LyricsMatches {
     words_only: bool,
     /// `None` while they're being looked up.
     found: Option<Result<Vec<Match>, Trouble>>,
+    /// The full-screen player on a phone shows the ones that are picked.
+    then_show: bool,
 }
 
 impl Trouble {
@@ -100,8 +102,9 @@ fn choice(
 }
 
 impl MusicPlayer {
-    /// Look up the playing song and show what there is to pick from.
-    pub(crate) fn open_lyrics_matches(&mut self, cx: &mut Context<Self>) {
+    /// Look up the playing song and show what there is to pick from. With
+    /// `then_show`, a phone turns to the lyrics once they're picked.
+    pub(crate) fn open_lyrics_matches(&mut self, then_show: bool, cx: &mut Context<Self>) {
         let Some(track) = self.current_track() else {
             return;
         };
@@ -122,6 +125,7 @@ impl MusicPlayer {
             own: None,
             words_only: false,
             found: None,
+            then_show,
         });
         cx.notify();
         let own = cx.background_executor().spawn({
@@ -173,7 +177,7 @@ impl MusicPlayer {
         let Some(open) = &self.lyrics_matches else {
             return;
         };
-        let (track_id, path) = (open.track_id, open.path.clone());
+        let (track_id, path, then_show) = (open.track_id, open.path.clone(), open.then_show);
         let picked = match &open.found {
             Some(Ok(found)) => found.get(ix).cloned(),
             _ => None,
@@ -181,6 +185,10 @@ impl MusicPlayer {
         self.dismiss(Dialog::LyricsMatches);
         if let Some(picked) = picked {
             self.use_found_lyrics(track_id, path, picked, true, cx);
+            if then_show {
+                self.full_view.lyrics_asked = Some(track_id);
+                self.go_on_to_lyrics(cx);
+            }
         }
         cx.notify();
     }
@@ -276,6 +284,7 @@ impl MusicPlayer {
         let matters = open.own.is_some()
             || current.is_some()
             || kept
+            || open.then_show
             || self.settings.lyrics_lookup != LyricsLookup::Off;
         let own = matters.then(|| {
             let (title, note) = match &open.own {

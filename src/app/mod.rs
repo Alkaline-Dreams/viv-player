@@ -313,6 +313,8 @@ pub(crate) struct FullView {
     pub(crate) slide: Option<Slide>,
     /// On a phone, it shows the lyrics instead of the large cover.
     pub(crate) lyrics: bool,
+    /// The song whose lyrics it's to show as soon as it has some.
+    pub(crate) lyrics_asked: Option<u64>,
     /// Between those two.
     pub(crate) turn: Option<Slide>,
     pub(crate) cover_places: Rc<CoverPlaces>,

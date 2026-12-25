@@ -160,6 +160,7 @@ impl Render for MusicPlayer {
         }
         self.ensure_view_cache();
         self.sync_selection();
+        self.leave_lyrics_page();
         self.step_dialogs(window);
         self.step_page_change(window);
         self.step_full_view(window);

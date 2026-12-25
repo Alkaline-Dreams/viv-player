@@ -55,6 +55,13 @@ impl MusicPlayer {
     fn navigate_internal(&mut self, target: NavView, going: Going, cx: &mut Context<Self>) {
         self.context_menu = None;
         self.drag = None;
+        if target == NavView::Lyrics && self.compact_layout() {
+            if !self.full_view.open {
+                self.toggle_full_view(cx);
+            }
+            self.ask_for_lyrics(cx);
+            return;
+        }
         // Going somewhere means seeing it.
         if self.full_view.open && self.compact_layout() {
             self.toggle_full_view(cx);

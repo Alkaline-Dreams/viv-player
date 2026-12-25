@@ -184,6 +184,11 @@ impl MusicPlayer {
                 let waiting = shown.track.id != current.id || self.meta.is_none();
                 let has_lyrics = lyrics.is_some() || waiting && shown.has_lyrics;
                 let on_lyrics = has_lyrics && self.full_view.lyrics;
+                let lyrics_label = if self.finding_asked_lyrics() {
+                    "Looking…"
+                } else {
+                    "Lyrics"
+                };
                 let pill = |id, glyph, label, on: bool| {
                     let rest = if on { 0.24 } else { 0.10 };
                     div()
@@ -223,13 +228,15 @@ impl MusicPlayer {
                             .justify_center()
                             .gap_3()
                             .child(
-                                pill("full-open-lyrics", Icon::Lyrics, "Lyrics", on_lyrics)
+                                pill("full-open-lyrics", Icon::Lyrics, lyrics_label, on_lyrics)
+                                    // The same width with either label.
+                                    .min_w(rems(6.25))
+                                    .justify_center()
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if has_lyrics {
-                                            this.turn_to_lyrics(!on_lyrics, cx);
+                                        if on_lyrics {
+                                            this.turn_to_lyrics(false, cx);
                                         } else {
-                                            // Where they can be looked for.
-                                            this.navigate(NavView::Lyrics, cx);
+                                            this.ask_for_lyrics(cx);
                                         }
                                     })),
                             )
