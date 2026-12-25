@@ -39,7 +39,7 @@ impl MusicPlayer {
 
         let songs = self.view_cache.history_songs();
         let list = if !songs.is_empty() {
-            self.render_library_track_list(songs, false, false, cx)
+            self.render_library_track_list(songs, false, false, None, cx)
         } else if !self.search_query.trim().is_empty() {
             self.no_matches("songs")
         } else if open == HistoryList::Forgotten {

@@ -42,4 +42,5 @@ pub mod tag_editor;
 pub mod text_edit;
 mod topbar;
 mod track_info;
+mod whole_page;
 pub mod widgets;

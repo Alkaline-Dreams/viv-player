@@ -23,6 +23,7 @@ use crate::{
         player_bar::PLAYER_BAR_HEIGHT,
         songs::play_buttons,
         topbar::TOPBAR_HEIGHT,
+        whole_page::PAGE_COVER,
         widgets::{TextTooltip, empty_placeholder},
     },
 };
@@ -395,7 +396,7 @@ impl MusicPlayer {
 
         // Like a playlist's: point at the cover to change it.
         let side = scaled(if compact {
-            148.
+            PAGE_COVER
         } else {
             self.header_cover(ALBUM_HERO_ART, 0.)
         });
@@ -422,13 +423,19 @@ impl MusicPlayer {
             );
         let cover = with_shadow(tile, album.thumb.as_ref(), side);
 
+        let songs = Arc::from(filtered);
+        let header = page_header(cover, album.title, facts, buttons, compact);
+        if compact {
+            let header = Some(header.into_any_element());
+            return self.render_library_track_list(songs, true, false, header, cx);
+        }
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(page_header(cover, album.title, facts, buttons, compact))
-            .child(self.render_library_track_list(Arc::from(filtered), true, false, cx))
+            .child(header)
+            .child(self.render_library_track_list(songs, true, false, None, cx))
             .into_any_element()
     }
 }

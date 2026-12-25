@@ -102,6 +102,9 @@ impl MusicPlayer {
             NavView::AlbumDetail(_) | NavView::ArtistDetail(_) | NavView::Playlist(_) => None,
         };
         let title_here = title.is_some() && self.nav != NavView::Lyrics;
+        // On a phone it's here once that is scrolled out of view.
+        let scrolled_title = self.scrolled_title();
+        let scrolled = scrolled_title.as_ref().map_or(0., |(_, shown)| *shown);
         let left = div()
             .flex()
             .items_center()
@@ -136,6 +139,17 @@ impl MusicPlayer {
                                     .child(m),
                             )
                         }),
+                )
+            })
+            .when_some(scrolled_title, |d, (title, shown)| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .text_lg()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .truncate()
+                        .opacity(shown)
+                        .child(title),
                 )
             });
 
@@ -335,10 +349,11 @@ impl MusicPlayer {
                 .w_full()
                 .flex()
                 .flex_col()
-                .when(title_here, |d| {
-                    d.border_b_1()
-                        .border_color(with_alpha(0xffffff, LINE_ALPHA))
-                })
+                .border_b_1()
+                .border_color(with_alpha(
+                    0xffffff,
+                    LINE_ALPHA * if title_here { 1. } else { scrolled },
+                ))
                 .child(
                     div()
                         .flex()

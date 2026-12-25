@@ -434,7 +434,7 @@ impl Render for MusicPlayer {
                     return d.child(self.render_full_view(window, cx));
                 }
                 let compact = self.compact_layout();
-                let above = compact.then_some(insets.top);
+                let above = compact.then(|| (insets.top, px(self.whole_page_scrolled())));
                 let main_area = div()
                     .relative()
                     .flex_1()
@@ -520,19 +520,20 @@ impl Render for MusicPlayer {
 /// `opacity` can't be left to the element: it would apply to the color and to
 /// what darkens it one by one, and the color would show through at the bottom.
 ///
-/// On a phone, `above` is the height of the status bar, which it starts behind.
-fn render_page_wash(wash: Wash, opacity: f32, above: Option<Pixels>) -> Div {
+/// On a phone, `above` is the height of the status bar, which it starts behind,
+/// and how far the page is scrolled.
+fn render_page_wash(wash: Wash, opacity: f32, above: Option<(Pixels, Pixels)>) -> Div {
     let (start, end) = wash.colors.unwrap_or_else(|| {
         let accent = Tint::accent().over(BG, 0.16);
         (accent, accent)
     });
-    if let Some(above) = above {
+    if let Some((above, scrolled)) = above {
         // Mobile GPUs are fill-rate bound: use a single clean vertical gradient
         // instead of 60+ overlapping strips and giant blurred BoxShadow hills.
         let height = scaled(wash.height).round();
         return div()
             .absolute()
-            .top(-above)
+            .top(-above - scrolled)
             .left_0()
             .w_full()
             .h(above + px(height))

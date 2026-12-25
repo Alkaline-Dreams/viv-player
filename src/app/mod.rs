@@ -156,6 +156,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) selection: Selection,
     pub(crate) playlist_scroll: UniformListScrollHandle,
     pub(crate) library_scroll: UniformListScrollHandle,
+    /// Where the first song is in it, on a page that scrolls as a whole.
+    pub(crate) songs_from: Rc<Cell<Pixels>>,
     pub(crate) grid_scroll: UniformListScrollHandle,
     pub(crate) playlist_smooth: SmoothScroll,
     pub(crate) library_smooth: SmoothScroll,
@@ -500,6 +502,7 @@ impl MusicPlayer {
             selection: Selection::default(),
             playlist_scroll: playlist_scroll.clone(),
             library_scroll: library_scroll.clone(),
+            songs_from: Rc::default(),
             grid_scroll: grid_scroll.clone(),
             playlist_smooth: SmoothScroll::new(playlist_scroll.0.borrow().base_handle.clone()),
             library_smooth: SmoothScroll::new(library_scroll.0.borrow().base_handle.clone()),

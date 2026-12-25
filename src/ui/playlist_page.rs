@@ -34,6 +34,7 @@ use crate::{
         playlist_cover::{playlist_cover_shadow, render_playlist_cover_box, with_gradient},
         song_row::{Credit, SongRow},
         songs::{SongTable, number_width, track_note},
+        whole_page::PAGE_COVER,
         widgets::{DraggedTrack, TextTooltip, action_btn, empty_placeholder, name_field},
     },
 };
@@ -175,6 +176,11 @@ impl MusicPlayer {
             cx.notify();
         }));
 
+        if self.compact_layout() {
+            let sort_bar = self.render_sort_header(count, SongTable::Playlist(pl_ix), cx);
+            let header = div().flex().flex_col().child(hero).child(sort_bar);
+            return self.with_header(header.into_any_element(), list);
+        }
         div()
             .flex_1()
             .min_h_0()
@@ -234,7 +240,7 @@ impl MusicPlayer {
 
         let compact = self.compact_layout();
         let cover_px = scaled(if compact {
-            148.
+            PAGE_COVER
         } else {
             self.header_cover(PLAYLIST_HERO_ART, 0.)
         });
@@ -287,7 +293,7 @@ impl MusicPlayer {
                 }
             })
             // The cover picker can be taller than a small window.
-            .when(picking_cover, |d| {
+            .when(picking_cover && !(compact && row_count > 0), |d| {
                 d.min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.cover_smooth.handle)

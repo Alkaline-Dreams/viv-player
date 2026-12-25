@@ -358,6 +358,11 @@ impl MusicPlayer {
                 .id("artist-albums-strip")
                 .flex_none()
                 .overflow_x_scroll()
+                // Up and down is for the whole page.
+                .when(compact, |mut d| {
+                    d.style().restrict_scroll_to_axis = Some(true);
+                    d
+                })
                 .track_scroll(&self.artist_albums_smooth.handle)
                 .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                     this.artist_albums_smooth.on_scroll(ev.delta.precise());
@@ -377,9 +382,8 @@ impl MusicPlayer {
                 }))
         });
 
-        div()
-            .flex_1()
-            .min_h_0()
+        let header = div()
+            .flex_none()
             .flex()
             .flex_col()
             .child(page_header(picture, artist.name, facts, buttons, compact))
@@ -392,8 +396,19 @@ impl MusicPlayer {
                 };
                 page.child(line()).child(albums).child(line())
             })
-            .child(self.render_sort_header(filtered.len(), SongTable::Artist, cx))
-            .child(self.render_library_track_list(Arc::from(filtered), false, false, cx))
+            .child(self.render_sort_header(filtered.len(), SongTable::Artist, cx));
+        let songs = Arc::from(filtered);
+        if compact {
+            let header = Some(header.into_any_element());
+            return self.render_library_track_list(songs, false, false, header, cx);
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(self.render_library_track_list(songs, false, false, None, cx))
             .into_any_element()
     }
 }

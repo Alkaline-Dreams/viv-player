@@ -100,7 +100,7 @@ impl MusicPlayer {
         }
 
         let sort_bar = self.render_sort_header(indices.len(), SongTable::Library, cx);
-        let list = self.render_library_track_list(indices, false, favorites_only, cx);
+        let list = self.render_library_track_list(indices, false, favorites_only, None, cx);
 
         div()
             .flex_1()
@@ -479,11 +479,13 @@ impl MusicPlayer {
     }
 
     /// Virtualized track list used by Songs, Favorites, Album Detail, and Artist Detail.
+    /// A `header` scrolls along with it.
     pub(crate) fn render_library_track_list(
         &self,
         indices: std::sync::Arc<[usize]>,
         use_album_track_numbers: bool,
         favorites_source: bool,
+        header: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = indices.len();
@@ -588,6 +590,9 @@ impl MusicPlayer {
             this.library_smooth.on_scroll(ev.delta.precise());
             cx.notify();
         }));
+        if let Some(header) = header {
+            return self.with_header(header, list);
+        }
         let list = if slides {
             self.sliding_table(list.into_any_element(), cx)
         } else {
