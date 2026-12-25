@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AnyElement, Context, Div, Stateful, Window, deferred, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
     app::{MusicPlayer, state::InfoModalState},
-    theme::{scaled, with_alpha},
+    theme::{BG, TEXT, scaled, with_alpha},
     ui::{
         crop_editor::CropEditor, lyrics_editor::LyricsEditor, lyrics_matches::LyricsMatches,
         page_change::part, tag_editor::TagEditor,
@@ -401,18 +401,10 @@ impl MusicPlayer {
         backdrop: Stateful<Div>,
         card: Stateful<Div>,
     ) -> AnyElement {
-        let leaving = self.dialogs.drawing;
-        let look = leaving.unwrap_or_else(|| {
-            let open = &self.dialogs.motion.open;
-            open.iter()
-                .find(|open| open.dialog == dialog)
-                .map_or(Look::SETTLED, |open| open.look(Instant::now()))
-        });
-        let dpr = self.scale_factor.max(1.);
-        let down = (scaled(look.down) * dpr).round() / dpr;
+        let look = self.look_of(dialog);
         let card = card
             .relative()
-            .top(px(down))
+            .top(px(self.whole_pixels(look.down)))
             .when(look.visible < 1., |d| d.opacity(look.visible));
         let insets = self.window_insets;
         deferred(
@@ -423,14 +415,62 @@ impl MusicPlayer {
                 .pl(insets.left)
                 .bg(with_alpha(0x000000, DIM * look.dim))
                 .child(card)
-                // Its buttons are for what's no longer there.
-                .when(leaving.is_some(), |d| {
-                    d.child(div().absolute().inset_0().occlude())
-                }),
+                .children(self.leaving_cover()),
         )
         // The licenses are over Settings, which they're opened from.
         .with_priority(if dialog == Dialog::Credits { 3 } else { 2 })
         .into_any_element()
+    }
+
+    /// Have a dialog take up the whole window instead. It comes and goes the
+    /// same way, but there's nothing around it to dim.
+    pub(super) fn place_page(&self, dialog: Dialog, page: Stateful<Div>) -> AnyElement {
+        let look = self.look_of(dialog);
+        let insets = self.window_insets;
+        deferred(
+            div()
+                .occlude()
+                .absolute()
+                .inset_0()
+                .pt(insets.top)
+                .pr(insets.right)
+                .pb(insets.bottom)
+                .pl(insets.left)
+                .bg(rgb(BG))
+                .text_color(rgb(TEXT))
+                .when(look.visible < 1., |d| d.opacity(look.visible))
+                .child(
+                    page.relative()
+                        .top(px(self.whole_pixels(look.down)))
+                        .size_full()
+                        .flex()
+                        .flex_col(),
+                )
+                .children(self.leaving_cover()),
+        )
+        .with_priority(2)
+        .into_any_element()
+    }
+
+    fn look_of(&self, dialog: Dialog) -> Look {
+        self.dialogs.drawing.unwrap_or_else(|| {
+            let open = &self.dialogs.motion.open;
+            open.iter()
+                .find(|open| open.dialog == dialog)
+                .map_or(Look::SETTLED, |open| open.look(Instant::now()))
+        })
+    }
+
+    fn whole_pixels(&self, down: f32) -> f32 {
+        let dpr = self.scale_factor.max(1.);
+        (scaled(down) * dpr).round() / dpr
+    }
+
+    /// Goes over a dialog on its way out, whose buttons are for what's no longer
+    /// there.
+    fn leaving_cover(&self) -> Option<Div> {
+        let leaving = self.dialogs.drawing.is_some();
+        leaving.then(|| div().absolute().inset_0().occlude())
     }
 }
 
