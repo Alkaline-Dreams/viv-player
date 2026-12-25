@@ -1,42 +1,30 @@
 package systems.alkaline.vivplayer;
 
+import android.content.Context;
+import android.media.AudioManager;
 import android.os.Process;
+import android.view.KeyEvent;
 import android.view.View;
-import android.widget.EditText;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import dev.gpui.mobile.GpuiActivity;
 
 /** The player's one screen. */
 public final class PlayerActivity extends GpuiActivity {
-    /** The unseen text box that GPUI has the on-screen keyboard type into. */
-    private View typing;
+    private Keys keys;
 
     @Override
-    public void gpuiShowKeyboard(int keyboardType, long session) {
-        runOnUiThread(() -> {
-            if (typing != null) {
-                typing.setFocusable(true);
-                typing.setFocusableInTouchMode(true);
-            }
-        });
-        super.gpuiShowKeyboard(keyboardType, session);
+    public void setContentView(View view) {
+        keys = new Keys(this);
+        keys.addView(view);
+        super.setContentView(keys);
     }
 
-    /**
-     * Android gives the text box its focus right back, as there's nothing else
-     * to focus. It would then pass on Back a second time, and the keyboard would
-     * open again when coming back to the player.
-     */
+    /** Only GPUI's unseen text box, which the on-screen keyboard types into. */
     @Override
-    public void gpuiHideKeyboard(long session) {
-        super.gpuiHideKeyboard(session);
-        runOnUiThread(() -> {
-            View focused = getCurrentFocus();
-            if (focused instanceof EditText) {
-                typing = focused;
-                typing.setFocusable(false);
-            }
-        });
+    public void addContentView(View view, ViewGroup.LayoutParams size) {
+        keys.addView(view, size);
     }
 
     /** Only called when the player has nothing to close or go back to. */
@@ -54,5 +42,46 @@ public final class PlayerActivity extends GpuiActivity {
         // GPUI can start only once in a process, and Android would use this one
         // again the next time the app is opened.
         Process.killProcess(Process.myPid());
+    }
+
+    /**
+     * Gives Android the volume and headphone buttons before GPUI gets them. It
+     * has no use for them, but wouldn't pass them on.
+     *
+     * Keys only come by here while this or something in it has the focus. It
+     * also takes the focus once the keyboard is closed. The text box would get
+     * it back otherwise, pass on Back a second time, and have the keyboard open
+     * again when coming back to the player.
+     */
+    private static final class Keys extends FrameLayout {
+        Keys(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
+            requestFocus();
+        }
+
+        @Override
+        public boolean dispatchKeyEventPreIme(KeyEvent event) {
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_VOLUME_UP:
+                case KeyEvent.KEYCODE_VOLUME_DOWN:
+                case KeyEvent.KEYCODE_VOLUME_MUTE:
+                    getRootView().dispatchKeyEvent(event);
+                    return true;
+                case KeyEvent.KEYCODE_HEADSETHOOK:
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_STOP:
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    getContext().getSystemService(AudioManager.class).dispatchMediaKeyEvent(event);
+                    return true;
+                default:
+                    return super.dispatchKeyEventPreIme(event);
+            }
+        }
     }
 }
