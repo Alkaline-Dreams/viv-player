@@ -85,6 +85,8 @@ pub(crate) enum SliderKind {
     Volume,
     /// The cover of the full-screen player on a phone.
     Cover,
+    /// The small player on a phone, which pulls up the full-screen one.
+    Player,
     ColorSv,
     ColorHue,
     /// Moving the image in the crop window.

@@ -1,6 +1,6 @@
 //! How the full-screen player opens and closes on a phone. It slides up from the
 //! small player above the tabs, which fades into it while the tabs go down out of
-//! the way, and closes the other way around.
+//! the way, and closes the other way around. A finger can pull it up as well.
 
 use std::{
     cell::Cell,
@@ -8,13 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{Bounds, Canvas, Context, Div, Pixels, Window, canvas, div, prelude::*, px};
+use gpui::{Bounds, Canvas, Context, Div, Pixels, Point, Window, canvas, div, prelude::*, px};
 
 use crate::{
-    app::{MusicPlayer, state::NavView},
+    app::{
+        MusicPlayer,
+        state::{NavView, SliderKind},
+    },
     lyrics::swap::{Entrance, Start},
     theme::lerp,
-    ui::{lyrics_view::keep_cover, page_change::part},
+    ui::{
+        cover_swipe::{FLICK, FLICK_AT_LEAST, FingerSpeed, TAP},
+        lyrics_view::keep_cover,
+        page_change::part,
+    },
 };
 
 /// Of the small player, with its lines at the top.
@@ -25,6 +32,11 @@ pub(super) const TABS_HEIGHT: f32 = 57.;
 const OPENING: Duration = Duration::from_millis(340);
 const CLOSING: Duration = Duration::from_millis(280);
 const TURNING: Duration = Duration::from_millis(400);
+/// However quickly it was flicked.
+const SHORTEST: Duration = Duration::from_millis(140);
+
+/// How far up it has to be pulled to go on opening.
+const FAR_ENOUGH: f32 = 0.35;
 
 /// Side of the small cover above the lyrics.
 pub(super) const SMALL_COVER: f32 = 56.;
@@ -50,6 +62,9 @@ pub(crate) struct Slide {
     /// the large cover is read for it, and would be missing from the movement.
     since: Option<Instant>,
     drawn: bool,
+    time: Duration,
+    /// A finger has it, so it stays where it is.
+    held: bool,
     /// It's the cover on its way to the lyrics, or back.
     turning: bool,
 }
@@ -61,6 +76,8 @@ impl Slide {
             from,
             since: None,
             drawn: false,
+            time: if opening { OPENING } else { CLOSING },
+            held: false,
             turning: false,
         }
     }
@@ -68,21 +85,46 @@ impl Slide {
     fn turning(to_lyrics: bool, from: f32) -> Self {
         Self {
             turning: true,
+            time: TURNING,
             ..Self::new(to_lyrics, from)
         }
     }
 
+    fn held() -> Self {
+        Self {
+            held: true,
+            ..Self::new(true, 0.)
+        }
+    }
+
+    /// Goes on by itself, as quickly as the finger let go of it. `speed` is
+    /// upwards, in ways per second.
+    fn let_go(&self, opening: bool, speed: f32, now: Instant) -> Self {
+        let mut slide = Self::new(opening, self.from);
+        let (left, speed) = if opening {
+            (1. - self.from, speed)
+        } else {
+            (self.from, -speed)
+        };
+        if speed > 0. {
+            // It starts with three times its average speed: see `risen`.
+            let time = Duration::from_secs_f32((3. * left / speed).min(1.));
+            slide.time = time.clamp(SHORTEST, slide.time);
+        }
+        slide.drawn = self.drawn;
+        slide.since = self.drawn.then_some(now);
+        slide
+    }
+
     /// How far up it is, from 0 to 1.
     fn risen(&self, now: Instant) -> f32 {
+        if self.held {
+            return self.from;
+        }
         let to = if self.opening { 1. } else { 0. };
-        let time = match (self.turning, self.opening) {
-            (true, _) => TURNING,
-            (false, true) => OPENING,
-            (false, false) => CLOSING,
-        };
         let mut t = self
             .since
-            .map_or(0., |since| part(now.duration_since(since), time));
+            .map_or(0., |since| part(now.duration_since(since), self.time));
         if self.turning {
             // The cover is small enough to follow with the eye, so it gets going
             // gently instead of being elsewhere in the next frame.
@@ -94,11 +136,34 @@ impl Slide {
 
     /// Called before each time it's drawn. Returns whether it's still moving.
     fn step(&mut self, now: Instant) -> bool {
-        if std::mem::replace(&mut self.drawn, true) {
+        if std::mem::replace(&mut self.drawn, true) && !self.held {
             self.since.get_or_insert(now);
         }
         let to = if self.opening { 1. } else { 0. };
         self.since.is_none() || self.risen(now) != to
+    }
+}
+
+/// What a tap on part of the small player does.
+type Tap = fn(&mut MusicPlayer, &mut Context<MusicPlayer>);
+
+/// A finger on the small player.
+pub(crate) struct Pull {
+    start: Point<Pixels>,
+    /// Upwards.
+    speed: FingerSpeed,
+    tapping: bool,
+    /// None opens the full-screen player.
+    tap: Option<Tap>,
+}
+
+/// Whether a player that's let go of here goes on opening. `pulled` is how many
+/// pixels up it is, and `speed` how many it moves up in a second.
+fn goes_up(risen: f32, pulled: f32, speed: f32) -> bool {
+    if speed.abs() >= FLICK && pulled >= FLICK_AT_LEAST {
+        speed > 0.
+    } else {
+        risen >= FAR_ENOUGH
     }
 }
 
@@ -221,7 +286,9 @@ impl MusicPlayer {
             return;
         };
         // Once more after it's over, for what's drawn apart from the player.
-        window.request_animation_frame();
+        if !slide.held {
+            window.request_animation_frame();
+        }
         if compact && slide.step(Instant::now()) {
             return;
         }
@@ -229,6 +296,113 @@ impl MusicPlayer {
         if !self.full_view.open && self.nav == NavView::Lyrics {
             self.lyrics_entered = Some(Entrance::Opened(Instant::now(), Start::Waiting));
         }
+    }
+
+    /// How far up the small player goes to become the full-screen one, which is
+    /// the height of the page above it.
+    fn slide_height(&self) -> Pixels {
+        let insets = self.window_insets;
+        px(self.window_height - SMALL_PLAYER_HEIGHT - TABS_HEIGHT) + insets.top
+    }
+
+    /// A finger is on the small player. The full-screen one is there from then on,
+    /// so that its cover is ready once it moves.
+    pub(super) fn grab_player(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.grab_player_at(at, None, cx);
+    }
+
+    /// The same for its buttons, which do this if they're only tapped.
+    pub(super) fn grab_player_button(
+        &mut self,
+        at: Point<Pixels>,
+        tap: Tap,
+        cx: &mut Context<Self>,
+    ) {
+        self.grab_player_at(at, Some(tap), cx);
+    }
+
+    fn grab_player_at(&mut self, at: Point<Pixels>, tap: Option<Tap>, cx: &mut Context<Self>) {
+        if self.dragging.is_some() || self.full_view.shown() {
+            return;
+        }
+        if tap.is_none() {
+            self.hold_player(cx);
+        }
+        self.full_view.pull = Some(Pull {
+            start: at,
+            speed: FingerSpeed::new(-f32::from(at.y), Instant::now()),
+            tapping: true,
+            tap,
+        });
+        self.dragging = Some(SliderKind::Player);
+    }
+
+    /// Open the full-screen player for a finger to move, all the way down.
+    fn hold_player(&mut self, cx: &mut Context<Self>) {
+        self.toggle_full_view(cx);
+        self.full_view.slide = Some(Slide::held());
+    }
+
+    pub(crate) fn pull_player(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // Something else may have closed it.
+        let Some(mut pull) = self.full_view.pull.take() else {
+            return;
+        };
+        let up = f32::from(pull.start.y - at.y);
+        pull.tapping &= up.hypot(f32::from(at.x - pull.start.x)) < TAP;
+        pull.speed.moved_to(-f32::from(at.y), Instant::now());
+        if !pull.tapping && up > 0. && !self.full_view.shown() {
+            self.hold_player(cx);
+        }
+        self.full_view.pull = Some(pull);
+        let height = f32::from(self.slide_height()).max(1.);
+        if let Some(slide) = self.full_view.slide.as_mut().filter(|slide| slide.held) {
+            slide.from = (up / height).clamp(0., 1.);
+            cx.notify();
+        }
+    }
+
+    /// The finger was lifted.
+    pub(crate) fn drop_player(&mut self, cx: &mut Context<Self>) {
+        let Some(pull) = self.full_view.pull.take() else {
+            return;
+        };
+        if let Some(tap) = pull.tap.filter(|_| pull.tapping) {
+            tap(self, cx);
+            return;
+        }
+        let speed = pull.speed.at_release(Instant::now());
+        self.let_go_of_held(pull.tapping, speed, cx);
+    }
+
+    /// Stop pulling up the player, which goes back down.
+    pub(crate) fn let_go_of_player(&mut self, cx: &mut Context<Self>) {
+        if self.dragging == Some(SliderKind::Player) {
+            self.dragging = None;
+            self.full_view.pull = None;
+            self.let_go_of_held(false, -FLICK, cx);
+        }
+    }
+
+    fn let_go_of_held(&mut self, tapped: bool, speed: f32, cx: &mut Context<Self>) {
+        let Some(held) = self.full_view.slide.take_if(|slide| slide.held) else {
+            return;
+        };
+        let height = f32::from(self.slide_height()).max(1.);
+        let opens = tapped || goes_up(held.from, held.from * height, speed);
+        let next = if tapped {
+            Some(Slide::new(true, held.from))
+        } else {
+            // It's down already if it never moved. The next touch can be there right
+            // away: after a scroll, Android's touches come with a cancelled one first.
+            let moves = opens || held.from > 0.;
+            moves.then(|| held.let_go(opens, speed / height, Instant::now()))
+        };
+        if !opens {
+            self.toggle_full_view(cx);
+        }
+        self.full_view.slide = next;
+        cx.notify();
     }
 
     /// The full-screen player on its way up or down over the `page`.
@@ -242,7 +416,7 @@ impl MusicPlayer {
         let insets = self.window_insets;
         let whole = px(self.window_height) + insets.top + insets.bottom;
         let tabs = px(TABS_HEIGHT) + insets.bottom;
-        let page_height = whole - px(SMALL_PLAYER_HEIGHT) - tabs;
+        let page_height = self.slide_height();
         let dpr = self.scale_factor.max(1.);
         let top = px((f32::from(page_height) * (1. - risen) * dpr).round() / dpr);
         // One is gone before the other can be read.
@@ -357,6 +531,34 @@ mod tests {
         }
         assert_eq!(drawn_side(SMALL_COVER, large), SMALL_COVER);
         assert_eq!(drawn_side(large + 0.1, large), large);
+    }
+
+    #[test]
+    fn it_stays_where_a_finger_holds_it() {
+        let start = Instant::now();
+        let mut slide = Slide::held();
+        slide.from = 0.4;
+        for ms in [0, 16, 5000] {
+            let now = start + Duration::from_millis(ms);
+            assert!(slide.step(now));
+            assert_eq!(slide.risen(now), 0.4);
+        }
+        // From there it goes on at once, and no slower than the finger did.
+        let gone = |speed| slide.let_go(true, speed, start);
+        let next = start + Duration::from_millis(16);
+        assert!((gone(0.).risen(start) - 0.4).abs() < 1e-6);
+        assert!(gone(0.).risen(next) > 0.4);
+        assert!(gone(6.).risen(next) > 0.4 + 6. * 0.016 * 0.9);
+        assert_eq!(gone(100.).time, SHORTEST);
+        assert_eq!(slide.let_go(false, 0., start).risen(start + CLOSING), 0.);
+    }
+
+    #[test]
+    fn it_opens_when_pulled_far_or_quickly() {
+        assert!(goes_up(0.5, 350., 0.) && !goes_up(0.2, 140., 0.));
+        assert!(goes_up(0.1, 70., 900.) && !goes_up(0.01, 7., 900.));
+        // Flicked back down, however far up it was.
+        assert!(!goes_up(0.8, 560., -900.));
     }
 
     #[test]

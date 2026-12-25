@@ -37,7 +37,7 @@ use crate::{
         player_slide::{SMALL_PLAYER_HEIGHT, TABS_HEIGHT},
         playlist_page::PLAYLIST_HERO_ART,
         topbar::TOPBAR_HEIGHT,
-        widgets::fraction_in,
+        widgets::{fraction_in, touch_grip},
     },
 };
 
@@ -670,6 +670,7 @@ impl MusicPlayer {
                             TouchPhase::Cancelled => {
                                 this.seek_preview = None;
                                 this.let_go_of_cover();
+                                this.let_go_of_player(cx);
                                 this.end_drag(cx);
                             }
                         })
@@ -696,6 +697,7 @@ impl MusicPlayer {
         let artist: gpui::SharedString = track.and_then(|t| t.artist.clone()).unwrap_or_default();
 
         div()
+            .relative()
             .flex_none()
             .w_full()
             .h(px(SMALL_PLAYER_HEIGHT))
@@ -704,6 +706,8 @@ impl MusicPlayer {
             .border_color(with_alpha(0xffffff, LINE_ALPHA))
             .flex()
             .flex_col()
+            // Under those of the buttons.
+            .child(touch_grip(0., Self::grab_player, cx))
             // Slim playback progress hairline along the top edge.
             .child(
                 div()
@@ -775,6 +779,12 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id("compact-play-pause")
+                            .relative()
+                            .child(touch_grip(
+                                0.,
+                                |this, at, cx| this.grab_player_button(at, Self::toggle_play, cx),
+                                cx,
+                            ))
                             .size(px(44.))
                             .rounded(px(CORNER))
                             .flex()
@@ -791,6 +801,12 @@ impl MusicPlayer {
                     .child(
                         div()
                             .id("compact-next")
+                            .relative()
+                            .child(touch_grip(
+                                0.,
+                                |this, at, cx| this.grab_player_button(at, Self::next, cx),
+                                cx,
+                            ))
                             .size(px(44.))
                             .rounded(px(CORNER))
                             .flex()

@@ -72,7 +72,7 @@ use crate::{
         cover_swipe::{Beside, CoverSwipe},
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages, header_size},
-        player_slide::{CoverPlaces, Slide},
+        player_slide::{CoverPlaces, Pull, Slide},
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
     },
@@ -311,6 +311,8 @@ pub(crate) struct FullView {
     pub(crate) window_is_full: bool,
     /// On its way up or down, on a phone.
     pub(crate) slide: Option<Slide>,
+    /// The finger that's pulling it up.
+    pub(crate) pull: Option<Pull>,
     /// On a phone, it shows the lyrics instead of the large cover.
     pub(crate) lyrics: bool,
     /// The song whose lyrics it's to show as soon as it has some.

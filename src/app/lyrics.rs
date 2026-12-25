@@ -503,6 +503,7 @@ impl MusicPlayer {
             self.song_wait = None;
         }
         self.full_view.lyrics_asked = None;
+        self.full_view.pull = None;
         self.context_menu = None;
         self.lyrics_sync_open = false;
         self.update_lyric_line();

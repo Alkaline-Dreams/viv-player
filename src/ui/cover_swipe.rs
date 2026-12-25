@@ -32,12 +32,12 @@ const GAP: f32 = 24.;
 /// Size of a cover that's one place away from the middle, where it's 1.
 const AWAY: f32 = 0.82;
 /// A finger that moves less only tapped.
-const TAP: f32 = 8.;
+pub(super) const TAP: f32 = 8.;
 /// How much of its size a cover has to be dragged to skip.
 const FAR_ENOUGH: f32 = 0.3;
 /// Or how quickly, in pixels per second, and at least this far.
-const FLICK: f32 = 450.;
-const FLICK_AT_LEAST: f32 = 16.;
+pub(super) const FLICK: f32 = 450.;
+pub(super) const FLICK_AT_LEAST: f32 = 16.;
 /// A finger that rested this long before it let go didn't flick.
 const REST: Duration = Duration::from_millis(80);
 /// How far the cover follows the finger if there's no song on that side.
@@ -92,13 +92,47 @@ fn skip_to(offset: f32, speed: f32, cover_side: f32) -> Option<Side> {
     (offset.abs() >= cover_side * FAR_ENOUGH).then_some(side)
 }
 
+/// How quickly a finger moves in one direction, in pixels per second.
+pub(super) struct FingerSpeed {
+    last: (Instant, f32),
+    speed: f32,
+}
+
+impl FingerSpeed {
+    pub(super) fn new(at: f32, now: Instant) -> Self {
+        Self {
+            last: (now, at),
+            speed: 0.,
+        }
+    }
+
+    pub(super) fn moved_to(&mut self, at: f32, now: Instant) {
+        let passed = now.duration_since(self.last.0).as_secs_f32();
+        if passed > 0. {
+            let speed = (at - self.last.1) / passed;
+            // How it moved before a rest says nothing about how it moves now.
+            let before = self.at_release(now);
+            self.speed = (before + speed) * 0.5;
+            self.last = (now, at);
+        }
+    }
+
+    /// As it's lifted.
+    pub(super) fn at_release(&self, now: Instant) -> f32 {
+        if now.duration_since(self.last.0) < REST {
+            self.speed
+        } else {
+            0.
+        }
+    }
+}
+
 struct Finger {
     start: Point<Pixels>,
     /// Where the cover was then.
     offset: f32,
-    last: (Instant, f32),
-    /// In pixels per second to the right.
-    speed: f32,
+    /// To the right.
+    speed: FingerSpeed,
     tapping: bool,
 }
 
@@ -326,8 +360,7 @@ impl MusicPlayer {
         swipe.finger = Some(Finger {
             start: at,
             offset,
-            last: (now, f32::from(at.x)),
-            speed: 0.,
+            speed: FingerSpeed::new(f32::from(at.x), now),
             tapping: true,
         });
         self.full_view.swipe = Some(swipe);
@@ -343,18 +376,12 @@ impl MusicPlayer {
         let Some(finger) = &mut swipe.finger else {
             return;
         };
-        let now = Instant::now();
         let (moved, down) = (
             f32::from(at.x - finger.start.x),
             f32::from(at.y - finger.start.y),
         );
         finger.tapping &= moved.hypot(down) < TAP;
-        let passed = now.duration_since(finger.last.0).as_secs_f32();
-        if passed > 0. {
-            let speed = (f32::from(at.x) - finger.last.1) / passed;
-            finger.speed += (speed - finger.speed) * 0.5;
-            finger.last = (now, f32::from(at.x));
-        }
+        finger.speed.moved_to(f32::from(at.x), Instant::now());
         let offset = finger.offset + moved;
         let free = Side::shown_at(offset).is_none_or(|side| ways.contains(&(side, true)));
         swipe.from = if free { offset } else { offset * HELD_BACK };
@@ -377,11 +404,7 @@ impl MusicPlayer {
             }
             return;
         }
-        let speed = if finger.last.0.elapsed() < REST {
-            finger.speed
-        } else {
-            0.
-        };
+        let speed = finger.speed.at_release(Instant::now());
         let Some(side) =
             skip_to(offset, speed, self.swipe_side()).filter(|side| self.can_skip_to(*side))
         else {
@@ -448,6 +471,23 @@ mod tests {
 
     fn song(id: u64) -> ShownSong {
         ShownSong::new(Track::new(id, "song.mp3".into()), None, false)
+    }
+
+    #[test]
+    fn a_finger_that_rested_forgets_its_speed() {
+        let start = Instant::now();
+        let mut finger = FingerSpeed::new(0., start);
+        for step in 1..=5u8 {
+            let now = start + Duration::from_millis(16) * u32::from(step);
+            finger.moved_to(f32::from(step) * 32., now);
+        }
+        let moved = start + Duration::from_millis(80);
+        assert!(finger.at_release(moved) > 1500.);
+        assert_eq!(finger.at_release(moved + REST), 0.);
+        // A twitch as it's lifted isn't a flick.
+        let lifted = moved + Duration::from_millis(400);
+        finger.moved_to(162., lifted);
+        assert!(finger.at_release(lifted) < 10.);
     }
 
     #[test]
