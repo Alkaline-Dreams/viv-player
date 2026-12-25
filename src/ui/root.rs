@@ -34,6 +34,7 @@ use crate::{
         decoded_images::art_at,
         icons::{Icon, icon},
         page_change::Wash,
+        player_slide::{SMALL_PLAYER_HEIGHT, TABS_HEIGHT},
         playlist_page::PLAYLIST_HERO_ART,
         topbar::TOPBAR_HEIGHT,
         widgets::fraction_in,
@@ -161,6 +162,7 @@ impl Render for MusicPlayer {
         self.sync_selection();
         self.step_dialogs(window);
         self.step_page_change(window);
+        self.step_full_view(window);
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_lyrics(window, cx);
@@ -423,7 +425,8 @@ impl Render for MusicPlayer {
             // see `ui::layers`.
             .text_color(rgb(TEXT))
             .map(|d| {
-                if self.full_view.open {
+                let sliding = self.full_view.slide.is_some();
+                if self.full_view.open && !sliding {
                     return d.child(self.render_full_view(window, cx));
                 }
                 let compact = self.compact_layout();
@@ -442,10 +445,16 @@ impl Render for MusicPlayer {
                     )
                     .children(leaving_page)
                     .child(self.render_topbar(cx))
-                    .child(self.render_open_page(window, cx))
+                    // The lyrics can only be laid out in one place at a time.
+                    .when(!sliding || self.nav != NavView::Lyrics, |d| {
+                        d.child(self.render_open_page(window, cx))
+                    })
                     .when(!compact, |d| {
                         d.child(view_frame()).child(self.render_sidebar_edge(cx))
                     });
+                if sliding {
+                    return d.child(self.render_player_slide(main_area, window, cx));
+                }
                 // Keep all non-fullscreen chrome strictly clear of the status bar,
                 // display cutouts, and side navbars. The bottom bar handles `insets.bottom`
                 // internally so its PANEL background extends cleanly behind the navbar.
@@ -669,7 +678,7 @@ impl MusicPlayer {
     }
 
     /// Compact touch-friendly mini-player bar used on narrow phone screens.
-    fn render_compact_player_bar(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_compact_player_bar(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let track = self.current_track();
         let playing = self.is_playing();
@@ -685,6 +694,7 @@ impl MusicPlayer {
         div()
             .flex_none()
             .w_full()
+            .h(px(SMALL_PLAYER_HEIGHT))
             .bg(rgb(self.tints.song.over(PANEL, 0.35)))
             .border_t_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))
@@ -790,7 +800,7 @@ impl MusicPlayer {
     }
 
     /// Touch bottom navigation bar replacing the sidebar on narrow phone screens.
-    fn render_bottom_nav(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_bottom_nav(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
         let tab =
             |id: &'static str, label: &'static str, glyph: Icon, target: NavView, active: bool| {
@@ -814,6 +824,7 @@ impl MusicPlayer {
             .flex_none()
             .w_full()
             .bg(rgb(PANEL))
+            .h(px(TABS_HEIGHT) + self.window_insets.bottom)
             .pb(self.window_insets.bottom)
             .border_t_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))

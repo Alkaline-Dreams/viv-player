@@ -26,7 +26,12 @@ use crate::{
 impl MusicPlayer {
     pub(crate) fn render_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         if self.compact_layout() {
-            return self.render_compact_full_view(window, cx);
+            let view = self.render_compact_full_view(window, cx);
+            return div()
+                .relative()
+                .size_full()
+                .child(self.lyrics_bg.place(true))
+                .child(view);
         }
         let pointer = self.buttons_opacity();
         let insets = self.window_insets;
@@ -71,8 +76,8 @@ impl MusicPlayer {
             })
     }
 
-    /// Touch-first portrait Now Playing screen for mobile phones.
-    fn render_compact_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The full-screen player on a phone, without its background.
+    pub(super) fn render_compact_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let insets = self.window_insets;
         let p = palette();
         let current = self.current_track();
@@ -338,7 +343,6 @@ impl MusicPlayer {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(self.lyrics_bg.place(true))
             .child(
                 div()
                     .relative()

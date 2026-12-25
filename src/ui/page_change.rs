@@ -337,7 +337,7 @@ impl MusicPlayer {
 
     /// How visible the lyrics' background is.
     pub(crate) fn backdrop_opacity(&self) -> f32 {
-        if self.full_view.open {
+        if self.full_view.shown() {
             1.
         } else if self.nav == NavView::Lyrics {
             self.page_opacity()

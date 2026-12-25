@@ -71,6 +71,7 @@ use crate::{
         color_picker::ColorPickerState,
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages},
+        player_slide::Slide,
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
     },
@@ -307,6 +308,15 @@ pub(crate) struct FullView {
     pub(crate) open: bool,
     /// What the window was last told to be.
     pub(crate) window_is_full: bool,
+    /// On its way up or down, on a phone.
+    pub(crate) slide: Option<Slide>,
+}
+
+impl FullView {
+    /// It's open, or still closing.
+    pub(crate) fn shown(&self) -> bool {
+        self.open || self.slide.is_some()
+    }
 }
 
 /// The song that the Lyrics page and full-screen view show. Trails the playing

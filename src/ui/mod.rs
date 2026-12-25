@@ -24,6 +24,7 @@ mod main_view;
 mod notices;
 pub mod page_change;
 mod player_bar;
+pub(crate) mod player_slide;
 pub mod playing_bars;
 mod playlist_cover;
 mod playlist_page;

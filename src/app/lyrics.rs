@@ -18,6 +18,7 @@ use crate::{
         sweep::{self, Sweep},
     },
     settings::{BackgroundStyle, LyricsLookup, palette},
+    ui::player_slide::Slide,
 };
 
 pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
@@ -378,7 +379,7 @@ impl MusicPlayer {
 
     /// Lyrics are on screen, as a page or full screen.
     pub(crate) fn lyrics_showing(&self) -> bool {
-        self.nav == NavView::Lyrics || self.full_view.open
+        self.nav == NavView::Lyrics || self.full_view.shown()
     }
 
     /// Change the background's colors, to the accent color's if there are none.
@@ -392,11 +393,17 @@ impl MusicPlayer {
     }
 
     pub(crate) fn toggle_full_view(&mut self, cx: &mut Context<Self>) {
-        self.full_view.open = !self.full_view.open;
+        let risen = self.full_view_risen();
+        let open = !self.full_view.open;
+        self.full_view.open = open;
+        self.full_view.slide = self.compact_layout().then(|| Slide::new(open, risen));
         self.page_change = None;
         self.pointer = None;
-        self.shown_song = None;
-        self.song_wait = None;
+        // It still shows while it slides down.
+        if self.full_view.slide.is_none() || risen == 0. {
+            self.shown_song = None;
+            self.song_wait = None;
+        }
         self.context_menu = None;
         self.lyrics_sync_open = false;
         self.update_lyric_line();
@@ -514,7 +521,7 @@ impl MusicPlayer {
         self.lyrics_bg.sync_accent_fallback(palette().accent);
         let pace = self.settings.liquid_speed as f32 / 100.;
         // Full screen always has it.
-        let liquid = self.settings.liquid || self.full_view.open;
+        let liquid = self.settings.liquid || self.full_view.shown();
         let switched = self.lyrics_bg.set_liquid(liquid, pace);
         let now = Instant::now();
         if switched || self.liquid_pacer.due(now) {

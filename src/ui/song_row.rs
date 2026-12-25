@@ -116,6 +116,7 @@ impl MusicPlayer {
             || self.drag.is_some()
             || self.external_drag_over
             || self.page_change.is_some()
+            || self.full_view.slide.is_some()
     }
 
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
