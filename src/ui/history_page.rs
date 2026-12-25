@@ -21,8 +21,13 @@ impl MusicPlayer {
             .flex_none()
             .flex()
             .flex_wrap()
-            .gap_1p5()
-            .map(|d| if compact { d.px_3() } else { d.px_4() })
+            .map(|d| {
+                if compact {
+                    d.gap_1p5().px_3()
+                } else {
+                    d.gap_1().px_4()
+                }
+            })
             .py_2()
             .border_b_1()
             .border_color(with_alpha(0xffffff, LINE_ALPHA))

@@ -84,6 +84,24 @@ impl SmoothScroll {
         });
     }
 
+    /// Scroll just enough to have all from `top` to `bottom` in view, where it
+    /// was last drawn in the window.
+    pub fn bring_into_view(&mut self, top: f32, bottom: f32) {
+        let view = self.handle.bounds();
+        let (view_top, view_bottom) = (f32::from(view.top()), f32::from(view.bottom()));
+        let by = if top < view_top {
+            view_top - top
+        } else if bottom > view_bottom {
+            view_bottom - bottom
+        } else {
+            return;
+        };
+        let at = self.handle.offset();
+        let y = (f32::from(at.y) + by).clamp(-f32::from(self.handle.max_offset().y), 0.);
+        self.handle.set_offset(point(at.x, px(y)));
+        self.sync();
+    }
+
     /// Adopt the container's current offset and drop any wheel glide in
     /// progress. Call after programmatic scrolling (e.g. lyrics follow or
     /// drag auto-scroll) so wheel smoothing never overwrites it.

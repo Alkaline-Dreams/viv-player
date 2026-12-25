@@ -180,7 +180,13 @@ impl MusicPlayer {
                     .flex()
                     .flex_col()
                     .gap_8()
-                    .map(|d| if compact { d.px_4().py_4() } else { d.px_6().py_5() })
+                    .map(|d| {
+                        if compact {
+                            d.px_4().py_4()
+                        } else {
+                            d.px_6().py_5()
+                        }
+                    })
                     .child(figures)
                     .child(charts)
                     .child(self.render_top_lists(stats, cx)),

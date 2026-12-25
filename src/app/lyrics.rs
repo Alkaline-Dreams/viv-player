@@ -258,7 +258,12 @@ impl MusicPlayer {
 
     /// Replace the lyrics of a song, if it's the playing one. If they're on
     /// screen, that's a [`swap`].
-    fn show_lyrics(&mut self, track_id: u64, lyrics: Option<LoadedLyrics>, cx: &mut Context<Self>) {
+    pub(super) fn show_lyrics(
+        &mut self,
+        track_id: u64,
+        lyrics: Option<LoadedLyrics>,
+        cx: &mut Context<Self>,
+    ) {
         if self.lyrics_lookup.is_some_and(|(id, _)| id == track_id) {
             self.lyrics_lookup = None;
         }
@@ -414,6 +419,8 @@ impl MusicPlayer {
     /// those are the ones for the lyrics, and in full screen the way out.
     pub(crate) fn buttons_opacity(&self) -> f32 {
         match self.pointer {
+            // There's no pointer to bring them back.
+            _ if cfg!(target_os = "android") => 1.,
             _ if self.dragging.is_some() || self.lyrics_sync_open => 1.,
             Some((_, moved)) => button_opacity(moved.elapsed()),
             None => 0.,

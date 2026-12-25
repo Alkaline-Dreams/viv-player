@@ -393,7 +393,13 @@ impl MusicPlayer {
             }))
             .flex()
             .flex_col()
-            .map(|d| if self.compact_layout() { d.px_5() } else { d.px_10() });
+            .map(|d| {
+                if self.compact_layout() {
+                    d.px_5()
+                } else {
+                    d.px_10()
+                }
+            });
 
         match &loaded.lyrics {
             Lyrics::Synced(lines) => {
@@ -472,7 +478,7 @@ impl MusicPlayer {
                                     let lit = (progress < 1.).then(|| with_alpha(TEXT, lit));
                                     d.child(entering(painted_text(
                                         line.text.clone().into(),
-                                        move |text, bounds, window, _| {
+                                        move |text, bounds, window, cx| {
                                             let style = window.text_style();
                                             // It's another one under the pointer.
                                             let lit = lit.unwrap_or(style.color);
@@ -485,6 +491,7 @@ impl MusicPlayer {
                                                 edges,
                                                 bounds,
                                                 window,
+                                                cx,
                                             );
                                         },
                                     )))

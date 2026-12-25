@@ -8,9 +8,10 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, ContentMask, Context, Div, Hsla, MouseButton, MouseDownEvent, ObjectFit,
-    Pixels, Point, ShapedLine, SharedString, Stateful, TextAlign, Window, canvas, div, fill, point,
-    prelude::*, px, relative, rgb, size,
+    AnyElement, Bounds, ContentMask, Context, DispatchPhase, Div, HitboxBehavior, Hsla,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ShapedLine, SharedString, Stateful,
+    TextAlign, TouchDragEvent, TouchPhase, Window, canvas, div, fill, point, prelude::*, px,
+    relative, rgb, size,
 };
 
 use crate::{
@@ -191,6 +192,47 @@ pub(crate) fn slider(
                 .absolute()
                 .size_full(),
         )
+}
+
+/// How far outside of a slider a finger can grab it. Its thumb sticks out at the
+/// ends.
+pub(crate) const SLIDER_GRIP: f32 = 10.;
+
+/// Lets a finger drag what this is put in, which would scroll otherwise.
+/// `begin` is what pressing it with the mouse does. It can also be grabbed this
+/// far outside of it.
+pub(crate) fn touch_grip<
+    F: Fn(&mut MusicPlayer, Point<Pixels>, &mut Context<MusicPlayer>) + 'static,
+>(
+    around: f32,
+    begin: F,
+    cx: &mut Context<MusicPlayer>,
+) -> impl IntoElement + use<F> {
+    let player = cx.weak_entity();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |ev: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble
+                    || ev.phase != TouchPhase::Started
+                    || !hitbox.is_hovered(window)
+                {
+                    return;
+                }
+                let grabbed = player.update(cx, |this, cx| {
+                    begin(this, ev.position, cx);
+                    this.dragging.is_some()
+                });
+                if grabbed.unwrap_or(false) {
+                    // Which claims the touch.
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset(px(-around))
 }
 
 pub(crate) fn fraction_in(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {

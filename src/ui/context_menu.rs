@@ -260,8 +260,7 @@ impl MusicPlayer {
                 menu_row_el("menu-reveal", "Show in folder", false).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.context_menu = None;
-                        cx.reveal_path(&reveal_path);
-                        cx.notify();
+                        this.show_in_folder(&reveal_path, cx);
                     },
                 )),
             )

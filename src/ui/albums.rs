@@ -274,7 +274,11 @@ impl MusicPlayer {
         (page - SONGS_ROOM - HEADER_PADDING - below).clamp(MIN_HEADER_COVER, full)
     }
 
-    pub(crate) fn render_albums_grid(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_albums_grid(
+        &self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.library_tracks.is_empty() {
             return self.render_empty_library(cx);
         }

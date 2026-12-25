@@ -141,6 +141,12 @@ impl MusicPlayer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "android")]
+        if ev.keystroke.key == "escape" && self.active_input.is_some() {
+            self.leave_text_field(cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.lyrics_editor_key_down(ev, cx) {
             cx.stop_propagation();
             return;

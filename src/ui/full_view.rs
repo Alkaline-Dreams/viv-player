@@ -112,46 +112,35 @@ impl MusicPlayer {
                     .text_color(with_alpha(TEXT, 0.72))
                     .child(header_label),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_0p5()
-                    .when(current.is_some(), |d| {
+            .child(div().flex_none().flex().items_center().gap_0p5().when(
+                current.is_some(),
+                |d| {
+                    d.child(
+                        glass_button(
+                            "full-fav",
+                            if is_fav {
+                                Icon::HeartFilled
+                            } else {
+                                Icon::Heart
+                            },
+                            38.,
+                            if is_fav {
+                                rgb(p.accent).into()
+                            } else {
+                                with_alpha(TEXT, 0.85)
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx))),
+                    )
+                    .child(
+                        glass_button("full-info", Icon::Info, 38., with_alpha(TEXT, 0.85))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_track_info_current(cx);
+                            })),
+                    )
+                    .when_some(more_path, |d, path| {
                         d.child(
-                            glass_button(
-                                "full-fav",
-                                if is_fav {
-                                    Icon::HeartFilled
-                                } else {
-                                    Icon::Heart
-                                },
-                                38.,
-                                if is_fav {
-                                    rgb(p.accent).into()
-                                } else {
-                                    with_alpha(TEXT, 0.85)
-                                },
-                            )
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx)),
-                            ),
-                        )
-                        .child(
-                            glass_button("full-info", Icon::Info, 38., with_alpha(TEXT, 0.85))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_track_info_current(cx);
-                                })),
-                        )
-                        .when_some(more_path, |d, path| {
-                            d.child(
-                                glass_button(
-                                    "full-more",
-                                    Icon::More,
-                                    38.,
-                                    with_alpha(TEXT, 0.85),
-                                )
+                            glass_button("full-more", Icon::More, 38., with_alpha(TEXT, 0.85))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -164,10 +153,10 @@ impl MusicPlayer {
                                     }),
                                 )
                                 .on_click(|_, _, cx| cx.stop_propagation()),
-                            )
-                        })
-                    }),
-            );
+                        )
+                    })
+                },
+            ));
 
         let body: AnyElement = match (current, &self.shown_song) {
             (None, _) => div()
@@ -247,10 +236,7 @@ impl MusicPlayer {
                         )
                         .into_any_element()
                 } else {
-                    let side = (w - 48.)
-                        .min((h - 330.).max(160.))
-                        .min(max_side)
-                        .floor();
+                    let side = (w - 48.).min((h - 330.).max(160.)).min(max_side).floor();
                     let pill_btn = |id: &'static str, glyph: Icon, label: &'static str| {
                         div()
                             .id(id)
@@ -326,12 +312,14 @@ impl MusicPlayer {
                                 .items_center()
                                 .justify_center()
                                 .gap_3()
-                                .child(pill_btn("full-open-lyrics", Icon::Lyrics, "Lyrics").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.toggle_full_view(cx);
-                                        this.navigate(NavView::Lyrics, cx);
-                                    }),
-                                ))
+                                .child(
+                                    pill_btn("full-open-lyrics", Icon::Lyrics, "Lyrics").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.toggle_full_view(cx);
+                                            this.navigate(NavView::Lyrics, cx);
+                                        }),
+                                    ),
+                                )
                                 .child(pill_btn("full-open-queue", Icon::Queue, "Queue").on_click(
                                     cx.listener(|this, _, _, cx| {
                                         this.toggle_full_view(cx);

@@ -209,6 +209,19 @@ impl MusicPlayer {
                     );
                     folder_row(path, MUTED, add)
                 }));
+        #[cfg(not(target_os = "android"))]
+        let file_access: Option<Div> = None;
+        #[cfg(target_os = "android")]
+        let file_access = {
+            use crate::android::files::{self, Access};
+            (self.file_access != Access::All).then(|| {
+                row_with_note(
+                    "Access to all files",
+                    Some("For lyrics files and saving tags".to_string()),
+                    pill("allow-all-files", "Allow", false).on_click(|_, _, _| files::ask()),
+                )
+            })
+        };
         // ---- playback ----
         let waveform_bar = toggle("waveform-seekbar", s.waveform_seekbar).on_click(cx.listener(
             |this, _, _, cx| this.change(|s| s.waveform_seekbar = !s.waveform_seekbar, cx),
@@ -311,35 +324,34 @@ impl MusicPlayer {
             true,
             cx,
         );
-        let sizes = div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(LyricsSize::ALL.into_iter().enumerate().map(|(i, size)| {
-                pill(("lyrics-size", i), size.label(), size == s.lyrics_size).on_click(
-                    cx.listener(move |this, _, _, cx| this.change(|s| s.lyrics_size = size, cx)),
-                )
-            }));
+        let sizes =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(LyricsSize::ALL.into_iter().enumerate().map(|(i, size)| {
+                    pill(("lyrics-size", i), size.label(), size == s.lyrics_size).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.change(|s| s.lyrics_size = size, cx);
+                        }),
+                    )
+                }));
 
-        let lookups = div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(
-                LyricsLookup::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, lookup)| {
-                        pill(
-                            ("lyrics-lookup", i),
-                            lookup.label(),
-                            lookup == s.lyrics_lookup,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change(|s| s.lyrics_lookup = lookup, cx);
-                        }))
-                    }),
-            );
+        let lookups = div().flex().flex_wrap().gap_1().children(
+            LyricsLookup::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(i, lookup)| {
+                    pill(
+                        ("lyrics-lookup", i),
+                        lookup.label(),
+                        lookup == s.lyrics_lookup,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(|s| s.lyrics_lookup = lookup, cx);
+                    }))
+                }),
+        );
 
         let purge = match self.online_lyrics {
             0 => pill("lyrics-purge", "Purge", false)
@@ -527,6 +539,7 @@ impl MusicPlayer {
                 library_actions,
             ))
             .child(folder_list)
+            .children(file_access)
             .child(section("Playback"))
             .child(row("Reopen last queue", restore))
             .child(wide_drop("Even out volume", normalize))

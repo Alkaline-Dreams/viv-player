@@ -88,7 +88,11 @@ impl MusicPlayer {
             return if favorites_only && self.library_store.favorites.is_empty() {
                 empty_placeholder(
                     "No favorites yet",
-                    "Click a song's heart, or press F while it plays.",
+                    if cfg!(target_os = "android") {
+                        "Tap the dots next to a song to add it."
+                    } else {
+                        "Click a song's heart, or press F while it plays."
+                    },
                 )
             } else {
                 self.no_matches(if favorites_only { "favorites" } else { "songs" })
@@ -413,17 +417,24 @@ impl MusicPlayer {
                                 })),
                         )
                         .child(
-                            action_btn("compact-shuffle-all", Some(Icon::Shuffle), "Shuffle", false)
-                                .h(px(30.))
-                                .px_2p5()
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            action_btn(
+                                "compact-shuffle-all",
+                                Some(Icon::Shuffle),
+                                "Shuffle",
+                                false,
+                            )
+                            .h(px(30.))
+                            .px_2p5()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let songs = this.cached_visible_song_arc();
                                     if favorites_view {
                                         this.play_favorites_list(&songs, 0, true, cx);
                                     } else {
                                         this.shuffle_library_list(&songs, cx);
                                     }
-                                })),
+                                },
+                            )),
                         ),
                 )
             })

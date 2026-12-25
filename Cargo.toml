@@ -41,13 +41,13 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d4262a4d2b5cb75faf609b9e325e4df08f78c4", default-features = false, features = [
     "clipboard",
     "file_selector",
-    "media_session",
     "path_provider",
     "permission_handler",
     "url_launcher",
 ] }
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
+jni = "0.22" # same version gpui-mobile uses
 log = "0.4"
 
 # Media keys and the media flyout. Same versions GPUI already uses.

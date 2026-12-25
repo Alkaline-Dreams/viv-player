@@ -19,7 +19,7 @@ use crate::{
         MusicPlayer,
         state::{ActiveInput, NavView, SliderKind},
     },
-    files::file_title,
+    files::{file_title, needed_to_save},
     format::format_count,
     library::{self, AlbumKey, CachedTags},
     settings::palette,
@@ -39,11 +39,11 @@ use crate::{
 };
 
 /// One tag's text box.
-struct TagBox {
+pub(crate) struct TagBox {
     key: TagKey,
     label: SharedString,
     original: String,
-    edit: TextEdit,
+    pub(crate) edit: TextEdit,
     layout: Rc<RefCell<FieldLayout>>,
 }
 
@@ -89,7 +89,7 @@ pub(crate) struct TagEditor {
     album: Vec<PathBuf>,
     /// Opened for an album: cover art only, for all its songs.
     album_only: bool,
-    boxes: Vec<TagBox>,
+    pub(crate) boxes: Vec<TagBox>,
     hidden: usize,
     /// Tags that can be added, with their labels.
     addable: Vec<(TagKey, &'static str)>,
@@ -358,24 +358,19 @@ impl MusicPlayer {
         };
         field.edit.select_all();
         self.active_input = Some(ActiveInput::Tag(ix));
+        self.scroll_to_tag(ix);
+    }
+
+    pub(crate) fn scroll_to_tag(&mut self, ix: usize) {
+        let Some(field) = self.tag_editor.as_ref().and_then(|ed| ed.boxes.get(ix)) else {
+            return;
+        };
         let (top, bottom) = {
             let l = field.layout.borrow();
             (l.top, l.bottom)
         };
-        let view = self.editor_smooth.handle.bounds();
         // Leave room for the label above the box.
-        let (view_top, view_bottom) = (f32::from(view.top()) + 40., f32::from(view.bottom()) - 16.);
-        let by = if top < view_top {
-            view_top - top
-        } else if bottom > view_bottom {
-            view_bottom - bottom
-        } else {
-            return;
-        };
-        let handle = &self.editor_smooth.handle;
-        let y = (f32::from(handle.offset().y) + by).clamp(-f32::from(handle.max_offset().y), 0.);
-        handle.set_offset(point(px(0.), px(y)));
-        self.editor_smooth.sync();
+        self.editor_smooth.bring_into_view(top - 40., bottom + 16.);
     }
 
     fn tag_mouse_down(&mut self, ix: usize, ev: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -543,6 +538,7 @@ impl MusicPlayer {
                 } else if let Some(ed) = this.tag_editor.as_mut().filter(|ed| ed.id == id) {
                     ed.stage = Stage::Ready;
                     let (_, path, why) = &failed[0];
+                    let why = needed_to_save().unwrap_or(why);
                     ed.problem = Some(
                         if total == 1 {
                             format!("Not saved. {why}")

@@ -15,7 +15,10 @@ use crate::{
     },
     settings::palette,
     theme::{BG, CORNER, PANEL, TEXT, TRACK_BG, scaled, with_alpha},
-    ui::controls::close_btn,
+    ui::{
+        controls::close_btn,
+        widgets::{SLIDER_GRIP, touch_grip},
+    },
 };
 
 /// Which color property the active inline color picker is editing.
@@ -242,6 +245,14 @@ impl MusicPlayer {
                     .absolute()
                     .size_full(),
             )
+            .child(touch_grip(
+                0.,
+                |this, at, cx| {
+                    this.active_input = None;
+                    this.begin_drag(SliderKind::ColorSv, at, cx);
+                },
+                cx,
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -300,6 +311,14 @@ impl MusicPlayer {
                     .absolute()
                     .size_full(),
             )
+            .child(touch_grip(
+                SLIDER_GRIP,
+                |this, at, cx| {
+                    this.active_input = None;
+                    this.begin_drag(SliderKind::ColorHue, at, cx);
+                },
+                cx,
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {

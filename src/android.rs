@@ -1,5 +1,7 @@
 //! Android entry point powered by `gpui-mobile` (Vulkan/wgpu + Android NDK).
 
+pub(crate) mod files;
+
 use gpui::{App, Application};
 use gpui_mobile::{
     StatusBarContentStyle, SystemChromeStyle,
@@ -37,13 +39,14 @@ fn android_main(app: android_activity::AndroidApp) {
         navigation_bar_color: Some(PANEL),
     });
 
-    // Ask for media audio and notification permissions without blocking UI startup.
+    // Ask for what isn't allowed yet without blocking UI startup.
     std::thread::spawn(|| {
-        let _ = request_permissions(&[
-            Permission::Audio,
-            Permission::Storage,
-            Permission::Notification,
-        ]);
+        let mut wanted = vec![Permission::Notification];
+        if !files::songs_allowed() {
+            wanted.extend([Permission::Audio, Permission::Storage]);
+        }
+        let _ = request_permissions(&wanted);
+        files::ask_once();
     });
 
     Application::with_platform(shared.into_rc())
@@ -51,4 +54,23 @@ fn android_main(app: android_activity::AndroidApp) {
         .run(|cx: &mut App| {
             crate::start_app(cx);
         });
+}
+
+/// Nothing else can be asked of Java while an exception waits, so none is left
+/// behind.
+pub(crate) fn in_java<T>(
+    ask: impl FnOnce(&mut ::jni::Env) -> Result<T, String>,
+) -> Result<T, String> {
+    jni::with_env(|env| {
+        let result = ask(env);
+        if result.is_err() {
+            env.exception_clear();
+        }
+        result
+    })
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "for map_err")]
+pub(crate) fn text(err: ::jni::errors::Error) -> String {
+    err.to_string()
 }

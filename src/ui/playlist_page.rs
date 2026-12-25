@@ -86,7 +86,11 @@ impl MusicPlayer {
             let empty = if count == 0 {
                 empty_placeholder(
                     "Nothing in here yet",
-                    "Drag songs onto this playlist in the sidebar, or right-click a song.",
+                    if cfg!(target_os = "android") {
+                        "Tap the dots next to a song to add it."
+                    } else {
+                        "Drag songs onto this playlist in the sidebar, or right-click a song."
+                    },
                 )
             } else {
                 self.no_matches("songs")
@@ -275,7 +279,13 @@ impl MusicPlayer {
             .id("pl-hero")
             .flex()
             .flex_col()
-            .map(|d| if compact { d.px_4().py_4() } else { d.px_6().py_5() })
+            .map(|d| {
+                if compact {
+                    d.px_4().py_4()
+                } else {
+                    d.px_6().py_5()
+                }
+            })
             // The cover picker can be taller than a small window.
             .when(picking_cover, |d| {
                 d.min_h_0()
@@ -343,49 +353,55 @@ impl MusicPlayer {
                                     ))
                                     .into_any_element(),
                                 // Hover shows it's editable; click to rename.
-                                None => div()
-                                    .id("pl-title")
-                                    .group("pl-title")
-                                    .when(!compact, |d| d.self_start().ml(px(-10.)))
-                                    .max_w_full()
-                                    .px(px(8.))
-                                    .py_0p5()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .rounded(px(CORNER))
-                                    .border_2()
-                                    .border_color(gpui::transparent_black())
-                                    .cursor_text()
-                                    .hover(|s| s.bg(row_hover()))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .map(|d| {
-                                                if compact { d.text_2xl() } else { d.text_3xl() }
-                                            })
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .child(title_str),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .opacity(if compact { 0.6 } else { 0. })
-                                            .group_hover("pl-title", |s| s.opacity(1.))
-                                            .child(icon(
-                                                Icon::Edit,
-                                                if compact { 16. } else { 20. },
-                                                MUTED,
-                                            )),
-                                    )
-                                    .tooltip(|_, cx| {
-                                        cx.new(|_| TextTooltip("Click to rename".into())).into()
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_renaming_playlist(pl_ix, window, cx);
-                                    }))
-                                    .into_any_element(),
+                                None => {
+                                    div()
+                                        .id("pl-title")
+                                        .group("pl-title")
+                                        .when(!compact, |d| d.self_start().ml(px(-10.)))
+                                        .max_w_full()
+                                        .px(px(8.))
+                                        .py_0p5()
+                                        .flex()
+                                        .items_center()
+                                        .map(|d| if compact { d.gap_2() } else { d.gap_3() })
+                                        .rounded(px(CORNER))
+                                        .border_2()
+                                        .border_color(gpui::transparent_black())
+                                        .cursor_text()
+                                        .hover(|s| s.bg(row_hover()))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .map(|d| {
+                                                    if compact {
+                                                        d.text_2xl()
+                                                    } else {
+                                                        d.text_3xl()
+                                                    }
+                                                })
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .child(title_str),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .opacity(if compact { 0.6 } else { 0. })
+                                                .group_hover("pl-title", |s| s.opacity(1.))
+                                                .child(icon(
+                                                    Icon::Edit,
+                                                    if compact { 16. } else { 20. },
+                                                    MUTED,
+                                                )),
+                                        )
+                                        .tooltip(|_, cx| {
+                                            cx.new(|_| TextTooltip("Click to rename".into())).into()
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.start_renaming_playlist(pl_ix, window, cx);
+                                        }))
+                                        .into_any_element()
+                                }
                             })
                             .child(
                                 div()

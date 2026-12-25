@@ -11,6 +11,10 @@ pub(crate) mod lyrics;
 mod navigation;
 pub(crate) mod notices;
 mod persistence;
+#[cfg(target_os = "android")]
+mod phone;
+#[cfg(target_os = "android")]
+mod phone_keyboard;
 mod play_log;
 mod play_order;
 mod playlist_covers;
@@ -199,6 +203,11 @@ pub(crate) struct MusicPlayer {
     pub(crate) scale_factor: f32,
     /// System UI and keyboard insets (status bar, display cutouts, Android navbar, IME).
     pub(crate) window_insets: gpui::Edges<Pixels>,
+    /// Which of the phone's files the user lets the player use.
+    #[cfg(target_os = "android")]
+    pub(crate) file_access: crate::android::files::Access,
+    #[cfg(target_os = "android")]
+    pub(crate) keyboard: phone_keyboard::PhoneKeyboard,
     pub(crate) table_slide: TableSlide,
     pub(crate) tints: tints::Tints,
     /// When the playing song's cover began to move to the sidebar or back.
@@ -345,6 +354,14 @@ impl MusicPlayer {
         })
         .detach();
 
+        #[cfg(target_os = "android")]
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.check_file_access(cx);
+            }
+        })
+        .detach();
+
         let focus_handle = cx.focus_handle();
         window.set_rem_size(px(BASE_REM));
         window.focus(&focus_handle, cx);
@@ -477,6 +494,10 @@ impl MusicPlayer {
             window_height: 0.,
             scale_factor: 1.,
             window_insets: gpui::Edges::default(),
+            #[cfg(target_os = "android")]
+            file_access: crate::android::files::Access::now(),
+            #[cfg(target_os = "android")]
+            keyboard: Default::default(),
             tints: tints::Tints::default(),
             cover_slide: None,
             table_slide: TableSlide::default(),

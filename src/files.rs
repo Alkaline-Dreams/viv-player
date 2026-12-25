@@ -8,6 +8,18 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "ogg", "oga", "m4a", "m4b", "mp4", "aac",
 ];
 
+/// What the user has to do before the player can change files, if anything.
+pub(crate) fn needed_to_save() -> Option<&'static str> {
+    #[cfg(target_os = "android")]
+    {
+        use crate::android::files::Access;
+        if Access::now() != Access::All {
+            return Some("Allow access to all files in Settings first.");
+        }
+    }
+    None
+}
+
 pub(crate) fn file_title(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())

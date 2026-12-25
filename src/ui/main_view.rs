@@ -1,8 +1,7 @@
 //! Picks the view to draw, and the welcome page for an empty library.
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, Context, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -116,12 +115,7 @@ impl MusicPlayer {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(render_playlist_cover_box(
-                        pl,
-                        grid_thumbs,
-                        custom_img,
-                        48.,
-                    ))
+                    .child(render_playlist_cover_box(pl, grid_thumbs, custom_img, 48.))
                     .child(
                         div()
                             .flex_1()
@@ -287,9 +281,8 @@ impl MusicPlayer {
                             .on_click(cx.listener(|this, _, _, cx| this.prompt_add(false, cx))),
                     )
                     .child(
-                        action_btn("hub-rescan", Some(Icon::Refresh), "Rescan", false).on_click(
-                            cx.listener(|this, _, _, cx| this.manual_rescan_library(cx)),
-                        ),
+                        action_btn("hub-rescan", Some(Icon::Refresh), "Rescan", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.manual_rescan_library(cx))),
                     ),
             )
             .into_any_element()
@@ -300,10 +293,14 @@ impl MusicPlayer {
             return empty_placeholder("Scanning your music folders…", "");
         }
         let folders = &self.library_store.folders;
-        let hint = if folders.is_empty() {
-            "Add a folder, or drop one into this window."
-        } else {
-            "No songs found in your folders. Add another, or drop one into this window."
+        let phone = cfg!(target_os = "android");
+        let hint = match (folders.is_empty(), phone) {
+            (true, false) => "Add a folder, or drop one into this window.",
+            (true, true) => "Add a folder.",
+            (false, false) => {
+                "No songs found in your folders. Add another, or drop one into this window."
+            }
+            (false, true) => "No songs found in your folders.",
         };
         let usual = library::default_music_folder().filter(|dir| !folders.contains(dir));
         let no_usual = usual.is_none();

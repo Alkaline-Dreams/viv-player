@@ -61,6 +61,20 @@ impl MusicPlayer {
         self.rescan_library(cx);
     }
 
+    pub(crate) fn show_in_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        #[cfg(not(target_os = "android"))]
+        cx.reveal_path(path);
+        #[cfg(target_os = "android")]
+        if !path
+            .parent()
+            .is_some_and(crate::android::files::show_folder)
+        {
+            self.notices
+                .problem("This phone has no app that can show the folder");
+        }
+        cx.notify();
+    }
+
     pub(crate) fn manual_rescan_library(&mut self, cx: &mut Context<Self>) {
         metadata::clear_thumb_cache();
         for t in &mut self.library_tracks {

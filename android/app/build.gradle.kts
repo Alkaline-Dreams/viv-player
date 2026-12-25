@@ -3,7 +3,7 @@ plugins {
 }
 
 // Locate the `gpui-mobile` crate source directory so Gradle compiles its Java
-// helpers (`GpuiActivity`, `GpuiMediaSession`, `GpuiPathPicker`, `GpuiPermissionActivity`).
+// helpers (`GpuiActivity`, `GpuiPathPicker`, `GpuiPermissionActivity`).
 // `build-android.ps1` passes `-PgpuiMobileDir=...`; otherwise fall back to Cargo's git checkout.
 fun resolveGpuiMobileSrc(): File? {
     val explicit = findProperty("gpuiMobileDir") as String?
@@ -77,7 +77,6 @@ android {
                 val enabledPackages = listOf(
                     "clipboard",
                     "file_selector",
-                    "media_session",
                     "permission_handler",
                     "url_launcher"
                 )
@@ -113,5 +112,4 @@ android {
 dependencies {
     implementation("androidx.core:core:1.12.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
-    implementation("androidx.media:media:1.7.1")
 }

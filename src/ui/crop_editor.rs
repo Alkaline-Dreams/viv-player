@@ -25,7 +25,7 @@ use crate::{
         controls::{dialog_backdrop, dialog_card, pill, row, toggle},
         decoded_images::{large_art, passing_art, prepare_large_art, render_image},
         dialogs::Dialog,
-        widgets::{action_btn, fraction_in, slider},
+        widgets::{SLIDER_GRIP, action_btn, fraction_in, slider, touch_grip},
     },
 };
 
@@ -303,6 +303,13 @@ impl MusicPlayer {
     }
 
     /// Follow the pointer while it moves the image or the zoom slider.
+    fn grab_crop(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(ed) = &mut self.crop_editor {
+            ed.grab = (position, ed.part.middle);
+        }
+        self.begin_drag(SliderKind::CropMove, position, cx);
+    }
+
     pub(crate) fn drag_crop(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let dragging = self.dragging;
         let Some(ed) = self.crop_editor.as_mut().filter(|ed| !ed.saving) else {
@@ -407,13 +414,11 @@ impl MusicPlayer {
                     .border_1()
                     .border_color(with_alpha(0xffffff, 0.9)),
             )
+            .child(touch_grip(0., Self::grab_crop, cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    if let Some(ed) = &mut this.crop_editor {
-                        ed.grab = (ev.position, ed.part.middle);
-                    }
-                    this.begin_drag(SliderKind::CropMove, ev.position, cx);
+                    this.grab_crop(ev.position, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -448,7 +453,12 @@ impl MusicPlayer {
                 )
                 .flex_1()
                 .when(can_zoom, |d| {
-                    d.on_mouse_down(
+                    d.child(touch_grip(
+                        SLIDER_GRIP,
+                        |this, at, cx| this.begin_drag(SliderKind::CropZoom, at, cx),
+                        cx,
+                    ))
+                    .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                             this.begin_drag(SliderKind::CropZoom, ev.position, cx);

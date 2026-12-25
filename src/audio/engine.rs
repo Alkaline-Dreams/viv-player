@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use rodio::{
-    Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source,
+    Decoder, Player, Source,
     cpal::{
         self,
         traits::{DeviceTrait, HostTrait},
@@ -23,6 +23,7 @@ use rodio::{
 use crate::audio::{
     gapless::{Ticket, Waiting},
     levels::{Leveled, Levels},
+    output::Output,
 };
 
 /// One song on its way to the speakers.
@@ -90,25 +91,8 @@ pub fn list_output_devices() -> Vec<String> {
     names
 }
 
-fn open_sink(device_name: Option<&str>) -> Result<MixerDeviceSink> {
-    if let Some(wanted) = device_name
-        && let Ok(devices) = cpal::default_host().output_devices()
-    {
-        for dev in devices {
-            if dev.description().is_ok_and(|desc| desc.name() == wanted)
-                && let Ok(sink) =
-                    DeviceSinkBuilder::from_device(dev).and_then(|b| b.open_sink_or_fallback())
-            {
-                return Ok(sink);
-            }
-        }
-    }
-    DeviceSinkBuilder::open_default_sink().context("could not open audio output device")
-}
-
 pub struct AudioEngine {
-    // The device sink must stay alive for as long as we want sound.
-    _sink: MixerDeviceSink,
+    output: Output,
     playing: RefCell<Voice>,
     /// The previous song while it fades out under the playing one.
     leaving: RefCell<Option<Voice>>,
@@ -124,14 +108,13 @@ impl AudioEngine {
     /// Use the output device called `device_name`, or the default one if it's
     /// `None` or not there.
     pub fn new(device_name: Option<&str>) -> Result<Self> {
-        let mut sink = open_sink(device_name)?;
-        sink.log_on_drop(false);
+        let output = Output::open(device_name)?;
         let playing = RefCell::new(Voice {
-            player: Player::connect_new(sink.mixer()),
+            player: Player::connect_new(output.mixer()),
             levels: Levels::new(1.),
         });
         let engine = Self {
-            _sink: sink,
+            output,
             playing,
             leaving: RefCell::new(None),
             waiting: RefCell::new(None),
@@ -163,9 +146,10 @@ impl AudioEngine {
         let decoder = open_song(path)?;
         let duration = decoder.total_duration();
 
+        self.output.wake();
         self.drop_waiting();
         let voice = Voice {
-            player: Player::connect_new(self._sink.mixer()),
+            player: Player::connect_new(self.output.mixer()),
             levels: Levels::new(gain),
         };
         voice.player.set_volume(self.output_volume());
@@ -238,6 +222,7 @@ impl AudioEngine {
     }
 
     pub fn play(&self) {
+        self.output.wake();
         self.playing.borrow().player.play();
         if let Some(leaving) = &*self.leaving.borrow() {
             leaving.player.play();
@@ -259,19 +244,28 @@ impl AudioEngine {
     pub fn stop(&self) {
         self.drop_waiting();
         self.end_crossfade();
-        self.playing.borrow().player.clear();
+        let playing = self.playing.borrow();
+        self.output.answer(|| playing.player.clear());
     }
 
     /// Cut off a song that is still fading out, and close its file.
     pub fn end_crossfade(&self) {
         if let Some(leaving) = self.leaving.take() {
-            leaving.player.clear();
+            self.output.answer(|| leaving.player.clear());
         }
     }
 
     /// True once the current source has played to the end (or nothing is loaded).
     pub fn is_empty(&self) -> bool {
         self.playing.borrow().player.empty()
+    }
+
+    /// Call this often: it looks after the output, which on phones needs it.
+    pub fn tend(&self) {
+        let leaving = self.leaving.borrow();
+        let faded = leaving.as_ref().is_none_or(|voice| voice.player.empty());
+        self.output
+            .tend(self.is_paused() || (self.is_empty() && faded));
     }
 
     pub fn position(&self) -> Duration {
@@ -281,10 +275,9 @@ impl AudioEngine {
     pub fn seek(&self, pos: Duration) -> Result<()> {
         self.cancel_gapless();
         self.end_crossfade();
-        self.playing
-            .borrow()
-            .player
-            .try_seek(pos)
+        let playing = self.playing.borrow();
+        self.output
+            .answer(|| playing.player.try_seek(pos))
             .map_err(|e| anyhow::anyhow!("seek failed: {e}"))
     }
 
@@ -312,7 +305,8 @@ impl AudioEngine {
     /// volume the slider sets.
     pub fn play_effect(&self, sound: &'static [u8]) -> Result<()> {
         let decoder = Decoder::try_from(Cursor::new(sound)).context("unsupported sound")?;
-        self._sink
+        self.output.wake();
+        self.output
             .mixer()
             .add(decoder.amplify(self.output_volume()));
         Ok(())

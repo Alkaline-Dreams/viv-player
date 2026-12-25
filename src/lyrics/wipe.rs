@@ -5,9 +5,9 @@
 #[cfg(windows)]
 use gpui::{Hsla, Rgba, ShaderText, ShaderTextProgram};
 
+use super::sweep::Sweep;
 #[cfg(windows)]
 use super::sweep::{Path, RISE, SINK};
-use super::sweep::Sweep;
 
 /// wipe.hlsl, compiled along with the app by build.rs (Windows D3D11).
 #[cfg(windows)]
@@ -109,8 +109,7 @@ impl Swept {
     }
 }
 
-/// Non-Windows placeholder (`wipe_floats()` returns `false` on non-Windows so
-/// lyrics use pure-GPUI `fading_text`).
+/// Elsewhere the line is painted again for every frame: see `paint_swept`.
 #[cfg(not(windows))]
 pub struct Swept;
 

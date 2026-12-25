@@ -175,11 +175,12 @@ pub(super) fn part(since: Duration, time: Duration) -> f32 {
 
 /// How much of its way a page still has to go, from 1 to 0: quick at first, then
 /// settling.
-fn left_to_go(since: Duration, time: Duration) -> f32 {
+fn left_to_go(since: Duration, time: Duration, compact: bool) -> f32 {
     if since >= time {
         return 0.;
     }
-    (1. - part(since, time)).powi(3)
+    // Phones have less far to go, in less time.
+    (1. - part(since, time)).powi(if compact { 3 } else { 4 })
 }
 
 /// These have the same buttons above them.
@@ -413,7 +414,11 @@ impl MusicPlayer {
         let dpr = self.scale_factor.max(1.);
         let snap = |v: f32| (v * dpr).round() / dpr;
         let (across, down) = self.page_change.as_ref().map_or((0., 0.), |change| {
-            let left = left_to_go(change.since.elapsed(), change.way.moving);
+            let left = left_to_go(
+                change.since.elapsed(),
+                change.way.moving,
+                self.compact_layout(),
+            );
             let (across, down) = change.way.from;
             (snap(scaled(across) * left), snap(scaled(down) * left))
         });
@@ -454,11 +459,11 @@ mod tests {
     #[test]
     fn pages_settle_in_their_place() {
         let time = Duration::from_millis(320);
-        let at = |ms| left_to_go(Duration::from_millis(ms), time);
+        let at = |ms| left_to_go(Duration::from_millis(ms), time, false);
         assert_eq!((at(0), at(320), at(5000)), (1., 0., 0.));
         // Most of the way is in the first half.
-        assert!(at(160) < 0.15);
-        assert_eq!(left_to_go(Duration::ZERO, Duration::ZERO), 0.);
+        assert!(at(160) < 0.1);
+        assert_eq!(left_to_go(Duration::ZERO, Duration::ZERO, false), 0.);
         assert_eq!(part(Duration::from_secs(9), time), 1.);
     }
 

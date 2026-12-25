@@ -76,6 +76,7 @@ impl Render for WipeLayer {
                         line.fade,
                         line.bounds,
                         window,
+                        cx,
                     )
                 });
             },

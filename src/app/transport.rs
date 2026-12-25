@@ -96,6 +96,7 @@ impl MusicPlayer {
         let Some(engine) = &self.engine else {
             return;
         };
+        engine.tend();
         if !self.active || self.swapping_files > 0 {
             return;
         }

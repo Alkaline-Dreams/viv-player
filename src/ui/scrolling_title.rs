@@ -5,13 +5,15 @@
 //! new numbers for the shaders in scrolling_title.hlsl, and nothing is laid out
 //! or painted again.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
 #[cfg(windows)]
 use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
+use gpui::{
+    AnyElement, FontWeight, SharedString, TextStyle, Window, div, prelude::*, px, relative,
+};
 #[cfg(windows)]
 use gpui::{Bounds, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun, TextRun, canvas};
-use gpui::{AnyElement, FontWeight, SharedString, TextStyle, Window, div, prelude::*, px, relative};
 
 use crate::{
     theme::{TEXT, with_alpha},

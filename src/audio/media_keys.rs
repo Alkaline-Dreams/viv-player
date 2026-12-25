@@ -322,98 +322,181 @@ mod win {
 }
 
 #[cfg(target_os = "android")]
-pub use android_media::MediaKeys;
+pub use android::MediaKeys;
 
+/// Android's notification, lock screen and headset buttons. Its side of this is
+/// in PlaybackService.java, which also keeps the music going while the app isn't
+/// open.
 #[cfg(target_os = "android")]
-mod android_media {
+mod android {
     use std::{
-        sync::mpsc::{Receiver, channel},
+        ffi::c_void,
+        sync::{
+            Mutex, PoisonError,
+            mpsc::{Receiver, Sender, channel},
+        },
         time::{Duration, Instant},
     };
 
-    use gpui_mobile::packages::media_session::{self, MediaAction};
+    use gpui_mobile::android::jni::{activity, find_app_class};
+    use jni::{
+        jni_sig, jni_str,
+        objects::{JObject, JValue},
+    };
+
+    use crate::android::{in_java, text};
 
     use super::{MediaKey, NowPlaying, PlayState, Status, Timeline, Window};
 
+    const SERVICE: &str = "systems.alkaline.vivplayer.PlaybackService";
+
+    /// Where presses go. They arrive on Android's main thread.
+    static PRESSED: Mutex<Option<Sender<MediaKey>>> = Mutex::new(None);
+
     pub struct MediaKeys {
-        events: Receiver<MediaKey>,
+        pressed: Receiver<MediaKey>,
+        shown_song: Option<(NowPlaying, Option<Duration>)>,
         shown_state: Option<PlayState>,
-        shown_song: Option<NowPlaying>,
-        shown_length: Option<Duration>,
         shown_timeline: Option<Timeline>,
     }
 
     impl MediaKeys {
         pub fn new(_window: &Window) -> Option<Self> {
-            if let Err(err) = media_session::init() {
-                log::warn!("Android media_session init failed: {err}");
-                return None;
-            }
-            let (tx, rx) = channel();
-            let action_tx = tx.clone();
-            media_session::set_action_handler(move |action| {
-                let key = match action {
-                    MediaAction::Play => MediaKey::Play,
-                    MediaAction::Pause => MediaKey::Pause,
-                    MediaAction::Stop => MediaKey::Stop,
-                    MediaAction::Next => MediaKey::Next,
-                    MediaAction::Previous => MediaKey::Previous,
-                };
-                let _ = action_tx.send(key);
-            });
-            media_session::set_seek_handler(move |pos_ms| {
-                let _ = tx.send(MediaKey::Seek(Duration::from_millis(pos_ms)));
-            });
+            let (tx, pressed) = channel();
+            *PRESSED.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
             Some(Self {
-                events: rx,
-                shown_state: None,
+                pressed,
                 shown_song: None,
-                shown_length: None,
+                shown_state: None,
                 shown_timeline: None,
             })
         }
 
+        /// Keys pressed since the last call, in order.
         pub fn take_pressed(&self) -> Vec<MediaKey> {
-            self.events.try_iter().collect()
+            self.pressed.try_iter().collect()
         }
 
+        /// Tell Android what's playing. Cheap when nothing changed.
         pub fn update(&mut self, status: Status) {
-            if self.shown_song != status.song || self.shown_length != status.length {
-                if let Some(song) = &status.song {
-                    let duration_ms = status
-                        .length
-                        .map_or(0, |d| d.as_millis().min(u64::MAX as u128) as u64);
-                    let _ = media_session::set_metadata(&song.title, &song.artist, duration_ms);
-                }
-                self.shown_song = status.song;
-                self.shown_length = status.length;
+            // Nothing has played yet, so there's nothing to show or keep going.
+            if self.shown_state.is_none() && status.state != PlayState::Playing {
+                return;
             }
-
-            let now_timeline = Timeline {
+            // The last song stays until there's another.
+            if let Some(song) = status.song {
+                let song = (song, status.length);
+                if self.shown_song.as_ref() != Some(&song) {
+                    report(show_song(&song.0, song.1));
+                    self.shown_song = Some(song);
+                    self.shown_timeline = None;
+                }
+            }
+            let timeline = Timeline {
                 position: status.position,
                 length: status.length,
                 playing: status.state == PlayState::Playing,
                 at: Instant::now(),
             };
-            let state_changed = self.shown_state != Some(status.state);
-            let timeline_outdated = self
-                .shown_timeline
-                .as_ref()
-                .is_none_or(|prev| prev.outdated(&now_timeline));
-            if state_changed || timeline_outdated {
-                let is_playing = status.state == PlayState::Playing;
-                let pos_ms = status.position.as_millis().min(u64::MAX as u128) as u64;
-                let speed = if is_playing { 1.0 } else { 0.0 };
-                let _ = media_session::set_playback_state(is_playing, pos_ms, speed);
+            if self.shown_state != Some(status.state)
+                || self.shown_timeline.is_none_or(|t| t.outdated(&timeline))
+            {
+                report(show_state(status.state, status.position));
                 self.shown_state = Some(status.state);
-                self.shown_timeline = Some(now_timeline);
+                self.shown_timeline = Some(timeline);
             }
         }
     }
 
-    impl Drop for MediaKeys {
-        fn drop(&mut self) {
-            let _ = media_session::release();
+    fn report(result: Result<(), String>) {
+        if let Err(err) = result {
+            log::warn!("Couldn't tell Android what's playing: {err}");
+        }
+    }
+
+    fn millis(time: Duration) -> i64 {
+        i64::try_from(time.as_millis()).unwrap_or(i64::MAX)
+    }
+
+    fn show_song(song: &NowPlaying, length: Option<Duration>) -> Result<(), String> {
+        in_java(|env| {
+            let (context, class) = (activity(env)?, find_app_class(env, SERVICE)?);
+            let title = env.new_string(&song.title).map_err(text)?;
+            let artist = env.new_string(&song.artist).map_err(text)?;
+            let album = env.new_string(&song.album).map_err(text)?;
+            let cover = match &song.cover {
+                Some(cover) => env
+                    .byte_array_from_slice(&cover.bytes)
+                    .map_err(text)?
+                    .into(),
+                None => JObject::null(),
+            };
+            env.call_static_method(
+                &class,
+                jni_str!("showSong"),
+                jni_sig!(
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J[B)V"
+                ),
+                &[
+                    JValue::Object(&context),
+                    JValue::Object(&title),
+                    JValue::Object(&artist),
+                    JValue::Object(&album),
+                    JValue::Long(length.map_or(0, millis)),
+                    JValue::Object(&cover),
+                ],
+            )
+            .map_err(text)?;
+            Ok(())
+        })
+    }
+
+    fn show_state(state: PlayState, position: Duration) -> Result<(), String> {
+        in_java(|env| {
+            let (context, class) = (activity(env)?, find_app_class(env, SERVICE)?);
+            // Same numbers as in PlaybackService.java.
+            let state = match state {
+                PlayState::Stopped => 0,
+                PlayState::Paused => 1,
+                PlayState::Playing => 2,
+            };
+            env.call_static_method(
+                &class,
+                jni_str!("showState"),
+                jni_sig!("(Landroid/content/Context;IJ)V"),
+                &[
+                    JValue::Object(&context),
+                    JValue::Int(state),
+                    JValue::Long(millis(position)),
+                ],
+            )
+            .map_err(text)?;
+            Ok(())
+        })
+    }
+
+    /// `PlaybackService.nativeAsk`.
+    #[unsafe(no_mangle)]
+    extern "C" fn Java_systems_alkaline_vivplayer_PlaybackService_nativeAsk(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        what: i32,
+        position_ms: i64,
+    ) {
+        // Same numbers as in PlaybackService.java.
+        let key = match what {
+            0 => MediaKey::Play,
+            1 => MediaKey::Pause,
+            2 => MediaKey::Stop,
+            3 => MediaKey::Next,
+            4 => MediaKey::Previous,
+            5 => MediaKey::Seek(Duration::from_millis(position_ms.max(0) as u64)),
+            _ => return,
+        };
+        let pressed = PRESSED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pressed) = pressed.as_ref() {
+            // Fails only once the player is gone.
+            pressed.send(key).ok();
         }
     }
 }

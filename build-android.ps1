@@ -98,5 +98,5 @@ if ($Install) {
     if (-not (Test-Path $adb)) { $adb = "adb" }
     Write-Host "Installing APK via adb..." -ForegroundColor Cyan
     & $adb install -r $apkPath
-    & $adb shell am start -n "systems.alkaline.vivplayer/dev.gpui.mobile.GpuiActivity"
+    & $adb shell am start -n "systems.alkaline.vivplayer/.PlayerActivity"
 }

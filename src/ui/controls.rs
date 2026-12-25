@@ -341,11 +341,7 @@ impl MusicPlayer {
             .text_color(rgb(TEXT))
             .child(div().min_w_0().truncate().child(current.into()))
             .child(div().flex_none().child(icon(
-                if open {
-                    Icon::ArrowUp
-                } else {
-                    Icon::ArrowDown
-                },
+                if open { Icon::ArrowUp } else { Icon::ArrowDown },
                 14.,
                 MUTED,
             )))

@@ -17,12 +17,12 @@
 
 use std::time::Duration;
 
-#[cfg(windows)]
-use gpui::{ShaderTextRun, WrapBoundary};
 use gpui::{
     App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, TextStyle, Window,
     WrappedLine, point, px, size,
 };
+#[cfg(windows)]
+use gpui::{ShaderTextRun, WrapBoundary};
 
 pub use super::wipe::Swept;
 use super::{LyricLine, anim::edge_opacity};
@@ -401,6 +401,26 @@ pub fn paint_faded(
     }
 }
 
+/// The parts of a row from `start` to `end` along the text that are each lit
+/// evenly, and how much, with the soft edge going from `from` to `to`.
+#[cfg(any(test, not(windows)))]
+fn strips((start, end): (f32, f32), (from, to): (f32, f32)) -> Vec<(f32, f32, f32)> {
+    const STEPS: usize = 8;
+    let step = (to - from) / STEPS as f32;
+    let mut strips = vec![(f32::MIN, from, 1.)];
+    strips.extend((0..STEPS).map(|i| {
+        let i = i as f32;
+        let strength = 1. - (i + 0.5) / STEPS as f32;
+        (from + step * i, from + step * (i + 1.), strength)
+    }));
+    strips.push((to, f32::MAX, 0.));
+    strips
+        .into_iter()
+        .map(|(from, to, strength)| (from.max(start), to.min(end), strength))
+        .filter(|(from, to, _)| from < to)
+        .collect()
+}
+
 /// Like [`paint_faded`], but in `style` and as far through its wipe as `sweep`
 /// says. That can be changed later, without painting it again.
 ///
@@ -416,10 +436,53 @@ pub fn paint_swept(
     fade: EdgeFade,
     bounds: Bounds<Pixels>,
     window: &mut Window,
+    #[cfg_attr(windows, allow(unused_variables))] cx: &mut App,
 ) -> Option<Swept> {
     #[cfg(not(windows))]
     {
-        let _ = (text, style, sweep, raise, unlit, lit, fade, bounds, window);
+        // The letters stay still here.
+        let _ = raise;
+        let line_height = style.line_height_in_pixels(window.rem_size());
+        let line = shape(text, style, lit, bounds.size.width, window)?;
+        let layout = &line.unwrapped_layout;
+        let total = f32::from(layout.width);
+        let edge = sweep
+            .path(total, |at| f32::from(layout.x_for_index(at)))
+            .soft_edge(sweep.elapsed);
+        let mut starts = vec![0.];
+        starts.extend(line.wrap_boundaries.iter().filter_map(|b| {
+            let glyph = layout.runs.get(b.run_ix)?.glyphs.get(b.glyph_ix)?;
+            Some(f32::from(glyph.position.x))
+        }));
+        for (row, &start) in starts.iter().enumerate() {
+            let opacity = fade.row_opacity(bounds.top(), line_height, row);
+            if opacity <= 0. {
+                continue;
+            }
+            let end = starts.get(row + 1).copied().unwrap_or(total);
+            for (from, to, strength) in strips((start, end), edge) {
+                let color = lit.opacity((unlit.a + (lit.a - unlit.a) * strength) / lit.a * opacity);
+                let line = shape(text, style, color, bounds.size.width, window)?;
+                // With room for letters that lean out of their space.
+                let left = if from <= start {
+                    bounds.left() - line_height
+                } else {
+                    bounds.left() + px(from - start)
+                };
+                let right = if to >= end {
+                    bounds.right() + line_height
+                } else {
+                    bounds.left() + px(to - start)
+                };
+                let top = bounds.top() + line_height * row as f32;
+                let clip = Bounds::new(point(left, top), size(right - left, line_height));
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    let align = TextAlign::Left;
+                    line.paint(bounds.origin, line_height, align, Some(bounds), window, cx)
+                        .ok();
+                });
+            }
+        }
         None
     }
     #[cfg(windows)]
@@ -695,5 +758,26 @@ mod tests {
         let path = Sweep::steady(0., 2., 10).path(300., |at| at as f32 * 30.);
         assert!(path.soft_edge(0.).1 <= 0.);
         assert!(near(path.soft_edge(2.).0, 300.) && near(path.soft_edge(9.).0, 300.));
+    }
+
+    #[test]
+    fn strips_cover_a_row_and_only_get_dimmer() {
+        for edge in [
+            (-28., 0.),
+            (-5., 23.),
+            (40., 68.),
+            (90., 118.),
+            (130., 158.),
+        ] {
+            let strips = strips((20., 100.), edge);
+            assert_eq!(strips.first().unwrap().0, 20.);
+            assert_eq!(strips.last().unwrap().1, 100.);
+            for pair in strips.windows(2) {
+                assert!((pair[0].1 - pair[1].0).abs() < 1e-3 && pair[0].2 > pair[1].2);
+            }
+        }
+        // All before the edge, and all behind it.
+        assert_eq!(strips((20., 100.), (-28., 0.)), [(20., 100., 0.)]);
+        assert_eq!(strips((20., 100.), (110., 138.)), [(20., 100., 1.)]);
     }
 }

@@ -22,6 +22,7 @@ use crate::{
         state::{ActiveInput, SliderKind},
     },
     audio::waveform::Waveform,
+    files::needed_to_save,
     lyrics::{
         self, LoadedLyrics, LyricLine, Lyrics, WordTimes, format_lrc_time, format_precise_time,
         online,
@@ -37,7 +38,7 @@ use crate::{
         icons::{Icon, icon},
         smooth_scroll::SmoothScroll,
         text_edit::{EditOutcome, FieldLayout, TextEdit},
-        widgets::{action_btn, field_measure, fraction_in, name_field, text_btn},
+        widgets::{action_btn, field_measure, fraction_in, name_field, text_btn, touch_grip},
     },
 };
 
@@ -143,7 +144,7 @@ impl LyricsEditor {
         (self.view_start + local * self.span()).clamp(0., 1.)
     }
 
-    fn commit_inline_edit(&mut self) {
+    pub(crate) fn commit_inline_edit(&mut self) {
         if let Some((ix, edit, _)) = self.editing.take()
             && let Some(line) = self.lines.get_mut(ix)
             && line.text != edit.text()
@@ -373,7 +374,10 @@ impl MusicPlayer {
             }
             Err(err) => {
                 if let Some(ed) = &mut self.lyrics_editor {
-                    ed.error = Some(format!("Couldn't save .lrc: {err}").into());
+                    ed.error = Some(match needed_to_save() {
+                        Some(needed) => format!("Not saved. {needed}").into(),
+                        None => format!("Couldn't save .lrc: {err}").into(),
+                    });
                 }
                 cx.notify();
             }
@@ -787,6 +791,11 @@ impl MusicPlayer {
             .border_color(Hsla::from(rgb(TRACK_BG)))
             .overflow_hidden()
             .cursor_pointer()
+            .child(touch_grip(
+                0.,
+                |this, at, cx| this.begin_drag(SliderKind::LyricsWaveform, at, cx),
+                cx,
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -985,14 +994,16 @@ impl MusicPlayer {
                         })),
                     ),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child("Space: play · ←/→: scrub · Enter: stamp"),
-            )
+            .when(!cfg!(target_os = "android"), |d| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child("Space: play · ←/→: scrub · Enter: stamp"),
+                )
+            })
     }
 
     fn render_lyric_line(

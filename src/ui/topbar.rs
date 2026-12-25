@@ -52,10 +52,10 @@ impl MusicPlayer {
             .gap_1()
             .when(!compact || can_back, |d| {
                 d.child(
-                    hist_btn("nav-back", Icon::ChevronLeft, can_back, "Back (Alt+←)").when(
-                        can_back,
-                        |d| d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
-                    ),
+                    hist_btn("nav-back", Icon::ChevronLeft, can_back, "Back (Alt+←)")
+                        .when(can_back, |d| {
+                            d.on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+                        }),
                 )
             })
             .when(!compact, |d| {
@@ -193,9 +193,7 @@ impl MusicPlayer {
         let search_box = div()
             .id("search-box")
             .when(compact, gpui::Styled::w_full)
-            .when(!compact, |d| {
-                d.w(px(scaled(260.))).min_w(px(scaled(104.)))
-            })
+            .when(!compact, |d| d.w(px(scaled(260.))).min_w(px(scaled(104.))))
             .h(px(scaled(36.)))
             .px_3()
             .flex()
@@ -297,7 +295,10 @@ impl MusicPlayer {
             _ => div().flex().items_center().gap_2(),
         };
 
-        let show_search = !matches!(self.nav, NavView::Stats | NavView::Lyrics | NavView::Library);
+        let show_search = !matches!(
+            self.nav,
+            NavView::Stats | NavView::Lyrics | NavView::Library
+        );
 
         if compact {
             let search_open = show_search && (search_focused || !self.search_query.is_empty());

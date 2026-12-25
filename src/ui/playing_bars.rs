@@ -11,15 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(windows)]
-use gpui::{
-    Bounds, ContentMask, Context, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun,
-    Window, canvas, point, prelude::*, px,
-};
 #[cfg(not(windows))]
 use gpui::{
     Bounds, ContentMask, Context, Corners, Pixels, Window, canvas, fill, point, prelude::*, px,
     size,
+};
+#[cfg(windows)]
+use gpui::{
+    Bounds, ContentMask, Context, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun,
+    Window, canvas, point, prelude::*, px,
 };
 
 use crate::{

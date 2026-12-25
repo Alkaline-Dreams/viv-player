@@ -5774,6 +5774,7 @@ dependencies = [
  "gpui-mobile",
  "gpui_platform",
  "image",
+ "jni 0.22.5",
  "lofty",
  "log",
  "raw-window-handle",

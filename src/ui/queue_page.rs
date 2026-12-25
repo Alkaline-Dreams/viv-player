@@ -23,7 +23,11 @@ impl MusicPlayer {
         if self.tracks.is_empty() {
             return empty_placeholder(
                 "The queue is empty",
-                "Play something, or drop audio files here.",
+                if cfg!(target_os = "android") {
+                    "Play something."
+                } else {
+                    "Play something, or drop audio files here."
+                },
             );
         }
 

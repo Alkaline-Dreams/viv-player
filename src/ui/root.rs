@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use gpui::WindowBounds;
 use gpui::{
     BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla, MouseButton,
-    MouseMoveEvent, NavigationDirection, ObjectFit, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative, rgb,
+    MouseMoveEvent, NavigationDirection, ObjectFit, TouchDragEvent, TouchPhase, Window, canvas,
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -115,8 +115,10 @@ impl Render for MusicPlayer {
         self.window_insets = insets;
         self.scale_factor = window.scale_factor().max(1.);
         let viewport = window.viewport_size();
-        self.window_width = (f32::from(viewport.width) - f32::from(insets.left + insets.right)).max(1.);
-        self.window_height = (f32::from(viewport.height) - f32::from(insets.top + insets.bottom)).max(1.);
+        self.window_width =
+            (f32::from(viewport.width) - f32::from(insets.left + insets.right)).max(1.);
+        self.window_height =
+            (f32::from(viewport.height) - f32::from(insets.top + insets.bottom)).max(1.);
         let scale = ui_scale_for(self.window_width, self.window_height);
         if (scale - ui_scale()).abs() > 0.005 {
             let row_before = row_height();
@@ -184,6 +186,10 @@ impl Render for MusicPlayer {
         // Whether the single-key shortcuts do anything now.
         let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
 
+        #[cfg(not(target_os = "android"))]
+        let keyboard: Option<Div> = None;
+        #[cfg(target_os = "android")]
+        let keyboard = self.phone_keyboard(window, cx);
         let leaving_page = self.render_leaving_page(window, cx);
         let leaving_dialogs = self.render_leaving_dialogs(window, cx);
         let out = div()
@@ -269,6 +275,11 @@ impl Render for MusicPlayer {
                     && !this.show_settings;
                 if nothing_open && this.full_view.open {
                     this.toggle_full_view(cx);
+                    return;
+                }
+                #[cfg(target_os = "android")]
+                if nothing_open {
+                    this.press_back(cx);
                     return;
                 }
                 if nothing_open {
@@ -366,6 +377,7 @@ impl Render for MusicPlayer {
                 this.ingest_user_paths(dropped.paths().to_vec(), cx);
             }))
             .child(self.track_drags(cx))
+            .children(keyboard)
             // Seek hover tracking
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 this.note_pointer(ev.position, cx);
@@ -437,10 +449,7 @@ impl Render for MusicPlayer {
                 // Keep all non-fullscreen chrome strictly clear of the status bar,
                 // display cutouts, and side navbars. The bottom bar handles `insets.bottom`
                 // internally so its PANEL background extends cleanly behind the navbar.
-                let body = d
-                    .pt(insets.top)
-                    .pr(insets.right)
-                    .pl(insets.left);
+                let body = d.pt(insets.top).pr(insets.right).pl(insets.left);
                 if compact {
                     body.child(main_area)
                         .child(self.render_compact_player_bar(cx))
@@ -610,6 +619,7 @@ impl MusicPlayer {
     /// window itself.
     fn track_drags(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let player = cx.weak_entity();
+        let touched = player.clone();
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
@@ -633,6 +643,25 @@ impl MusicPlayer {
                         })
                         .ok();
                 });
+                // See `touch_grip`.
+                let player = touched;
+                window.on_mouse_event(move |ev: &TouchDragEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    player
+                        .update(cx, |this, cx| match ev.phase {
+                            _ if this.dragging.is_none() => {}
+                            TouchPhase::Started => {}
+                            TouchPhase::Moved => this.update_drag(ev.position, cx),
+                            TouchPhase::Ended => this.end_drag(cx),
+                            TouchPhase::Cancelled => {
+                                this.seek_preview = None;
+                                this.end_drag(cx);
+                            }
+                        })
+                        .ok();
+                });
             },
         )
         .absolute()
@@ -644,17 +673,14 @@ impl MusicPlayer {
         let p = palette();
         let track = self.current_track();
         let playing = self.is_playing();
-        let progress = self
-            .duration
-            .filter(|d| !d.is_zero())
-            .map_or(0., |d| (self.position.as_secs_f32() / d.as_secs_f32()).clamp(0., 1.));
+        let progress = self.duration.filter(|d| !d.is_zero()).map_or(0., |d| {
+            (self.position.as_secs_f32() / d.as_secs_f32()).clamp(0., 1.)
+        });
         let thumb = track.and_then(|t| t.thumb.clone());
         let title: gpui::SharedString = track
             .map(|t| t.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
-        let artist: gpui::SharedString = track
-            .and_then(|t| t.artist.clone())
-            .unwrap_or_default();
+        let artist: gpui::SharedString = track.and_then(|t| t.artist.clone()).unwrap_or_default();
 
         div()
             .flex_none()
@@ -766,22 +792,23 @@ impl MusicPlayer {
     /// Touch bottom navigation bar replacing the sidebar on narrow phone screens.
     fn render_bottom_nav(&self, cx: &mut Context<Self>) -> Div {
         let p = palette();
-        let tab = |id: &'static str, label: &'static str, glyph: Icon, target: NavView, active: bool| {
-            let color = if active { p.accent } else { MUTED };
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(56.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_0p5()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
-                .child(icon(glyph, 20., color))
-                .child(div().text_xs().text_color(rgb(color)).child(label))
-        };
+        let tab =
+            |id: &'static str, label: &'static str, glyph: Icon, target: NavView, active: bool| {
+                let color = if active { p.accent } else { MUTED };
+                div()
+                    .id(id)
+                    .flex_1()
+                    .h(px(56.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_0p5()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
+                    .child(icon(glyph, 20., color))
+                    .child(div().text_xs().text_color(rgb(color)).child(label))
+            };
 
         div()
             .flex_none()

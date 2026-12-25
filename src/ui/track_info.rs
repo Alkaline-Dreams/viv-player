@@ -162,8 +162,11 @@ impl MusicPlayer {
                         )),
                     )
                     .child(
-                        action_btn("info-reveal", None, "Show in folder", false)
-                            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&reveal_path))),
+                        action_btn("info-reveal", None, "Show in folder", false).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.show_in_folder(&reveal_path, cx);
+                            }),
+                        ),
                     )
                     .child(action_btn("info-copy", None, "Copy path", false).on_click(
                         cx.listener(move |_, _, _, cx| {

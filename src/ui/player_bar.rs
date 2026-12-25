@@ -25,7 +25,10 @@ use crate::{
         cover_shadow::with_shadow,
         decoded_images,
         icons::{Icon, icon},
-        widgets::{SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, repeat_look, slider},
+        widgets::{
+            SLIDER_GRIP, SLIDER_HEIGHT, TextTooltip, icon_button, mode_button, repeat_look, slider,
+            touch_grip,
+        },
     },
 };
 
@@ -318,6 +321,11 @@ impl MusicPlayer {
                 self.seek_bounds.clone(),
             )
         }
+        .child(touch_grip(
+            SLIDER_GRIP,
+            |this, at, cx| this.begin_drag(SliderKind::Seek, at, cx),
+            cx,
+        ))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -565,6 +573,11 @@ impl MusicPlayer {
         )
         .w(px(scaled(if small { 72. } else { 110. })))
         .min_w(px(40.))
+        .child(touch_grip(
+            SLIDER_GRIP,
+            |this, at, cx| this.begin_drag(SliderKind::Volume, at, cx),
+            cx,
+        ))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -673,8 +686,10 @@ impl MusicPlayer {
             .justify_between()
             .gap_3()
             .px_4()
-            .pt_2p5()
-            .pb(px(10.) + self.window_insets.bottom)
+            .py_2p5()
+            .when(self.window_insets.bottom > px(0.), |d| {
+                d.pb(px(10.) + self.window_insets.bottom)
+            })
             // The playing song's color, from under its cover outward.
             .bg(linear_gradient(
                 90.,
