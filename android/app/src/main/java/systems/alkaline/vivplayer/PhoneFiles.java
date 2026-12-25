@@ -93,6 +93,31 @@ public final class PhoneFiles {
         }
     }
 
+    /** Where a folder picked in Android's file manager is. Null if it's not on the phone. */
+    static String folderPath(Uri folder) {
+        String id = DocumentsContract.getTreeDocumentId(folder);
+        String provider = folder.getAuthority();
+        if ("com.android.providers.downloads.documents".equals(provider)) {
+            return id.startsWith("raw:") ? id.substring(4) : null;
+        }
+        int colon = id.indexOf(':');
+        if (!"com.android.externalstorage.documents".equals(provider) || colon < 0) {
+            return null;
+        }
+        String storage = id.substring(0, colon);
+        File start;
+        if (storage.equals("primary")) {
+            start = Environment.getExternalStorageDirectory();
+        } else if (storage.equals("home")) {
+            start = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOCUMENTS);
+        } else {
+            start = new File("/storage", storage);
+        }
+        String path = id.substring(colon + 1);
+        return path.isEmpty() ? start.getPath() : new File(start, path).getPath();
+    }
+
     /** What Android's file manager calls a folder: the storage it's on, then the path there. */
     private static String documentId(String path) {
         try {

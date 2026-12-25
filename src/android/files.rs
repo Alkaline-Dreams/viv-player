@@ -3,10 +3,10 @@
 //! Without the user allowing access to all files, the player can only read
 //! songs: not the lyrics or pictures next to them, and it can't change any.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_mobile::{
-    android::jni::{activity, find_app_class},
+    android::jni::{activity, find_app_class, get_string},
     packages::permission_handler::{Permission, check_permission},
 };
 use jni::{jni_sig, jni_str, objects::JValue};
@@ -14,6 +14,7 @@ use jni::{jni_sig, jni_str, objects::JValue};
 use super::{in_java, text};
 
 const FILES: &str = "systems.alkaline.vivplayer.PhoneFiles";
+const FOLDER_PICKER: &str = "systems.alkaline.vivplayer.FolderPicker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Access {
@@ -96,6 +97,41 @@ fn report(asked: Result<(), String>) {
     if let Err(err) = asked {
         log::warn!("Couldn't ask for access to all files: {err}");
     }
+}
+
+/// Blocking: have the user pick a folder. None if they changed their mind, or
+/// else what to tell them if it can't be used.
+pub(crate) fn pick_folder() -> Result<Option<PathBuf>, String> {
+    in_java(|env| {
+        let (activity, class) = (activity(env)?, find_app_class(env, FOLDER_PICKER)?);
+        let picked = env.call_static_method(
+            &class,
+            jni_str!("pick"),
+            jni_sig!("(Landroid/app/Activity;)Ljava/lang/String;"),
+            &[JValue::Object(&activity)],
+        );
+        let path = match picked.and_then(|path| path.l()) {
+            Ok(path) => path,
+            Err(err) => {
+                let thrown = env.exception_occurred();
+                env.exception_clear();
+                let Some(thrown) = thrown else {
+                    return Err(text(err));
+                };
+                let message = env
+                    .call_method(
+                        &thrown,
+                        jni_str!("getMessage"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )
+                    .and_then(|message| message.l())
+                    .map_err(text)?;
+                return Err(get_string(env, &message));
+            }
+        };
+        Ok((!path.is_null()).then(|| PathBuf::from(get_string(env, &path))))
+    })
 }
 
 /// Open a folder in the phone's file manager. False if that can't be done.

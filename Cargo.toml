@@ -47,6 +47,7 @@ gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d
 ] }
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
+futures-channel = "0.3" # same version GPUI uses
 jni = "0.22" # same version gpui-mobile uses
 log = "0.4"
 

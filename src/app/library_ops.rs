@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, PathPromptOptions};
+use gpui::Context;
+#[cfg(not(target_os = "android"))]
+use gpui::PathPromptOptions;
 
 use crate::{
     app::{MusicPlayer, state::QueueSource},
@@ -10,6 +12,7 @@ use crate::{
 };
 
 impl MusicPlayer {
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn prompt_add_library_folder(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,

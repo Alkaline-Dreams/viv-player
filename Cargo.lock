@@ -5770,6 +5770,7 @@ dependencies = [
  "anyhow",
  "ebur128",
  "embed-resource",
+ "futures-channel",
  "gpui",
  "gpui-mobile",
  "gpui_platform",

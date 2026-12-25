@@ -3,7 +3,11 @@
 
 use gpui::Context;
 
-use crate::{android::files::Access, app::MusicPlayer, lyrics};
+use crate::{
+    android::files::{self, Access},
+    app::MusicPlayer,
+    lyrics,
+};
 
 impl MusicPlayer {
     /// The Back button, with nothing open over the page. If there's nowhere to
@@ -25,6 +29,31 @@ impl MusicPlayer {
         } else {
             cx.propagate();
         }
+    }
+
+    pub(crate) fn prompt_add_library_folder(&mut self, cx: &mut Context<Self>) {
+        let (tell, picked) = futures_channel::oneshot::channel();
+        // The picker is open for as long as the user likes.
+        std::thread::spawn(move || tell.send(files::pick_folder()).ok());
+        cx.spawn(async move |this, cx| {
+            let Ok(picked) = picked.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                match picked {
+                    Ok(None) => {}
+                    Ok(Some(folder)) if this.library_store.folders.contains(&folder) => {
+                        this.notices
+                            .problem("That folder is already in the library");
+                    }
+                    Ok(Some(folder)) => this.add_library_folder(folder, cx),
+                    Err(problem) => this.notices.problem(problem),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Back from somewhere else, where the user may have allowed more: look for
