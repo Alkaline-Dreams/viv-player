@@ -71,7 +71,7 @@ use crate::{
         color_picker::ColorPickerState,
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages},
-        player_slide::Slide,
+        player_slide::{CoverPlaces, Slide},
         smooth_scroll::SmoothScroll,
         tag_editor, text_edit,
     },
@@ -310,6 +310,11 @@ pub(crate) struct FullView {
     pub(crate) window_is_full: bool,
     /// On its way up or down, on a phone.
     pub(crate) slide: Option<Slide>,
+    /// On a phone, it shows the lyrics instead of the large cover.
+    pub(crate) lyrics: bool,
+    /// Between those two.
+    pub(crate) turn: Option<Slide>,
+    pub(crate) cover_places: Rc<CoverPlaces>,
 }
 
 impl FullView {

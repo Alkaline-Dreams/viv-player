@@ -276,7 +276,7 @@ impl Render for MusicPlayer {
                     && this.picking_playlist_icon.is_none()
                     && !this.show_settings;
                 if nothing_open && this.full_view.open {
-                    this.toggle_full_view(cx);
+                    this.leave_full_view(cx);
                     return;
                 }
                 #[cfg(target_os = "android")]

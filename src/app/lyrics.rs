@@ -288,7 +288,8 @@ impl MusicPlayer {
             return;
         }
         // Full screen has nothing in their place if there are none.
-        let nothing_there = self.full_view.open && self.lyrics().is_none();
+        let nothing_there =
+            self.full_view.open && self.lyrics().is_none() || self.lyrics_behind_cover();
         self.lyrics_swap = Some(Swap {
             track_id,
             next: lyrics,
@@ -401,6 +402,8 @@ impl MusicPlayer {
         self.pointer = None;
         // It still shows while it slides down.
         if self.full_view.slide.is_none() || risen == 0. {
+            self.full_view.lyrics = false;
+            self.full_view.turn = None;
             self.shown_song = None;
             self.song_wait = None;
         }
@@ -576,7 +579,9 @@ impl MusicPlayer {
 
     /// The line being sung looks different in every frame.
     fn wipe_moving(&self) -> bool {
-        self.is_playing() && self.current_sweep().is_some_and(|sweep| sweep.moving())
+        !self.lyrics_behind_cover()
+            && self.is_playing()
+            && self.current_sweep().is_some_and(|sweep| sweep.moving())
     }
 
     pub(crate) fn step_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -623,10 +628,10 @@ impl MusicPlayer {
     /// Something on the page moves quickly enough to need every frame. The
     /// background doesn't: it has a frame rate of its own.
     fn lyrics_moving(&self) -> bool {
-        self.lyrics_anim.moving()
+        let lines = self.lyrics_anim.moving() || self.lyrics_entered.is_some();
+        lines && !self.lyrics_behind_cover()
             || self.song_wait.is_some()
             || self.lyrics_swap.is_some()
-            || self.lyrics_entered.is_some()
             || self.wipe_moving() && !self.wipe_floats()
     }
 

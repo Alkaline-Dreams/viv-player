@@ -2,13 +2,18 @@
 //! small player above the tabs, which fades into it while the tabs go down out of
 //! the way, and closes the other way around.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use gpui::{Bounds, Canvas, Context, Div, Pixels, Window, canvas, div, prelude::*, px};
 
 use crate::{
     app::{MusicPlayer, state::NavView},
     lyrics::swap::{Entrance, Start},
+    theme::lerp,
     ui::page_change::part,
 };
 
@@ -61,7 +66,88 @@ impl Slide {
     }
 }
 
+/// Where the last frame had the large and the small cover, and what they're in.
+#[derive(Default)]
+pub(crate) struct CoverPlaces {
+    pub(super) area: Cell<Bounds<Pixels>>,
+    pub(super) large: Cell<Bounds<Pixels>>,
+    pub(super) small: Cell<Bounds<Pixels>>,
+}
+
+impl CoverPlaces {
+    /// The left, top and side of a cover that's `small` of the way from the large
+    /// to the small one, as seen from the area.
+    pub(super) fn between(&self, small: f32) -> (f32, f32, f32) {
+        let area = self.area.get().origin;
+        // At either end, the other one may not have been drawn yet.
+        let known = |place: Bounds<Pixels>| (place.size.width > px(0.)).then_some(place);
+        let large = known(self.large.get()).or(known(self.small.get()));
+        let large = large.unwrap_or_default();
+        let to = known(self.small.get()).unwrap_or(large);
+        let at = |from: Pixels, to: Pixels| lerp(f32::from(from), f32::from(to), small);
+        (
+            at(large.origin.x - area.x, to.origin.x - area.x),
+            at(large.origin.y - area.y, to.origin.y - area.y),
+            at(large.size.width, to.size.width),
+        )
+    }
+}
+
+/// Fills its parent and notes where that is.
+pub(super) fn note_place(
+    places: &Rc<CoverPlaces>,
+    which: fn(&CoverPlaces) -> &Cell<Bounds<Pixels>>,
+) -> Canvas<()> {
+    let places = places.clone();
+    canvas(
+        move |bounds, _, _| which(&places).set(bounds),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl MusicPlayer {
+    /// The full-screen player shows the large cover of a song that has lyrics.
+    pub(crate) fn lyrics_behind_cover(&self) -> bool {
+        let view = &self.full_view;
+        self.compact_layout() && view.shown() && !view.lyrics && view.turn.is_none()
+    }
+
+    /// How far the full-screen player is from the large cover to the lyrics,
+    /// from 0 to 1.
+    pub(super) fn turned_to_lyrics(&self) -> f32 {
+        match &self.full_view.turn {
+            Some(turn) => turn.risen(Instant::now()),
+            None if self.full_view.lyrics => 1.,
+            None => 0.,
+        }
+    }
+
+    /// Have the full-screen player on a phone show the lyrics, or the large cover.
+    pub(crate) fn turn_to_lyrics(&mut self, lyrics: bool, cx: &mut Context<Self>) {
+        let turned = self.turned_to_lyrics();
+        self.full_view.turn = Some(Slide::new(lyrics, turned));
+        self.full_view.lyrics = lyrics;
+        if lyrics {
+            self.update_lyric_line();
+            self.lyrics_anim.snap_next_frame();
+            self.lyrics_entered = Some(Entrance::Opened(Instant::now(), Start::Waiting));
+        }
+        cx.notify();
+    }
+
+    /// Back to the large cover, or else out of full screen.
+    pub(crate) fn leave_full_view(&mut self, cx: &mut Context<Self>) {
+        if self.compact_layout() && self.full_view.lyrics && self.lyrics().is_some() {
+            self.turn_to_lyrics(false, cx);
+        } else {
+            self.toggle_full_view(cx);
+        }
+    }
+
     /// How far up the full-screen player is, from 0 to 1.
     pub(crate) fn full_view_risen(&self) -> f32 {
         match &self.full_view.slide {
@@ -73,6 +159,12 @@ impl MusicPlayer {
 
     pub(crate) fn step_full_view(&mut self, window: &Window) {
         let compact = self.compact_layout();
+        if let Some(turn) = &mut self.full_view.turn {
+            window.request_animation_frame();
+            if !compact || !turn.step(Instant::now()) {
+                self.full_view.turn = None;
+            }
+        }
         let Some(slide) = &mut self.full_view.slide else {
             return;
         };

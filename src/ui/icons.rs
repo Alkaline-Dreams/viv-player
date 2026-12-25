@@ -97,6 +97,7 @@ icons! {
     Skull => "skull",
     FullScreen => "fullscreen",
     ExitFullScreen => "fullscreen-exit",
+    Waves => "waves",
 }
 
 /// An icon element of the given size and 0xRRGGBB colour.

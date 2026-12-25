@@ -36,6 +36,12 @@ fn fit((width, height): (u32, u32), side: f32) -> (f32, f32) {
 
 /// The song's cover at `side` pixels, or a music note if there is none.
 pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
+    stretched_cover(song, side, side)
+}
+
+/// Like [`cover_square`], but the image is the one for `drawn_side`, so that a
+/// cover that changes its size doesn't need a new one each time.
+pub(crate) fn stretched_cover(song: &ShownSong, side: f32, drawn_side: f32) -> Div {
     let square = div().size(px(side)).flex_none().rounded(px(CORNER));
     let just_opened = song.opened.is_some_and(|at| at.elapsed() < SETTLING);
     match song.cover.clone() {
@@ -55,7 +61,7 @@ pub(crate) fn cover_square(song: &ShownSong, side: f32) -> Div {
                     .h(px(height))
                     .child(shadow_at(Some(&cover), spot, side, true))
                     .child(
-                        large_art_at(cover, side, just_opened)
+                        large_art_at(cover, drawn_side, just_opened)
                             .size_full()
                             .object_fit(ObjectFit::Fill)
                             .rounded(px(CORNER)),
@@ -160,7 +166,7 @@ impl MusicPlayer {
             (None, None) => true,
         };
         // The page shows the lyrics alone.
-        let cover_hidden = has_lyrics && !self.full_view.open;
+        let cover_hidden = has_lyrics && !self.full_view.shown();
         let target_cover = meta.map(|m| m.large_art.as_ref().map(|c| c.id));
         if let Some(shown) = &mut self.shown_song
             && shown.track.id == track.id

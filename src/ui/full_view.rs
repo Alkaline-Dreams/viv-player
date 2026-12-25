@@ -3,21 +3,23 @@
 
 use gpui::{
     AnyElement, App, Context, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful,
-    Window, div, prelude::*, px, relative, rgb,
+    Window, div, prelude::*, px, relative, rems, rgb,
 };
 
 use crate::{
     app::{
-        MusicPlayer,
+        MusicPlayer, ShownSong,
         state::{ContextTarget, NavView, Track},
     },
     audio::playback::Repeat,
+    lyrics::LoadedLyrics,
     settings::palette,
     tags::metadata::LARGE_COVER_PX,
     theme::{BASE_REM, CORNER, TEXT, ui_scale, with_alpha},
     ui::{
         icons::{Icon, icon_tinted},
-        lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square},
+        lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square, stretched_cover},
+        player_slide::note_place,
         scrolling_title::two_row_title,
         widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look},
     },
@@ -104,7 +106,7 @@ impl MusicPlayer {
                     40.,
                     with_alpha(TEXT, 0.95),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_full_view(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.leave_full_view(cx))),
             )
             .child(
                 div()
@@ -138,10 +140,8 @@ impl MusicPlayer {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx))),
                     )
                     .child(
-                        glass_button("full-info", Icon::Info, 38., with_alpha(TEXT, 0.85))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_track_info_current(cx);
-                            })),
+                        glass_button("full-background", Icon::Waves, 38., with_alpha(TEXT, 0.85))
+                            .on_click(cx.listener(|this, _, _, cx| this.next_background(cx))),
                     )
                     .when_some(more_path, |d, path| {
                         d.child(
@@ -174,166 +174,71 @@ impl MusicPlayer {
                 .into_any_element(),
             (Some(_), None) => div().flex_1().into_any_element(),
             (Some(current), Some(shown)) => {
-                let track = &shown.track;
                 let lyrics = self
                     .meta
                     .as_ref()
-                    .filter(|_| track.id == current.id)
+                    .filter(|_| shown.track.id == current.id)
                     .and_then(|meta| meta.lyrics.as_ref());
-                let (w, h) = (self.window_width.max(1.), self.window_height.max(1.));
-                let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
-                let player_w = (w - 40.).max(240.);
-
-                if let Some(loaded) = lyrics {
+                let has_lyrics = lyrics.is_some();
+                let on_lyrics = has_lyrics && self.full_view.lyrics;
+                let pill = |id, glyph, label, on: bool| {
+                    let rest = if on { 0.24 } else { 0.10 };
                     div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
+                        .id(id)
+                        .h(px(36.))
+                        .px_3p5()
+                        .rounded(px(CORNER))
+                        .bg(with_alpha(0xffffff, rest))
+                        .hover(move |s| s.bg(with_alpha(0xffffff, rest + 0.08)))
+                        .cursor_pointer()
                         .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_5()
-                                .pt_1()
-                                .pb_2()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(cover_square(shown, 56.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_base()
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(with_alpha(TEXT, 1.))
-                                                .child(track.title.clone()),
-                                        )
-                                        .children(track.artist.clone().map(|artist| {
-                                            div()
-                                                .truncate()
-                                                .text_sm()
-                                                .text_color(with_alpha(TEXT, 0.8))
-                                                .child(artist)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .child(self.render_lyric_lines(loaded, 0.82, cx)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_5()
-                                .pt_2()
-                                .pb_3()
-                                .child(self.render_full_player(player_w, cx)),
-                        )
-                        .into_any_element()
-                } else {
-                    let side = (w - 48.).min((h - 330.).max(160.)).min(max_side).floor();
-                    let pill_btn = |id: &'static str, glyph: Icon, label: &'static str| {
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(with_alpha(TEXT, 0.9))
+                        .child(icon_tinted(glyph, 16., with_alpha(TEXT, 0.9)))
+                        .child(label)
+                };
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px_6()
+                    .pt_2()
+                    .pb_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.render_cover_or_lyrics(shown, lyrics, window, cx))
+                    .child(self.render_full_player((self.window_width - 48.).max(240.), cx))
+                    .child(
                         div()
-                            .id(id)
-                            .h(px(36.))
-                            .px_3p5()
-                            .rounded(px(CORNER))
-                            .bg(with_alpha(0xffffff, 0.10))
-                            .hover(|s| s.bg(with_alpha(0xffffff, 0.18)))
-                            .cursor_pointer()
+                            .flex_none()
+                            .pt_1()
                             .flex()
                             .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .text_color(with_alpha(TEXT, 0.9))
-                            .child(icon_tinted(glyph, 16., with_alpha(TEXT, 0.9)))
-                            .child(label)
-                    };
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .px_6()
-                        .pt_2()
-                        .pb_4()
-                        .flex()
-                        .flex_col()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(cover_square(shown, side)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .text_xl()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .line_clamp(2)
-                                        .text_color(with_alpha(TEXT, 1.))
-                                        .child(track.title.clone()),
-                                )
-                                .children(track.artist.clone().map(|artist| {
-                                    div()
-                                        .truncate()
-                                        .text_sm()
-                                        .text_color(with_alpha(TEXT, 0.85))
-                                        .child(artist)
-                                }))
-                                .children(track.album.clone().map(|album| {
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(with_alpha(TEXT, 0.65))
-                                        .child(album)
-                                })),
-                        )
-                        .child(self.render_full_player((w - 48.).max(240.), cx))
-                        .child(
-                            div()
-                                .flex_none()
-                                .pt_1()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap_3()
-                                .child(
-                                    pill_btn("full-open-lyrics", Icon::Lyrics, "Lyrics").on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.toggle_full_view(cx);
+                            .justify_center()
+                            .gap_3()
+                            .child(
+                                pill("full-open-lyrics", Icon::Lyrics, "Lyrics", on_lyrics)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if has_lyrics {
+                                            this.turn_to_lyrics(!on_lyrics, cx);
+                                        } else {
+                                            // Where they can be looked for.
                                             this.navigate(NavView::Lyrics, cx);
-                                        }),
-                                    ),
-                                )
-                                .child(pill_btn("full-open-queue", Icon::Queue, "Queue").on_click(
+                                        }
+                                    })),
+                            )
+                            .child(
+                                pill("full-open-queue", Icon::Queue, "Queue", false).on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.toggle_full_view(cx);
                                         this.navigate(NavView::Queue, cx);
                                     }),
-                                )),
-                        )
-                        .into_any_element()
-                }
+                                ),
+                            ),
+                    )
+                    .into_any_element()
             }
         };
 
@@ -358,6 +263,152 @@ impl MusicPlayer {
                     .child(top_bar)
                     .child(body),
             )
+    }
+
+    /// The large cover with the names under it or, once it's turned to those, the
+    /// lyrics under a small one. In between, the cover is on its way.
+    fn render_cover_or_lyrics(
+        &self,
+        shown: &ShownSong,
+        lyrics: Option<&LoadedLyrics>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        const SMALL: f32 = 56.;
+        let has_lyrics = lyrics.is_some();
+        let turned = if has_lyrics {
+            self.turned_to_lyrics()
+        } else {
+            0.
+        };
+        let turning = has_lyrics && self.full_view.turn.is_some();
+        let places = &self.full_view.cover_places;
+        let track = &shown.track;
+        let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
+        let large = (self.window_width - 48.)
+            .min((self.window_height - 330.).max(160.))
+            .min(max_side)
+            .floor();
+        // The moving one is drawn in place of these.
+        let cover = |side: f32| {
+            div()
+                .relative()
+                .flex_none()
+                .size(px(side))
+                .when(!turning, |d| d.child(cover_square(shown, side)))
+        };
+        let line = |text: SharedString, alpha: f32| {
+            div()
+                .truncate()
+                .text_color(with_alpha(TEXT, alpha))
+                .child(text)
+        };
+
+        let with_cover = (turned < 1. || turning && !self.full_view.lyrics).then(|| {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            cover(large)
+                                .id("full-cover")
+                                .child(note_place(places, |places| &places.large))
+                                .when(has_lyrics, |d| {
+                                    d.cursor_pointer().on_click(
+                                        cx.listener(|this, _, _, cx| this.turn_to_lyrics(true, cx)),
+                                    )
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .opacity((1. - turned / 0.4).max(0.))
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .line_clamp(2)
+                                .text_color(with_alpha(TEXT, 1.))
+                                .child(track.title.clone()),
+                        )
+                        .children(track.artist.clone().map(|a| line(a, 0.85).text_sm()))
+                        .children(track.album.clone().map(|a| line(a, 0.65).text_xs())),
+                )
+        });
+        let with_lyrics = lyrics
+            .filter(|_| turned > 0. || self.full_view.lyrics)
+            .map(|loaded| {
+                let visible = ((turned - 0.4) / 0.6).clamp(0., 1.);
+                let names = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .opacity(visible)
+                    .child(
+                        line(track.title.clone(), 1.)
+                            .text_base()
+                            .font_weight(gpui::FontWeight::BOLD),
+                    )
+                    .children(track.artist.clone().map(|a| line(a, 0.8).text_sm()));
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("full-song")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.turn_to_lyrics(false, cx)))
+                            .child(cover(SMALL).child(note_place(places, |places| &places.small)))
+                            .child(names),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            // They have a margin of their own.
+                            .mx(rems(-1.25))
+                            .opacity(visible)
+                            .child(self.render_lyric_lines(loaded, 0.82, cx)),
+                    )
+            });
+        let moving = turning.then(|| {
+            let (left, top, side) = places.between(turned);
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .child(stretched_cover(shown, side, large))
+        });
+
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(note_place(places, |places| &places.area))
+            .children(with_cover)
+            .children(with_lyrics)
+            .children(moving)
     }
 
     fn render_full_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
