@@ -102,6 +102,10 @@ impl MusicPlayer {
         )
         .track_scroll(&self.playlist_scroll)
         .flex_1()
+        .map(|mut list| {
+            list.style().restrict_scroll_to_axis = Some(true);
+            list
+        })
         .on_drag_move(
             cx.listener(move |this, ev: &DragMoveEvent<DraggedTrack>, _, cx| {
                 if !can_reorder || !ev.drag(cx).reorderable {

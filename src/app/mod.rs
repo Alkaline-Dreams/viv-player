@@ -152,6 +152,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) anim_origin: Instant,
     pub(crate) context_menu: Option<ContextMenu>,
     pub(crate) drag: Option<PlaylistDrag>,
+    pub(crate) song_touch: crate::ui::song_touch::SongTouch,
     /// The songs picked in the open list with Ctrl- and Shift-click.
     pub(crate) selection: Selection,
     pub(crate) playlist_scroll: UniformListScrollHandle,
@@ -499,6 +500,7 @@ impl MusicPlayer {
             anim_origin: Instant::now(),
             context_menu: None,
             drag: None,
+            song_touch: Default::default(),
             selection: Selection::default(),
             playlist_scroll: playlist_scroll.clone(),
             library_scroll: library_scroll.clone(),

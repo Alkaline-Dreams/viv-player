@@ -129,18 +129,18 @@ impl MusicPlayer {
         let scroll_y = -scroll.0.borrow().base_handle.offset().y;
         // Nothing goes above the playing song, and it stays where it is.
         let first_gap = usize::from(self.nav == NavView::Queue && self.current.is_some());
-        let above = if self.compact_layout() && matches!(self.nav, NavView::Playlist(_)) {
-            self.songs_from.get()
-        } else {
-            px(0.)
-        };
+        let held = self.held_gap(first_gap);
         let Some(drag) = &mut self.drag else { return };
+        if held.is_some() {
+            drag.gap = held;
+            return;
+        }
         if drag.from < first_gap && !drag.many {
             drag.gap = None;
             return;
         }
         drag.gap = drag.list.contains(&drag.pointer).then(|| {
-            let content_y = drag.pointer.y - drag.list.top() + scroll_y - above;
+            let content_y = drag.pointer.y - drag.list.top() + scroll_y;
             gap_at(f32::from(content_y), row_height(), len).max(first_gap)
         });
     }
@@ -169,27 +169,17 @@ impl MusicPlayer {
             .map_or(1. / 60., |t| now.duration_since(t).as_secs_f32().min(0.05));
         drag.last_frame = Some(now);
 
-        let (scroll_handle, row_len, is_queue) = match self.nav {
-            NavView::Playlist(pl_ix) => {
-                let len = self
-                    .library_store
-                    .playlists
-                    .get(pl_ix)
-                    .map_or(0, |p| p.tracks.len());
-                (self.library_scroll.clone(), len, false)
-            }
-            _ => (self.playlist_scroll.clone(), self.tracks.len(), true),
-        };
+        let (scroll_handle, row_len, _) = self.dragged_list();
         let handle = scroll_handle.0.borrow().base_handle.clone();
         let max = f32::from(handle.max_offset().y).max(0.);
         let old = -f32::from(handle.offset().y);
         let new = (old + velocity * dt).clamp(0., max);
         if new != old {
             handle.set_offset(point(px(0.), px(-new)));
-            if is_queue {
-                self.playlist_smooth.sync();
-            } else {
+            if matches!(self.nav, NavView::Playlist(_)) {
                 self.library_smooth.sync();
+            } else {
+                self.playlist_smooth.sync();
             }
             self.update_drop_gap_for(row_len, &scroll_handle);
         }

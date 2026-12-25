@@ -36,6 +36,7 @@ pub mod settings_view;
 mod sidebar;
 pub mod smooth_scroll;
 mod song_row;
+pub mod song_touch;
 mod songs;
 mod stats_page;
 pub mod tag_editor;

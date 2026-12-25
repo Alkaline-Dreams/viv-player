@@ -1,0 +1,668 @@
+//! What a finger can do with a song in a list: slide it to the right to add it to
+//! the queue or, where songs can be moved, hold it until it comes along and put
+//! it somewhere else.
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    BoxShadow, Context, DispatchPhase, Div, HitboxBehavior, Image, LongPressEvent, Pixels, Point,
+    ScrollEvent, ScrollSource, SharedString, Stateful, TouchPhase, UniformListScrollHandle, Window,
+    canvas, div, prelude::*, px, rgb,
+};
+
+use crate::{
+    app::{
+        MusicPlayer,
+        selection::RowKey,
+        state::{NavView, PlaylistDrag},
+    },
+    settings::palette,
+    theme::{BUTTON, MUTED, ROW_HOVER, TEXT, lerp, row_height, thumb_size, with_alpha},
+    ui::{
+        icons::{Icon, icon},
+        page_change::part,
+        widgets::thumbnail,
+    },
+};
+
+/// How far to the right a song has to be slid to be queued.
+const FAR_ENOUGH: f32 = 72.;
+/// How much of the finger's way it follows from there.
+const HELD_BACK: f32 = 0.25;
+/// A queued song stays there for a moment, with a check mark next to it.
+const CONFIRM: Duration = Duration::from_millis(280);
+const SLIDE_BACK: Duration = Duration::from_millis(240);
+
+/// A song that's put down moves to its place in this time.
+const LAND: Duration = Duration::from_millis(180);
+/// How quickly the others make room for it, per second.
+const MAKE_ROOM: f32 = 18.;
+
+#[derive(Default)]
+pub(crate) struct SongTouch {
+    slide: Option<Slide>,
+    held: Option<HeldSong>,
+}
+
+/// The song of a row, for when it's touched.
+pub(super) struct TouchedSong {
+    pub(super) ix: usize,
+    pub(super) key: RowKey,
+    pub(super) path: PathBuf,
+    pub(super) title: SharedString,
+    pub(super) artist: SharedString,
+    pub(super) thumb: Option<Arc<Image>>,
+    /// It can be moved to another place in the list.
+    pub(super) movable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Finger {
+    /// It stopped a scrolling list, and hasn't moved yet.
+    Resting,
+    Sliding,
+    Lifted(Instant),
+}
+
+struct Slide {
+    key: RowKey,
+    path: PathBuf,
+    finger: Finger,
+    /// How far to the right the finger went.
+    moved: f32,
+    queued: bool,
+}
+
+impl Slide {
+    fn far_enough(&self) -> bool {
+        self.moved >= FAR_ENOUGH
+    }
+
+    /// How long ago it started to go back.
+    fn going_back(&self, now: Instant) -> Duration {
+        let Finger::Lifted(since) = self.finger else {
+            return Duration::ZERO;
+        };
+        let wait = if self.queued { CONFIRM } else { Duration::ZERO };
+        now.duration_since(since).saturating_sub(wait)
+    }
+
+    /// How far to the right the song is.
+    fn offset(&self, now: Instant) -> f32 {
+        let past = (self.moved - FAR_ENOUGH).max(0.);
+        let offset = self.moved.clamp(0., FAR_ENOUGH) + past * HELD_BACK;
+        offset * (1. - part(self.going_back(now), SLIDE_BACK)).powi(3)
+    }
+}
+
+/// A song that was picked up. [`MusicPlayer::drag`] says where it would go.
+struct HeldSong {
+    /// Where that list is.
+    page: NavView,
+    title: SharedString,
+    artist: SharedString,
+    thumb: Option<Arc<Image>>,
+    /// The finger is this far below the top of it.
+    grab: f32,
+    /// How far each song in view has moved to make room, in rows.
+    room: HashMap<usize, f32>,
+    stepped: Instant,
+    landing: Option<Landing>,
+}
+
+/// It was put down, and is on its way to its place in the list.
+#[derive(Clone, Copy)]
+struct Landing {
+    since: Instant,
+    /// Its top, in the window.
+    from: f32,
+    to: usize,
+}
+
+/// The place in a list for a song whose top is `top` pixels below that of the
+/// first one.
+fn place_at(top: f32, row_height: f32, first: usize, len: usize) -> usize {
+    let place = (top / row_height).round().max(0.) as usize;
+    place.min(len.saturating_sub(1)).max(first)
+}
+
+/// Before which of the songs it goes, counting itself.
+fn gap_for(place: usize, from: usize) -> usize {
+    place + usize::from(place > from)
+}
+
+fn place_for(gap: usize, from: usize) -> usize {
+    gap - usize::from(gap > from)
+}
+
+/// Which way the song at `ix` moves, in rows, for the one at `from` to fit in the
+/// gap.
+fn room_for(ix: usize, from: usize, gap: usize) -> f32 {
+    if ix > from && ix < gap {
+        -1.
+    } else if ix >= gap && ix < from {
+        1.
+    } else {
+        0.
+    }
+}
+
+/// The songs have really moved to where they already seemed to be, so what's left
+/// of their way there is that much less.
+fn after_move(room: &HashMap<usize, f32>, from: usize, gap: usize) -> HashMap<usize, f32> {
+    room.iter()
+        .filter(|(ix, _)| **ix != from)
+        .filter_map(|(&ix, &moved)| {
+            let by = room_for(ix, from, gap);
+            let now = ix.checked_add_signed(by as isize)?;
+            Some((now, moved - by))
+        })
+        .collect()
+}
+
+impl SongTouch {
+    /// A finger holds a song.
+    pub(crate) fn holding(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.landing.is_none())
+    }
+
+    /// A song is above the list, held or not.
+    pub(super) fn lifted(&self) -> bool {
+        self.held.is_some()
+    }
+}
+
+/// A short vibration, stronger for something that was picked up.
+fn feel(strong: bool) {
+    #[cfg(target_os = "android")]
+    crate::android::feel(strong);
+    #[cfg(not(target_os = "android"))]
+    let _ = strong;
+}
+
+impl MusicPlayer {
+    /// The list a song is dragged in, how many songs it has, and where the first
+    /// one is in it.
+    pub(crate) fn dragged_list(&self) -> (UniformListScrollHandle, usize, f32) {
+        match self.nav {
+            NavView::Playlist(pl_ix) => {
+                let playlist = self.library_store.playlists.get(pl_ix);
+                let above = if self.compact_layout() {
+                    f32::from(self.songs_from.get())
+                } else {
+                    0.
+                };
+                let len = playlist.map_or(0, |p| p.tracks.len());
+                (self.library_scroll.clone(), len, above)
+            }
+            _ => (self.playlist_scroll.clone(), self.tracks.len(), 0.),
+        }
+    }
+
+    /// Where the first song of that list is in the window.
+    fn dragged_list_top(&self) -> f32 {
+        let (list, _, above) = self.dragged_list();
+        let handle = &list.0.borrow().base_handle;
+        f32::from(handle.bounds().top() + handle.offset().y) + above
+    }
+
+    /// The top of a held song, which stays in view.
+    fn held_top(&self, grab: f32) -> Option<f32> {
+        let drag = self.drag.as_ref()?;
+        let (top, bottom) = (f32::from(drag.list.top()), f32::from(drag.list.bottom()));
+        let lowest = (bottom - row_height()).max(top);
+        Some((f32::from(drag.pointer.y) - grab).clamp(top, lowest))
+    }
+
+    /// Where a held song would go. None if there's none.
+    pub(crate) fn held_gap(&self, first: usize) -> Option<usize> {
+        let held = self.song_touch.held.as_ref()?;
+        let from = self.drag.as_ref()?.from;
+        let top = self.held_top(held.grab)? - self.dragged_list_top();
+        let (_, len, _) = self.dragged_list();
+        Some(gap_for(place_at(top, row_height(), first, len), from))
+    }
+
+    /// Returns whether it's held now.
+    fn pick_up(&mut self, song: &TouchedSong, row_top: Pixels, at: Point<Pixels>) -> bool {
+        let playing = self.nav == NavView::Queue && self.current == Some(song.ix);
+        if playing || self.drag.is_some() || self.dragging.is_some() {
+            return false;
+        }
+        let (list, ..) = self.dragged_list();
+        let bounds = list.0.borrow().base_handle.bounds();
+        self.context_menu = None;
+        self.song_touch.slide = None;
+        self.drag = Some(PlaylistDrag {
+            from: song.ix,
+            many: false,
+            gap: Some(song.ix),
+            pointer: at,
+            list: bounds,
+            last_frame: None,
+        });
+        self.song_touch.held = Some(HeldSong {
+            page: self.nav.clone(),
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            thumb: song.thumb.clone(),
+            grab: f32::from(at.y - row_top),
+            room: HashMap::new(),
+            stepped: Instant::now(),
+            landing: None,
+        });
+        feel(true);
+        true
+    }
+
+    /// The finger holding a song moved, or let go of it.
+    pub(super) fn hold_song(&mut self, ev: &LongPressEvent, cx: &mut Context<Self>) {
+        if !self.song_touch.holding() {
+            return;
+        }
+        match ev.phase {
+            TouchPhase::Started => {}
+            TouchPhase::Moved => {
+                if let Some(drag) = &mut self.drag {
+                    drag.pointer = ev.position;
+                }
+                let (list, len, _) = self.dragged_list();
+                self.update_drop_gap_for(len, &list);
+            }
+            TouchPhase::Ended => self.put_down(true, cx),
+            TouchPhase::Cancelled => self.put_down(false, cx),
+        }
+        cx.notify();
+    }
+
+    fn put_down(&mut self, there: bool, cx: &mut Context<Self>) {
+        let Some(mut held) = self.song_touch.held.take() else {
+            return;
+        };
+        let top = self.held_top(held.grab);
+        let (Some(top), Some(drag)) = (top, self.drag.take()) else {
+            return;
+        };
+        let from = drag.from;
+        let gap = drag.gap.filter(|_| there).unwrap_or(from);
+        if there {
+            match held.page {
+                NavView::Playlist(pl_ix) => {
+                    self.move_user_playlist_tracks(pl_ix, &[from], gap, cx);
+                }
+                _ => self.move_tracks(&[from], gap, cx),
+            }
+            held.room = after_move(&held.room, from, gap);
+        }
+        held.landing = Some(Landing {
+            since: Instant::now(),
+            from: top,
+            to: place_for(gap, from),
+        });
+        self.song_touch.held = Some(held);
+    }
+
+    /// Called before each time the window is drawn.
+    pub(super) fn step_song_touch(&mut self, window: &mut Window) {
+        let now = Instant::now();
+        if let Some(slide) = &self.song_touch.slide
+            && matches!(slide.finger, Finger::Lifted(_))
+        {
+            if slide.going_back(now) >= SLIDE_BACK {
+                self.song_touch.slide = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+        let Some(mut held) = self.song_touch.held.take() else {
+            return;
+        };
+        let here = held.page == self.nav && !self.full_view.open;
+        let landed = held
+            .landing
+            .is_some_and(|l| now.duration_since(l.since) >= LAND);
+        if !here || landed || (held.landing.is_none() && self.drag.is_none()) {
+            if held.landing.is_none() {
+                self.drag = None;
+            }
+            return;
+        }
+        let passed = now.duration_since(held.stepped).as_secs_f32().min(0.05);
+        held.stepped = now;
+        let (list, len, _) = self.dragged_list();
+        let list = list.0.borrow().base_handle.bounds();
+        let first = (f32::from(list.top()) - self.dragged_list_top()) / row_height();
+        let rows = (f32::from(list.size.height) / row_height()).ceil() as usize + 2;
+        let first = first.floor().max(0.) as usize;
+        let mut moving = held.landing.is_some();
+        held.room = (first..len.min(first + rows))
+            .map(|ix| {
+                let to = self
+                    .drag
+                    .as_ref()
+                    .and_then(|d| Some(room_for(ix, d.from, d.gap?)))
+                    .unwrap_or(0.);
+                let Some(&at) = held.room.get(&ix) else {
+                    // Just scrolled into view.
+                    return (ix, to);
+                };
+                let at = to + (at - to) * (-MAKE_ROOM * passed).exp();
+                if (at - to).abs() < 0.005 {
+                    return (ix, to);
+                }
+                moving = true;
+                (ix, at)
+            })
+            .collect();
+        self.song_touch.held = Some(held);
+        if moving {
+            window.request_animation_frame();
+        }
+    }
+
+    fn start_slide(&mut self, song: &TouchedSong, by: Point<Pixels>, cx: &mut Context<Self>) {
+        if by.y != px(0.) || self.song_touch.lifted() {
+            return;
+        }
+        let finger = if by.x == px(0.) {
+            Finger::Resting
+        } else {
+            Finger::Sliding
+        };
+        self.close_context_menu(cx);
+        self.song_touch.slide = Some(Slide {
+            key: song.key.clone(),
+            path: song.path.clone(),
+            finger,
+            moved: f32::from(by.x),
+            queued: false,
+        });
+        cx.notify();
+    }
+
+    /// A finger moves over the window. Returns whether that slides a song, and so
+    /// nothing else.
+    pub(super) fn slide_song(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        let Some(slide) = &mut self.song_touch.slide else {
+            return false;
+        };
+        if ev.source != ScrollSource::Touch || matches!(slide.finger, Finger::Lifted(_)) {
+            return false;
+        }
+        let by = ev.delta.pixel_delta(px(20.));
+        if slide.finger == Finger::Resting {
+            if by.x == px(0.) {
+                // It may have moved up or down, or not at all.
+                if by.y != px(0.) || ev.touch_phase != TouchPhase::Moved {
+                    self.song_touch.slide = None;
+                }
+                return false;
+            }
+            slide.finger = Finger::Sliding;
+        }
+        let was_far_enough = slide.far_enough();
+        slide.moved += f32::from(by.x);
+        let far_enough = slide.far_enough();
+        let mut queue = None;
+        match ev.touch_phase {
+            TouchPhase::Moved => {
+                if far_enough && !was_far_enough {
+                    feel(false);
+                }
+            }
+            TouchPhase::Ended => {
+                slide.finger = Finger::Lifted(Instant::now());
+                slide.queued = far_enough;
+                queue = far_enough.then(|| slide.path.clone());
+            }
+            TouchPhase::Started | TouchPhase::Cancelled => {
+                slide.finger = Finger::Lifted(Instant::now());
+            }
+        }
+        if let Some(path) = queue {
+            self.enqueue_paths(vec![path], cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// A `row` of a song list that can be slid and held.
+    pub(super) fn touchable_row(
+        &self,
+        row: Stateful<Div>,
+        song: TouchedSong,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let touch = &self.song_touch;
+        let now = Instant::now();
+        let slide = touch.slide.as_ref().filter(|s| s.key == song.key);
+        let offset = slide.map_or(0., |s| s.offset(now).round());
+        let behind = slide.filter(|_| offset > 0.).map(|slide| {
+            let p = palette();
+            let there = slide.queued || (slide.finger == Finger::Sliding && slide.far_enough());
+            let (bg, color) = if there {
+                (p.accent, p.on_accent)
+            } else {
+                (BUTTON, MUTED)
+            };
+            let glyph = if slide.queued {
+                Icon::Check
+            } else {
+                Icon::Queue
+            };
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(px(offset))
+                .overflow_hidden()
+                .bg(rgb(bg))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(FAR_ENOUGH))
+                        .flex()
+                        .justify_center()
+                        .child(icon(glyph, 20., color)),
+                )
+        });
+
+        let held = touch.held.as_ref();
+        let room = held
+            .and_then(|h| h.room.get(&song.ix))
+            .map_or(0., |rows| (rows * row_height()).round());
+        let away = held.is_some_and(|h| {
+            let ix = h.landing.map(|l| l.to);
+            ix.or(self.drag.as_ref().map(|d| d.from)) == Some(song.ix)
+        });
+
+        let (ix, movable) = (song.ix, song.movable);
+        // The queue's own songs are already in it, and a table on a phone held
+        // sideways slides itself.
+        let slides = self.compact_layout() && self.nav != NavView::Queue;
+        let song = Arc::new(song);
+        let slid = song.clone();
+        div()
+            .id(("song-slot", ix))
+            .relative()
+            .w_full()
+            .h(px(row_height()))
+            .when(slides, |d| {
+                d.on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                    if ev.source == ScrollSource::Touch && ev.touch_phase == TouchPhase::Started {
+                        this.start_slide(&slid, ev.delta.pixel_delta(px(20.)), cx);
+                    }
+                }))
+            })
+            .children(behind)
+            .child(
+                row.left(px(offset))
+                    .top(px(room))
+                    .when(away, |d| d.opacity(0.)),
+            )
+            .when(movable, |d| d.child(hold_grip(song, cx)))
+    }
+
+    /// The song that's held, over the list.
+    pub(super) fn render_held_song(&self) -> Option<Div> {
+        let held = self.song_touch.held.as_ref()?;
+        let list = self.dragged_list().0.0.borrow().base_handle.bounds();
+        let (top, landed) = match held.landing {
+            None => (self.held_top(held.grab)?, 0.),
+            Some(landing) => {
+                let landed = part(landing.since.elapsed(), LAND);
+                let to = self.dragged_list_top() + landing.to as f32 * row_height();
+                let left = (1. - landed).powi(3);
+                (lerp(to, landing.from, left), landed)
+            }
+        };
+        let shadow = with_alpha(0x000000, 0.45 * (1. - landed));
+        Some(
+            div()
+                .absolute()
+                .left(list.left())
+                .top(px(top.round()))
+                .w(list.size.width)
+                .h(px(row_height()))
+                .pl_3()
+                .pr_4()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .bg(with_alpha(ROW_HOVER, 1. - landed))
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(3.), shadow).blur_radius(px(14.)),
+                ])
+                .child(thumbnail(held.thumb.clone(), thumb_size()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(rgb(TEXT))
+                                .child(held.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(held.artist.clone()),
+                        ),
+                ),
+        )
+    }
+}
+
+/// Lets a finger that rests on a row pick up its song.
+fn hold_grip(song: Arc<TouchedSong>, cx: &mut Context<MusicPlayer>) -> impl IntoElement + use<> {
+    let player = cx.weak_entity();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble
+                    || ev.phase != TouchPhase::Started
+                    || !hitbox.is_hovered(window)
+                {
+                    return;
+                }
+                let held = player.update(cx, |this, cx| {
+                    cx.notify();
+                    this.pick_up(&song, hitbox.bounds.top(), ev.position)
+                });
+                if held.unwrap_or(false) {
+                    // Which claims the touch.
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slide(moved: f32, finger: Finger, queued: bool) -> Slide {
+        Slide {
+            key: RowKey::PlaylistRow(0),
+            path: "song.mp3".into(),
+            finger,
+            moved,
+            queued,
+        }
+    }
+
+    #[test]
+    fn a_slid_song_follows_the_finger_then_holds_back() {
+        let now = Instant::now();
+        let at = |moved| slide(moved, Finger::Sliding, false).offset(now);
+        assert_eq!((at(-40.), at(0.), at(50.)), (0., 0., 50.));
+        assert_eq!(at(FAR_ENOUGH), FAR_ENOUGH);
+        assert_eq!(at(FAR_ENOUGH + 100.), FAR_ENOUGH + 100. * HELD_BACK);
+    }
+
+    #[test]
+    fn a_queued_song_waits_before_it_slides_back() {
+        let start = Instant::now();
+        let queued = slide(FAR_ENOUGH, Finger::Lifted(start), true);
+        assert_eq!(queued.offset(start + CONFIRM), FAR_ENOUGH);
+        assert_eq!(queued.offset(start + CONFIRM + SLIDE_BACK), 0.);
+        let not = slide(40., Finger::Lifted(start), false);
+        assert!(not.offset(start + SLIDE_BACK / 2) < 20.);
+        assert_eq!(not.offset(start + SLIDE_BACK), 0.);
+    }
+
+    #[test]
+    fn a_held_song_takes_the_place_it_covers_most_of() {
+        assert_eq!(place_at(-30., 50., 0, 4), 0);
+        assert_eq!(place_at(74., 50., 0, 4), 1);
+        assert_eq!(place_at(76., 50., 0, 4), 2);
+        assert_eq!(place_at(900., 50., 0, 4), 3);
+        // Not above the playing song.
+        assert_eq!(place_at(0., 50., 1, 4), 1);
+        for from in 0..4 {
+            for place in 0..4 {
+                assert_eq!(place_for(gap_for(place, from), from), place);
+            }
+        }
+    }
+
+    #[test]
+    fn the_others_make_room() {
+        let room = |from, gap| (0..5).map(|ix| room_for(ix, from, gap)).collect::<Vec<_>>();
+        assert_eq!(room(1, 4), [0., 0., -1., -1., 0.]);
+        assert_eq!(room(3, 1), [0., 1., 1., 0., 0.]);
+        assert_eq!(room(2, 2), [0.; 5]);
+        assert_eq!(room(2, 3), [0.; 5]);
+    }
+
+    #[test]
+    fn nothing_jumps_when_the_song_is_put_down() {
+        // The last one is still on its way.
+        let room = HashMap::from([(0, 0.), (1, 0.), (2, -1.), (3, -0.4)]);
+        let after = after_move(&room, 1, 4);
+        assert_eq!(after.len(), 3);
+        for (before, now) in [(0, 0), (2, 1), (3, 2)] {
+            let seemed = before as f32 + room[&before];
+            assert!((now as f32 + after[&now] - seemed).abs() < 1e-6);
+        }
+    }
+}

@@ -6,9 +6,9 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use gpui::WindowBounds;
 use gpui::{
     Background, BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla,
-    MouseButton, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels, TouchDragEvent,
-    TouchPhase, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
-    rgb,
+    LongPressEvent, MouseButton, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels,
+    ScrollEvent, TouchDragEvent, TouchPhase, Window, canvas, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative, rgb,
 };
 
 #[cfg(not(target_os = "android"))]
@@ -181,13 +181,14 @@ impl Render for MusicPlayer {
         self.title_scroll
             .borrow_mut()
             .redrawing(self.full_view.open);
-        if self.drag.is_some() && !cx.has_active_drag() {
+        if self.drag.is_some() && !cx.has_active_drag() && !self.song_touch.holding() {
             self.drag = None;
         }
         if self.external_drag_over && !cx.has_active_drag() {
             self.external_drag_over = false;
         }
         self.step_autoscroll(window);
+        self.step_song_touch(window);
 
         // Whether the single-key shortcuts do anything now.
         let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
@@ -506,6 +507,7 @@ impl Render for MusicPlayer {
                         ),
                 )
             })
+            .children(self.render_held_song())
             .children(self.render_context_menu(cx))
             .children(leaving_dialogs)
             .children(self.render_open_dialogs(window, cx));
@@ -636,7 +638,7 @@ impl MusicPlayer {
     /// window itself.
     fn track_drags(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let player = cx.weak_entity();
-        let touched = player.clone();
+        let (touched, held, slid) = (player.clone(), player.clone(), player.clone());
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
@@ -659,6 +661,20 @@ impl MusicPlayer {
                             }
                         })
                         .ok();
+                });
+                window.on_mouse_event(move |ev: &LongPressEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        held.update(cx, |this, cx| this.hold_song(ev, cx)).ok();
+                    }
+                });
+                window.on_mouse_event(move |ev: &ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture
+                        && slid
+                            .update(cx, |this, cx| this.slide_song(ev, cx))
+                            .unwrap_or(false)
+                    {
+                        cx.stop_propagation();
+                    }
                 });
                 // See `touch_grip`.
                 let player = touched;

@@ -23,6 +23,7 @@ use crate::{
     },
     ui::{
         icons::{Icon, icon},
+        song_touch::TouchedSong,
         widgets::{DraggedTrack, accent_edge, playing_marker, thumbnail},
     },
 };
@@ -114,15 +115,34 @@ impl MusicPlayer {
             || self.context_menu.is_some()
             || self.open_dropdown.is_some()
             || self.drag.is_some()
+            || self.song_touch.lifted()
             || self.external_drag_over
             || self.page_change.is_some()
             || self.full_view.slide.is_some()
     }
 
     pub(crate) fn render_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.compact_layout() {
-            return self.render_compact_song_row(row, cx);
+        let touched = cfg!(target_os = "android").then(|| TouchedSong {
+            ix: row.ix,
+            key: row.key.clone(),
+            path: row.path.clone(),
+            title: row.title.clone(),
+            artist: row.artist.label.clone(),
+            thumb: row.thumb.clone(),
+            movable: row.reorder_in.is_some(),
+        });
+        let row = if self.compact_layout() {
+            self.render_compact_song_row(row, cx)
+        } else {
+            self.render_wide_song_row(row, cx)
+        };
+        match touched {
+            Some(song) => self.touchable_row(row, song, cx),
+            None => row,
         }
+    }
+
+    fn render_wide_song_row(&self, row: SongRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = palette();
         let ix = row.ix;
         let is_current = row.is_current;
@@ -139,7 +159,10 @@ impl MusicPlayer {
             .is_some_and(|m| m.target == row.menu);
         let group: SharedString = format!("song-row-{ix}").into();
 
-        let drag = self.drag.as_ref().filter(|_| row.reorder_in.is_some());
+        let drag = self
+            .drag
+            .as_ref()
+            .filter(|_| row.reorder_in.is_some() && !self.song_touch.lifted());
         let being_dragged = drag.is_some_and(|d| if d.many { is_selected } else { d.from == ix });
         // Where a dropped song would go: above this one, or below the last.
         let drop_line = drag.and_then(|d| {

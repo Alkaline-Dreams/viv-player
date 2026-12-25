@@ -2,6 +2,7 @@
 
 pub(crate) mod files;
 
+use ::jni::{jni_sig, jni_str, objects::JValue};
 use gpui::{App, Application};
 use gpui_mobile::{
     StatusBarContentStyle, SystemChromeStyle,
@@ -54,6 +55,26 @@ fn android_main(app: android_activity::AndroidApp) {
         .run(|cx: &mut App| {
             crate::start_app(cx);
         });
+}
+
+/// A short vibration, unless the user turned those off. The stronger one is for
+/// something that was picked up.
+pub(crate) fn feel(strong: bool) {
+    let felt = in_java(|env| {
+        let class = jni::find_app_class(env, "systems.alkaline.vivplayer.Touch")?;
+        let activity = jni::activity(env)?;
+        env.call_static_method(
+            &class,
+            jni_str!("feel"),
+            jni_sig!("(Landroid/app/Activity;Z)V"),
+            &[JValue::Object(&activity), JValue::Bool(strong)],
+        )
+        .map(|_| ())
+        .map_err(text)
+    });
+    if let Err(err) = felt {
+        log::warn!("Couldn't vibrate: {err}");
+    }
 }
 
 /// Nothing else can be asked of Java while an exception waits, so none is left
