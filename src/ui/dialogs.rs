@@ -408,12 +408,19 @@ impl MusicPlayer {
                 .find(|open| open.dialog == dialog)
                 .map_or(Look::SETTLED, |open| open.look(Instant::now()))
         });
+        let dpr = self.scale_factor.max(1.);
+        let down = (scaled(look.down) * dpr).round() / dpr;
         let card = card
             .relative()
-            .top(px(scaled(look.down).round()))
+            .top(px(down))
             .when(look.visible < 1., |d| d.opacity(look.visible));
+        let insets = self.window_insets;
         deferred(
             backdrop
+                .pt(insets.top)
+                .pr(insets.right)
+                .pb(insets.bottom)
+                .pl(insets.left)
                 .bg(with_alpha(0x000000, DIM * look.dim))
                 .child(card)
                 // Its buttons are for what's no longer there.

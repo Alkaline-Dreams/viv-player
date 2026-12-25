@@ -19,7 +19,7 @@ use crate::{
     },
 };
 /// One fact about the song: its name in a fixed column, then the value.
-fn fact(label: &'static str, value: impl Into<SharedString>) -> Div {
+fn fact(label: &'static str, value: impl Into<SharedString>, label_w: f32) -> Div {
     div()
         .flex()
         .items_start()
@@ -27,7 +27,7 @@ fn fact(label: &'static str, value: impl Into<SharedString>) -> Div {
         .text_sm()
         .child(
             div()
-                .w(px(scaled(120.)))
+                .w(px(scaled(label_w)))
                 .flex_none()
                 .text_color(rgb(MUTED))
                 .child(label),
@@ -39,6 +39,8 @@ impl MusicPlayer {
     pub(crate) fn render_track_info(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let modal = self.info_modal.as_ref()?;
 
+        let compact = self.compact_layout();
+        let label_w = if compact { 88. } else { 120. };
         let close = close_btn("info-close", 30.)
             .mr(px(scaled(-7.)))
             .on_click(cx.listener(|this, _, _, cx| this.close_track_info(cx)));
@@ -87,7 +89,7 @@ impl MusicPlayer {
                 let facts = |rows: Vec<(&'static str, Option<String>)>| {
                     div().flex().flex_col().gap_1().children(
                         rows.into_iter()
-                            .filter_map(|(label, value)| Some(fact(label, value?))),
+                            .filter_map(|(label, value)| Some(fact(label, value?, label_w))),
                     )
                 };
                 let tags = facts(vec![
@@ -120,7 +122,11 @@ impl MusicPlayer {
                     .flex()
                     .items_start()
                     .gap_4()
-                    .child(cover_tile(info.art.clone(), scaled(96.), Icon::Music))
+                    .child(cover_tile(
+                        info.art.clone(),
+                        scaled(if compact { 68. } else { 96. }),
+                        Icon::Music,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -188,7 +194,7 @@ impl MusicPlayer {
                 this.info_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .p_5()
+            .map(|d| if compact { d.p_4() } else { d.p_5() })
             .child(content);
 
         let backdrop = dialog_backdrop("track-info-backdrop", Self::close_track_info, cx);

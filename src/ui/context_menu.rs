@@ -105,12 +105,12 @@ impl MusicPlayer {
                             },
                         )),
                     );
-            return Some(Self::float_menu(body, position, cx));
+            return Some(self.float_menu(body, position, cx));
         }
 
         if target == ContextTarget::Selected {
             let body = self.render_selection_menu(cx)?;
-            return Some(Self::float_menu(body, position, cx));
+            return Some(self.float_menu(body, position, cx));
         }
 
         let (path, queue_ix, playlist_row) = match &target {
@@ -307,7 +307,7 @@ impl MusicPlayer {
             );
         }
 
-        Some(Self::float_menu(body, position, cx))
+        Some(self.float_menu(body, position, cx))
     }
 
     /// The menu for several selected songs.
@@ -466,16 +466,31 @@ impl MusicPlayer {
     /// Put a menu at the pointer, above everything else, until a click
     /// lands outside it.
     fn float_menu(
+        &self,
         body: Stateful<Div>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let body =
-            body.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
+        let max_h = (self.window_height - 24.).max(200.);
+        let max_w = (self.window_width - 24.).max(200.);
+        let margin = if self.compact_layout() {
+            self.window_insets
+                .bottom
+                .max(self.window_insets.top)
+                .min(px(48.))
+                + px(8.)
+        } else {
+            px(8.)
+        };
+        let body = body
+            .max_h(px(max_h))
+            .max_w(px(max_w))
+            .overflow_y_scroll()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_context_menu(cx)));
         deferred(
             anchored()
                 .position(position)
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(margin)
                 .child(body),
         )
         .with_priority(1)

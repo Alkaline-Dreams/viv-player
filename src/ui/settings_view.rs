@@ -21,8 +21,8 @@ use crate::{
     ui::{
         color_picker::ColorPickerTarget,
         controls::{
-            close_btn, dialog_backdrop, dialog_card, pill, progress_bar, row, row_with_note,
-            section, stepper, toggle,
+            close_btn, dialog_backdrop, dialog_card, pill, progress_bar, row, row_stacked,
+            row_with_note, section, stepper, toggle,
         },
         credits::credit_count,
         dialogs::Dialog,
@@ -144,6 +144,7 @@ impl MusicPlayer {
             .cloned();
         let library_actions = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1p5()
             .child(
@@ -312,6 +313,7 @@ impl MusicPlayer {
         );
         let sizes = div()
             .flex()
+            .flex_wrap()
             .gap_1()
             .children(LyricsSize::ALL.into_iter().enumerate().map(|(i, size)| {
                 pill(("lyrics-size", i), size.label(), size == s.lyrics_size).on_click(
@@ -321,6 +323,7 @@ impl MusicPlayer {
 
         let lookups = div()
             .flex()
+            .flex_wrap()
             .gap_1()
             .children(
                 LyricsLookup::ALL
@@ -412,6 +415,7 @@ impl MusicPlayer {
 
         let swatches = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .children(Accent::ALL.into_iter().enumerate().map(|(i, accent)| {
@@ -483,6 +487,28 @@ impl MusicPlayer {
                 .text_color(rgb(ERROR))
                 .child("Settings can't be saved on this computer.")
         });
+        let compact = self.compact_layout();
+        let wide_row = |label: &'static str, control: Div| {
+            if compact {
+                row_stacked(label, None, control)
+            } else {
+                row(label, control)
+            }
+        };
+        let wide_row_note = |label: &'static str, note: Option<String>, control: Div| {
+            if compact {
+                row_stacked(label, note, control)
+            } else {
+                row_with_note(label, note, control)
+            }
+        };
+        let wide_drop = |label: &'static str, control: Stateful<Div>| {
+            if compact {
+                row_stacked(label, None, control)
+            } else {
+                row(label, control)
+            }
+        };
         let content = div()
             .id("settings-scroll")
             .min_h_0()
@@ -492,10 +518,10 @@ impl MusicPlayer {
                 this.settings_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .p_5()
+            .map(|d| if compact { d.p_4() } else { d.p_5() })
             .child(title_bar)
             .child(section("Library"))
-            .child(row_with_note(
+            .child(wide_row_note(
                 "Music folders",
                 Some(format_count(self.library_tracks.len(), "song")),
                 library_actions,
@@ -503,17 +529,17 @@ impl MusicPlayer {
             .child(folder_list)
             .child(section("Playback"))
             .child(row("Reopen last queue", restore))
-            .child(row("Even out volume", normalize))
+            .child(wide_drop("Even out volume", normalize))
             .children(song_volumes)
-            .child(row("Crossfade", crossfade))
-            .child(row("Output device", device_dropdown))
+            .child(wide_row("Crossfade", crossfade))
+            .child(wide_drop("Output device", device_dropdown))
             .child(section("Lyrics"))
             .child(row("Karaoke wipe", karaoke))
-            .child(row("Wipe speed", pace))
+            .child(wide_row("Wipe speed", pace))
             .child(row("Slow down for longer lines", fit))
-            .child(row("Timing offset", offset))
-            .child(row("Text size", sizes))
-            .child(row_with_note(
+            .child(wide_row("Timing offset", offset))
+            .child(wide_row("Text size", sizes))
+            .child(wide_row_note(
                 "Find lyrics online",
                 Some("Sends song details to lrclib.net".to_string()),
                 lookups,
@@ -531,12 +557,12 @@ impl MusicPlayer {
                 clear_history,
             ))
             .child(section("Moving background"))
-            .child(row("Style", styles))
+            .child(wide_drop("Style", styles))
             .child(row("Show on lyrics page", liquid))
-            .child(row("Speed", liquid_speed))
-            .child(row("Max frame rate", liquid_fps))
+            .child(wide_row("Speed", liquid_speed))
+            .child(wide_drop("Max frame rate", liquid_fps))
             .child(section("Appearance"))
-            .child(row("Accent color", swatches))
+            .child(wide_row("Accent color", swatches))
             .children(accent_picker.map(|p| div().pt_1().child(p)))
             .child(row("Waveform seek bar", waveform_bar))
             .child(section("Credits"))

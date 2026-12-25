@@ -213,6 +213,7 @@ impl Render for NoticeLayer {
             .iter()
             .map(|shown| self.render_notice(shown, now, cx))
             .collect();
+        let insets = window.insets().effective();
         // Level with the buttons in the top bar, if there is one.
         let top = if self.player.read(cx).full_view.open {
             12.
@@ -224,9 +225,9 @@ impl Render for NoticeLayer {
             deferred(
                 div()
                     .absolute()
-                    .top(px(scaled(top)))
-                    .left_0()
-                    .w_full()
+                    .top(px(scaled(top)) + insets.top)
+                    .left(insets.left)
+                    .right(insets.right)
                     .px_4()
                     .flex()
                     .flex_col()

@@ -53,6 +53,27 @@ pub(crate) fn row_with_note(
         .child(div().flex_none().child(control))
 }
 
+/// Stacked setting row for narrow screens: label above, control underneath.
+pub(crate) fn row_stacked(
+    label: &'static str,
+    note: Option<String>,
+    control: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .py_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().text_sm().child(label))
+                .children(note.map(|note| div().text_xs().text_color(rgb(MUTED)).child(note))),
+        )
+        .child(control)
+}
+
 /// How far along something is.
 pub(crate) fn progress_bar(done: usize, total: usize) -> Div {
     div()
@@ -319,12 +340,15 @@ impl MusicPlayer {
             .text_xs()
             .text_color(rgb(TEXT))
             .child(div().min_w_0().truncate().child(current.into()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(MUTED))
-                    .child(if open { "▴" } else { "▾" }),
-            )
+            .child(div().flex_none().child(icon(
+                if open {
+                    Icon::ArrowUp
+                } else {
+                    Icon::ArrowDown
+                },
+                14.,
+                MUTED,
+            )))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_dropdown = (this.open_dropdown != Some(id)).then_some(id);
@@ -336,7 +360,14 @@ impl MusicPlayer {
         div()
             .id(id)
             .relative()
-            .w(px(scaled(260.)))
+            .map(|d| {
+                if self.compact_layout() {
+                    d.w_full()
+                } else {
+                    d.w(px(scaled(260.)))
+                }
+            })
+            .max_w_full()
             .child(trigger)
             .children(menu)
     }
