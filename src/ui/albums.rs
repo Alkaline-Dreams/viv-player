@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString,
-    Stateful, Window, div, prelude::*, px, rgb, uniform_list,
+    Stateful, Window, div, prelude::*, px, relative, rgb, uniform_list,
 };
 
 use crate::{
@@ -57,6 +57,48 @@ pub(super) fn grid_columns(usable: f32, min_w: f32, gap: f32) -> (usize, f32) {
     let cols = (((usable + gap) / (min_w + gap)).floor() as usize).max(1);
     let width = (usable - gap * (cols - 1) as f32) / cols as f32;
     (cols, width.floor())
+}
+
+/// How cards are laid out in a grid, in pixels. `top` is the space above each
+/// row, which is part of `row_h`.
+pub(super) struct CardGrid {
+    pub(super) cols: usize,
+    pub(super) width: f32,
+    pub(super) gap: f32,
+    pub(super) pad_x: f32,
+    pub(super) top: f32,
+    pub(super) row_h: f32,
+}
+
+/// The grid of albums or artists on a phone: a square cover with two lines of
+/// text under it.
+pub(super) fn phone_grid(window_width: f32) -> CardGrid {
+    let (gap, pad_x) = (scaled(20.), scaled(15.));
+    let usable = (window_width - pad_x * 2.).max(200.);
+    let cols = if usable >= 520. { 3 } else { 2 };
+    let width = ((usable - gap * (cols - 1) as f32) / cols as f32).floor();
+    CardGrid {
+        cols,
+        width,
+        gap,
+        pad_x,
+        top: scaled(18.),
+        row_h: width + scaled(94.),
+    }
+}
+
+/// The text under a cover in `phone_grid`.
+pub(super) fn phone_card_text(title: SharedString, line: Div) -> Div {
+    div()
+        .pt_2()
+        .line_height(relative(1.4))
+        .child(
+            div()
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(line.text_sm().text_color(rgb(MUTED)))
 }
 
 /// A square cover, or `missing` on grey when there is none.
@@ -276,23 +318,29 @@ fn render_album_card(
             compact,
             cx,
         ))
-        .child(
-            div()
-                .pt_1p5()
-                .truncate()
-                .text_sm()
-                .child(album.title.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .gap_2()
-                .text_xs()
-                .text_color(rgb(MUTED))
-                .child(div().min_w_0().truncate().child(album.artist.clone()))
-                .children(album.year.map(|y| div().flex_none().child(y.to_string()))),
-        )
+        .map(|card| {
+            let artist = div().min_w_0().truncate().child(album.artist.clone());
+            if compact {
+                return card.child(phone_card_text(album.title.clone(), artist));
+            }
+            card.child(
+                div()
+                    .pt_1p5()
+                    .truncate()
+                    .text_sm()
+                    .child(album.title.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(artist)
+                    .children(album.year.map(|y| div().flex_none().child(y.to_string()))),
+            )
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }));
@@ -322,19 +370,29 @@ impl MusicPlayer {
         }
 
         let compact = self.compact_layout();
-        let gap = scaled(if compact { 12. } else { 20. });
-        let pad_x = scaled(if compact { 14. } else { 24. });
-        let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
-        let (cols, cover_px) = if compact {
-            let cols = if usable >= 520. { 3 } else { 2 };
-            let width = ((usable - gap * (cols - 1) as f32) / cols as f32).floor();
-            (cols, width)
+        let CardGrid {
+            cols,
+            width: cover_px,
+            gap,
+            pad_x,
+            top,
+            row_h,
+        } = if compact {
+            phone_grid(self.window_width)
         } else {
-            grid_columns(usable, card_min_width(usable, MIN_COVER, gap), gap)
+            let (gap, pad_x) = (scaled(20.), scaled(24.));
+            let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
+            let (cols, width) = grid_columns(usable, card_min_width(usable, MIN_COVER, gap), gap);
+            CardGrid {
+                cols,
+                width,
+                gap,
+                pad_x,
+                top: scaled(20.),
+                // The cover, two lines of text under it, and the space between rows.
+                row_h: width + scaled(88.),
+            }
         };
-        // The cover, two lines of text under it, and the space between rows.
-        let row_h = cover_px + scaled(if compact { 68. } else { 88. });
-        let row_pt = scaled(if compact { 12. } else { 20. });
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -351,7 +409,7 @@ impl MusicPlayer {
                             .w_full()
                             .h(px(row_h))
                             .px(px(pad_x))
-                            .pt(px(row_pt))
+                            .pt(px(top))
                             .flex()
                             .items_start()
                             .gap(px(gap))

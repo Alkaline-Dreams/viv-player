@@ -27,8 +27,8 @@ use crate::{
     },
     settings::palette,
     theme::{
-        BASE_REM, BG, CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, TRACK_BG, UI_SCALE_BITS, row_height,
-        scaled, ui_scale, ui_scale_for, with_alpha,
+        BASE_REM, BG, CORNER, LINE_ALPHA, MUTED, PANEL, PHONE_ROWS, TEXT, TRACK_BG, UI_SCALE_BITS,
+        row_height, scaled, ui_scale, ui_scale_for, with_alpha,
     },
     ui::{
         albums::{ALBUM_HERO_ART, HEADER_PADDING},
@@ -122,10 +122,13 @@ impl Render for MusicPlayer {
         self.window_height =
             (f32::from(viewport.height) - f32::from(insets.top + insets.bottom)).max(1.);
         let scale = ui_scale_for(self.window_width, self.window_height);
+        let row_before = row_height();
         if (scale - ui_scale()).abs() > 0.005 {
-            let row_before = row_height();
             UI_SCALE_BITS.store(scale.to_bits(), AtomicOrdering::Relaxed);
             window.set_rem_size(px(BASE_REM * scale));
+        }
+        PHONE_ROWS.store(self.compact_layout(), AtomicOrdering::Relaxed);
+        if row_height() != row_before {
             self.keep_rows_in_view(row_height() / row_before);
         }
         self.table_slide.offset = self.table_slide.offset.min(self.table_overhang());

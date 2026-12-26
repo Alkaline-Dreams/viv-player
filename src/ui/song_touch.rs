@@ -618,14 +618,14 @@ impl MusicPlayer {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .text_base()
                                 .text_color(rgb(TEXT))
                                 .child(held.title.clone()),
                         )
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(rgb(MUTED))
                                 .child(held.artist.clone()),
                         ),

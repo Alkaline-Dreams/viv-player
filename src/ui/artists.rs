@@ -17,8 +17,8 @@ use crate::{
     theme::{CORNER, LINE_ALPHA, MUTED, TEXT, row_hover, scaled, with_alpha},
     ui::{
         albums::{
-            card_min_width, cover_tile, grid_columns, more_button, page_cover, page_header,
-            playable_cover, with_menu,
+            CardGrid, card_min_width, cover_tile, grid_columns, more_button, page_cover,
+            page_header, phone_card_text, phone_grid, playable_cover, with_menu,
         },
         cover_shadow::with_shadow,
         cover_viewer::CoverOf,
@@ -35,6 +35,37 @@ pub(super) struct ArtistHeader {
     /// Unscaled.
     pub(super) picture: f32,
     small_albums: bool,
+}
+
+fn artist_facts(artist: &ArtistSummary) -> String {
+    format!(
+        "{}, {}",
+        format_count(artist.album_count, "album"),
+        format_count(artist.track_indices.len(), "song"),
+    )
+}
+
+/// An artist in a phone's grid, which looks like the one of albums.
+fn render_artist_card(
+    ix: usize,
+    artist: &ArtistSummary,
+    picture: Option<Arc<Image>>,
+    width: f32,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = artist.key.clone();
+    div()
+        .id(("artist", ix))
+        .w(px(width))
+        .flex_none()
+        .child(cover_tile(picture, width, Icon::Users))
+        .child(phone_card_text(
+            artist.name.clone(),
+            div().truncate().child(artist_facts(artist)),
+        ))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.navigate(NavView::ArtistDetail(key.clone()), cx);
+        }))
 }
 
 fn render_artist(
@@ -69,11 +100,7 @@ fn render_artist(
                         .truncate()
                         .text_xs()
                         .text_color(rgb(MUTED))
-                        .child(format!(
-                            "{}, {}",
-                            format_count(artist.album_count, "album"),
-                            format_count(artist.track_indices.len(), "song"),
-                        )),
+                        .child(artist_facts(artist)),
                 ),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -209,11 +236,29 @@ impl MusicPlayer {
         }
 
         let compact = self.compact_layout();
-        let gap = scaled(if compact { 6. } else { 8. });
-        let pad_x = scaled(if compact { 10. } else { 16. });
-        let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
-        let (cols, width) = grid_columns(usable, card_min_width(usable, MIN_ARTIST_W, gap), gap);
-        let row_h = scaled(if compact { 88. } else { 100. });
+        let CardGrid {
+            cols,
+            width,
+            gap,
+            pad_x,
+            top,
+            row_h,
+        } = if compact {
+            phone_grid(self.window_width)
+        } else {
+            let (gap, pad_x) = (scaled(8.), scaled(16.));
+            let usable = (self.window_width - self.sidebar_width() - pad_x * 2.).max(200.);
+            let least = card_min_width(usable, MIN_ARTIST_W, gap);
+            let (cols, width) = grid_columns(usable, least, gap);
+            CardGrid {
+                cols,
+                width,
+                gap,
+                pad_x,
+                top: 0.,
+                row_h: scaled(100.),
+            }
+        };
         let row_count = total.div_ceil(cols);
 
         let grid = uniform_list(
@@ -230,12 +275,24 @@ impl MusicPlayer {
                             .w_full()
                             .h(px(row_h))
                             .px(px(pad_x))
+                            .pt(px(top))
                             .flex()
-                            .items_center()
+                            .map(|d| {
+                                if compact {
+                                    d.items_start()
+                                } else {
+                                    d.items_center()
+                                }
+                            })
                             .gap(px(gap))
                             .children((start..end).map(|ix| {
                                 let artist = &artists[ix];
-                                render_artist(ix, artist, this.artist_picture(artist), width, cx)
+                                let picture = this.artist_picture(artist);
+                                if compact {
+                                    render_artist_card(ix, artist, picture, width, cx)
+                                } else {
+                                    render_artist(ix, artist, picture, width, cx)
+                                }
                             }))
                     })
                     .collect()

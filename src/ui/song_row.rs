@@ -478,7 +478,7 @@ impl MusicPlayer {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(button_hover()))
-            .child(icon(Icon::More, 18., MUTED))
+            .child(icon(Icon::More, 20., MUTED))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -526,7 +526,7 @@ impl MusicPlayer {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_base()
                             .when(is_current, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                             .text_color(rgb(if is_current { p.hover } else { TEXT }))
                             .child(row.title),
@@ -535,7 +535,7 @@ impl MusicPlayer {
                         d.child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(rgb(if row.artist.known { MUTED } else { DIM }))
                                 .child(subtitle),
                         )
@@ -548,12 +548,12 @@ impl MusicPlayer {
                     .items_center()
                     .gap_1()
                     .when(is_fav, |d| {
-                        d.child(div().px_0p5().child(icon(Icon::HeartFilled, 14., p.accent)))
+                        d.child(div().px_0p5().child(icon(Icon::HeartFilled, 15., p.accent)))
                     })
                     .children(trailing.map(|text| {
                         div()
                             .whitespace_nowrap()
-                            .text_xs()
+                            .text_sm()
                             .text_color(rgb(MUTED))
                             .child(text)
                     }))

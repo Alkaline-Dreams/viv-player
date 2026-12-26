@@ -1,6 +1,6 @@
 //! Colours and sizes shared by every view, and how they scale with the window.
 
-use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as AtomicOrdering};
 
 use gpui::{Hsla, Rgba, rgb};
 
@@ -9,6 +9,9 @@ pub(crate) const ROW_HEIGHT: f32 = 68.;
 
 /// Album-art thumbnails in track rows.
 pub(crate) const THUMB_SIZE: f32 = 52.;
+/// The same on a phone, where text is at its smallest otherwise.
+const PHONE_ROW_HEIGHT: f32 = 75.;
+const PHONE_THUMB_SIZE: f32 = 60.;
 /// Narrowest the album column in song lists is, unless there's no room for the
 /// title.
 pub(crate) const ALBUM_WIDTH: f32 = 180.;
@@ -30,6 +33,14 @@ const REFERENCE_HEIGHT: f32 = 880.;
 /// `f32::to_bits` of the current UI scale (1.0 at the reference size).
 pub(crate) static UI_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
+/// Whether songs are listed as on a phone. Set along with the scale.
+pub(crate) static PHONE_ROWS: AtomicBool = AtomicBool::new(false);
+
+fn for_rows(usual: f32, on_phone: f32) -> f32 {
+    let phone = PHONE_ROWS.load(AtomicOrdering::Relaxed);
+    ((if phone { on_phone } else { usual }) * ui_scale()).round()
+}
+
 /// Gentle UI scale for a window: grows half as fast as whichever side has less
 /// room, so that a wide but short window doesn't get large text and few rows.
 /// Clamped to stay readable in small windows and not cartoonish in huge ones.
@@ -45,12 +56,12 @@ pub(crate) fn ui_scale() -> f32 {
 
 /// Song-row height at the current scale (rows hold two lines of rem text).
 pub(crate) fn row_height() -> f32 {
-    (ROW_HEIGHT * ui_scale()).round()
+    for_rows(ROW_HEIGHT, PHONE_ROW_HEIGHT)
 }
 
 /// Row thumbnail size at the current scale.
 pub(crate) fn thumb_size() -> f32 {
-    (THUMB_SIZE * ui_scale()).round()
+    for_rows(THUMB_SIZE, PHONE_THUMB_SIZE)
 }
 
 /// Corner radius of everything with corners: covers, buttons, menus, dialogs.
