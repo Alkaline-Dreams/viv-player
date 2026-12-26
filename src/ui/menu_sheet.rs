@@ -180,7 +180,9 @@ impl MusicPlayer {
                 let track = self.tracks.iter().find(|t| t.id == *id)?;
                 track.path.clone()
             }
-            ContextTarget::Library { path, .. } | ContextTarget::Playing(path) => path.clone(),
+            ContextTarget::Library { path, .. }
+            | ContextTarget::AddToPlaylist { path, .. }
+            | ContextTarget::Playing(path) => path.clone(),
         };
         let in_library = self.library_by_path.get(&path);
         let in_queue = || self.tracks.iter().find(|t| t.path == path);

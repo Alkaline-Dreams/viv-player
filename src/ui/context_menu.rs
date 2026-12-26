@@ -15,11 +15,12 @@ use crate::{
     format::format_count,
     library::{self, AlbumKey},
     settings::palette,
-    theme::{CORNER, MUTED, PANEL, TRACK_BG, scaled},
+    theme::{BUTTON, CORNER, MUTED, PANEL, TRACK_BG, scaled},
     ui::{
         crop_editor::PictureOf,
         icons::{Icon, icon},
         menu_sheet::MenuSheet,
+        playlist_cover::{favorites_cover, render_playlist_cover_box},
         widgets::menu_row_el,
     },
 };
@@ -130,6 +131,18 @@ impl MusicPlayer {
             return Some(self.float_menu(body, position, cx));
         }
 
+        if let ContextTarget::AddToPlaylist {
+            path,
+            open_playlist,
+        } = &target
+        {
+            let paths = std::slice::from_ref(path);
+            let favorites = self.favorites_row(path, cx);
+            let body =
+                self.add_playlist_rows(menu_box(sheet), paths, *open_playlist, Some(favorites), cx);
+            return Some(self.float_menu(body, position, cx));
+        }
+
         let (path, queue_ix, playlist_row) = match &target {
             ContextTarget::Queue(id) => {
                 match self.tracks.iter().position(|t| t.id == *id) {
@@ -144,6 +157,7 @@ impl MusicPlayer {
             ContextTarget::Library { path, playlist_row } => (path.clone(), None, *playlist_row),
             ContextTarget::Playing(path) => (path.clone(), None, None),
             ContextTarget::Selected
+            | ContextTarget::AddToPlaylist { .. }
             | ContextTarget::Album(_)
             | ContextTarget::Artist(_)
             | ContextTarget::SidebarPlaylist(_) => unreachable!(),
@@ -267,6 +281,7 @@ impl MusicPlayer {
                 body.child(separator()),
                 std::slice::from_ref(&path),
                 playlist_row.map(|(pl_ix, _)| pl_ix),
+                None,
                 cx,
             )
         };
@@ -410,7 +425,7 @@ impl MusicPlayer {
                 )),
             )
             .child(separator());
-        self.add_playlist_rows(body, &paths, None, cx)
+        self.add_playlist_rows(body, &paths, None, None, cx)
     }
 
     fn render_artist_menu(&self, key: &str, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -521,7 +536,7 @@ impl MusicPlayer {
                 })),
             )
             .child(separator());
-        let body = self.add_playlist_rows(body, &paths, open_playlist, cx);
+        let body = self.add_playlist_rows(body, &paths, open_playlist, None, cx);
 
         let remove = if in_queue {
             "Remove from queue"
@@ -543,59 +558,86 @@ impl MusicPlayer {
         )
     }
 
-    /// Every playlist but the open one, checked if it has all of `paths`,
+    /// Favorites as one of the playlists a song can be added to.
+    fn favorites_row(&self, path: &PathBuf, cx: &mut Context<Self>) -> Stateful<Div> {
+        let has = self.library_store.favorites.contains(path);
+        let path = path.clone();
+        let sheet = self.menu_sheet.is_some();
+        playlist_row(
+            sheet,
+            "menu-add-fav",
+            favorites_cover(cover_size(sheet)),
+            "Favorites".into(),
+            has,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.context_menu = None;
+            this.toggle_favorite_path(&path, cx);
+        }))
+    }
+
+    /// `first`, every playlist but the open one, checked if it has all of `paths`,
     /// and "New playlist". The list scrolls when there are many.
     fn add_playlist_rows(
         &self,
         body: Stateful<Div>,
         paths: &[PathBuf],
         open_playlist: Option<usize>,
+        first: Option<Stateful<Div>>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let sheet = self.menu_sheet.is_some();
-        let others: Vec<_> = self
-            .library_store
-            .playlists
-            .iter()
-            .enumerate()
-            .filter(|(ix, _)| open_playlist != Some(*ix))
-            .map(|(pl_ix, pl)| {
-                let has_all = paths.iter().all(|p| pl.tracks.contains(p));
-                let name = if pl.name.is_empty() {
-                    "Untitled".to_string()
-                } else {
-                    pl.name.clone()
-                };
-                let paths = paths.to_vec();
-                menu_row(sheet, ("menu-add-pl", pl_ix), "", false)
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .when(has_all, |d| {
-                        d.child(icon(Icon::Check, 15., palette().accent).ml_2())
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.context_menu = None;
-                        this.toggle_paths_in_playlist(pl_ix, paths.clone(), cx);
-                    }))
-            })
-            .collect();
+        let playlists = self.library_store.playlists.iter().enumerate();
+        let playlists =
+            playlists
+                .filter(|(ix, _)| open_playlist != Some(*ix))
+                .map(|(pl_ix, pl)| {
+                    let has_all = paths.iter().all(|p| pl.tracks.contains(p));
+                    let name = if pl.name.is_empty() {
+                        "Untitled".to_string()
+                    } else {
+                        pl.name.clone()
+                    };
+                    let grid = self.view_cache.playlist_grid_thumbs.get(pl_ix);
+                    let picture = pl.custom_cover();
+                    let cover = render_playlist_cover_box(
+                        pl,
+                        grid.map_or(&[], Vec::as_slice),
+                        picture.and_then(|cover| self.custom_covers.get(&cover).cloned()),
+                        cover_size(sheet),
+                    );
+                    let paths = paths.to_vec();
+                    playlist_row(sheet, ("menu-add-pl", pl_ix), cover, name, has_all).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.context_menu = None;
+                            this.toggle_paths_in_playlist(pl_ix, paths.clone(), cx);
+                        }),
+                    )
+                });
+        let rows: Vec<_> = first.into_iter().chain(playlists).collect();
         let new_playlist = paths.to_vec();
-        body.when(!others.is_empty(), |d| {
+        body.when(!rows.is_empty(), |d| {
             d.child(menu_label(sheet, "Add to playlist")).child(
                 div()
                     .id("menu-playlists-scroll")
                     .when(!sheet, |d| d.max_h(px(scaled(184.))).overflow_y_scroll())
                     .flex()
                     .flex_col()
-                    .children(others),
+                    .children(rows),
             )
         })
         .child(
-            menu_row(sheet, "menu-new-pl", "New playlist", false).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.context_menu = None;
-                    this.create_playlist(Some(new_playlist.clone()), cx);
-                },
-            )),
+            playlist_row(
+                sheet,
+                "menu-new-pl",
+                plus_tile(cover_size(sheet)),
+                "New playlist".into(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.context_menu = None;
+                this.create_playlist(Some(new_playlist.clone()), cx);
+            })),
         )
     }
 
@@ -656,6 +698,41 @@ fn menu_row(
     menu_row_el(id, label, danger).when(sheet, |d| {
         d.flex_none().h(px(46.)).px_4().rounded_none().text_base()
     })
+}
+
+/// How large the covers of playlists are in a menu.
+fn cover_size(sheet: bool) -> f32 {
+    if sheet { 36. } else { scaled(22.) }
+}
+
+/// In place of the cover of a playlist that's yet to be made.
+fn plus_tile(size: f32) -> Div {
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(CORNER))
+        .bg(rgb(BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(Icon::Plus, size * 0.5, MUTED))
+}
+
+/// A playlist to add songs to, checked if it has them.
+fn playlist_row(
+    sheet: bool,
+    id: impl Into<ElementId>,
+    cover: Div,
+    name: String,
+    has: bool,
+) -> Stateful<Div> {
+    menu_row(sheet, id, "", false)
+        .when(sheet, |d| d.h(px(52.)))
+        .child(cover.map(|d| if sheet { d.mr_3() } else { d.mr_2() }))
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .when(has, |d| {
+            d.child(icon(Icon::Check, 15., palette().accent).ml_2())
+        })
 }
 
 fn menu_label(sheet: bool, text: impl Into<SharedString>) -> Div {

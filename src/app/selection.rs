@@ -248,6 +248,7 @@ impl MusicPlayer {
             } => Some(RowKey::PlaylistRow(*row)),
             ContextTarget::Library { path, .. } => Some(RowKey::Song(path.clone())),
             ContextTarget::Playing(_)
+            | ContextTarget::AddToPlaylist { .. }
             | ContextTarget::Selected
             | ContextTarget::Album(_)
             | ContextTarget::Artist(_)

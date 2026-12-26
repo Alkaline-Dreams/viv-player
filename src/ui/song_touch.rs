@@ -1,6 +1,6 @@
 //! What a finger can do with a song in a list: slide it to the right to add it to
-//! the queue or, where songs can be moved, hold it until it comes along and put
-//! it somewhere else.
+//! the queue or to the left to add it to a playlist and, where songs can be moved,
+//! hold it until it comes along and put it somewhere else.
 
 use std::{
     collections::HashMap,
@@ -19,7 +19,7 @@ use crate::{
     app::{
         MusicPlayer,
         selection::RowKey,
-        state::{NavView, PlaylistDrag},
+        state::{ContextTarget, NavView, PlaylistDrag},
     },
     settings::palette,
     theme::{BUTTON, MUTED, ROW_HOVER, TEXT, lerp, row_height, thumb_size, with_alpha},
@@ -30,7 +30,7 @@ use crate::{
     },
 };
 
-/// How far to the right a song has to be slid to be queued.
+/// How far a song has to be slid for something to happen.
 const FAR_ENOUGH: f32 = 72.;
 /// How much of the finger's way it follows from there.
 const HELD_BACK: f32 = 0.25;
@@ -46,6 +46,9 @@ const MAKE_ROOM: f32 = 18.;
 #[derive(Default)]
 pub(crate) struct SongTouch {
     slide: Option<Slide>,
+    /// A song was slid and let go of. A flick goes on without the finger, which the
+    /// list isn't to take for scrolling: that would close the menu that just opened.
+    coasting: bool,
     held: Option<HeldSong>,
 }
 
@@ -69,18 +72,36 @@ enum Finger {
     Lifted(Instant),
 }
 
+/// What a song is slid to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Goal {
+    /// To the right.
+    Queue,
+    /// To the left.
+    Playlist,
+}
+
 struct Slide {
     key: RowKey,
     path: PathBuf,
     finger: Finger,
-    /// How far to the right the finger went.
+    /// How far to the right the finger went. Below zero, it's to the left.
     moved: f32,
+    /// The queue's own songs are already in it, and only go to the left.
+    in_queue: bool,
     queued: bool,
 }
 
 impl Slide {
-    fn far_enough(&self) -> bool {
-        self.moved >= FAR_ENOUGH
+    /// What happens if it's let go of here.
+    fn goal(&self) -> Option<Goal> {
+        if self.moved >= FAR_ENOUGH && !self.in_queue {
+            Some(Goal::Queue)
+        } else if self.moved <= -FAR_ENOUGH {
+            Some(Goal::Playlist)
+        } else {
+            None
+        }
     }
 
     /// How long ago it started to go back.
@@ -94,8 +115,14 @@ impl Slide {
 
     /// How far to the right the song is.
     fn offset(&self, now: Instant) -> f32 {
-        let past = (self.moved - FAR_ENOUGH).max(0.);
-        let offset = self.moved.clamp(0., FAR_ENOUGH) + past * HELD_BACK;
+        let most = if self.in_queue { 0. } else { FAR_ENOUGH };
+        let free = self.moved.clamp(-FAR_ENOUGH, most);
+        let past = if self.in_queue && self.moved > 0. {
+            0.
+        } else {
+            self.moved - free
+        };
+        let offset = free + past * HELD_BACK;
         offset * (1. - part(self.going_back(now), SLIDE_BACK)).powi(3)
     }
 }
@@ -380,6 +407,7 @@ impl MusicPlayer {
             path: song.path.clone(),
             finger,
             moved: f32::from(by.x),
+            in_queue: self.nav == NavView::Queue,
             queued: false,
         });
         cx.notify();
@@ -388,10 +416,18 @@ impl MusicPlayer {
     /// A finger moves over the window. Returns whether that slides a song, and so
     /// nothing else.
     pub(super) fn slide_song(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        if ev.source != ScrollSource::Touch {
+            return false;
+        }
+        if ev.touch_phase == TouchPhase::Started {
+            self.song_touch.coasting = false;
+        } else if self.song_touch.coasting {
+            return true;
+        }
         let Some(slide) = &mut self.song_touch.slide else {
             return false;
         };
-        if ev.source != ScrollSource::Touch || matches!(slide.finger, Finger::Lifted(_)) {
+        if matches!(slide.finger, Finger::Lifted(_)) {
             return false;
         }
         let by = ev.delta.pixel_delta(px(20.));
@@ -405,27 +441,42 @@ impl MusicPlayer {
             }
             slide.finger = Finger::Sliding;
         }
-        let was_far_enough = slide.far_enough();
+        let before = slide.goal();
         slide.moved += f32::from(by.x);
-        let far_enough = slide.far_enough();
-        let mut queue = None;
+        let goal = slide.goal();
+        let mut reached = None;
         match ev.touch_phase {
             TouchPhase::Moved => {
-                if far_enough && !was_far_enough {
+                if goal.is_some() && goal != before {
                     feel(false);
                 }
             }
             TouchPhase::Ended => {
                 slide.finger = Finger::Lifted(Instant::now());
-                slide.queued = far_enough;
-                queue = far_enough.then(|| slide.path.clone());
+                slide.queued = goal == Some(Goal::Queue);
+                reached = goal.map(|goal| (goal, slide.path.clone()));
             }
             TouchPhase::Started | TouchPhase::Cancelled => {
                 slide.finger = Finger::Lifted(Instant::now());
             }
         }
-        if let Some(path) = queue {
-            self.enqueue_paths(vec![path], cx);
+        match reached {
+            Some((Goal::Queue, path)) => self.enqueue_paths(vec![path], cx),
+            Some((Goal::Playlist, path)) => {
+                let open_playlist = match self.nav {
+                    NavView::Playlist(pl_ix) => Some(pl_ix),
+                    _ => None,
+                };
+                let target = ContextTarget::AddToPlaylist {
+                    path,
+                    open_playlist,
+                };
+                self.open_context_menu(target, ev.position, cx);
+            }
+            None => {}
+        }
+        if matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.song_touch.coasting = true;
         }
         cx.notify();
         true
@@ -442,9 +493,10 @@ impl MusicPlayer {
         let now = Instant::now();
         let slide = touch.slide.as_ref().filter(|s| s.key == song.key);
         let offset = slide.map_or(0., |s| s.offset(now).round());
-        let behind = slide.filter(|_| offset > 0.).map(|slide| {
+        let behind = slide.filter(|_| offset != 0.).map(|slide| {
             let p = palette();
-            let there = slide.queued || (slide.finger == Finger::Sliding && slide.far_enough());
+            let to_left = offset < 0.;
+            let there = slide.queued || (slide.finger == Finger::Sliding && slide.goal().is_some());
             let (bg, color) = if there {
                 (p.accent, p.on_accent)
             } else {
@@ -452,19 +504,22 @@ impl MusicPlayer {
             };
             let glyph = if slide.queued {
                 Icon::Check
+            } else if to_left {
+                Icon::Plus
             } else {
                 Icon::Queue
             };
             div()
                 .absolute()
-                .left_0()
+                .map(|d| if to_left { d.right_0() } else { d.left_0() })
                 .top_0()
                 .h_full()
-                .w(px(offset))
+                .w(px(offset.abs()))
                 .overflow_hidden()
                 .bg(rgb(bg))
                 .flex()
                 .items_center()
+                .when(to_left, Styled::justify_end)
                 .child(
                     div()
                         .flex_none()
@@ -485,9 +540,8 @@ impl MusicPlayer {
         });
 
         let (ix, movable) = (song.ix, song.movable);
-        // The queue's own songs are already in it, and a table on a phone held
-        // sideways slides itself.
-        let slides = self.compact_layout() && self.nav != NavView::Queue;
+        // A table on a phone held sideways slides itself.
+        let slides = self.compact_layout();
         let song = Arc::new(song);
         let slid = song.clone();
         div()
@@ -606,6 +660,7 @@ mod tests {
             path: "song.mp3".into(),
             finger,
             moved,
+            in_queue: false,
             queued,
         }
     }
@@ -614,9 +669,25 @@ mod tests {
     fn a_slid_song_follows_the_finger_then_holds_back() {
         let now = Instant::now();
         let at = |moved| slide(moved, Finger::Sliding, false).offset(now);
-        assert_eq!((at(-40.), at(0.), at(50.)), (0., 0., 50.));
-        assert_eq!(at(FAR_ENOUGH), FAR_ENOUGH);
-        assert_eq!(at(FAR_ENOUGH + 100.), FAR_ENOUGH + 100. * HELD_BACK);
+        assert_eq!((at(-40.), at(0.), at(50.)), (-40., 0., 50.));
+        for side in [-1., 1.] {
+            assert_eq!(at(side * FAR_ENOUGH), side * FAR_ENOUGH);
+            let further = FAR_ENOUGH + 100. * HELD_BACK;
+            assert_eq!(at(side * (FAR_ENOUGH + 100.)), side * further);
+        }
+    }
+
+    #[test]
+    fn each_side_has_its_goal() {
+        let mut song = slide(FAR_ENOUGH, Finger::Sliding, false);
+        assert_eq!(song.goal(), Some(Goal::Queue));
+        // A song of the queue doesn't go that way.
+        song.in_queue = true;
+        assert_eq!((song.goal(), song.offset(Instant::now())), (None, 0.));
+        song.moved = -FAR_ENOUGH;
+        assert_eq!(song.goal(), Some(Goal::Playlist));
+        song.moved = 1. - FAR_ENOUGH;
+        assert_eq!(song.goal(), None);
     }
 
     #[test]

@@ -160,6 +160,12 @@ pub(crate) enum ContextTarget {
     /// The song in the player bar. Unlike a song in a list, the selection has
     /// nothing to do with it.
     Playing(PathBuf),
+    /// A song that was slid to where it's added to a playlist.
+    AddToPlaylist {
+        path: PathBuf,
+        /// The playlist it's in there, which is left out.
+        open_playlist: Option<usize>,
+    },
     /// All of the selected songs.
     Selected,
     Album(AlbumKey),
