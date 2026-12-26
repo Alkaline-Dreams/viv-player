@@ -184,6 +184,7 @@ impl MusicPlayer {
             || self.cover_viewer.is_some()
             || self.lyrics_editor.is_some()
             || self.lyrics_matches.is_some()
+            || self.song_picker.is_some()
     }
 
     // ---------- opening and closing ----------

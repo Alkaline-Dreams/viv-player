@@ -164,6 +164,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) songs_from: Rc<Cell<Pixels>>,
     pub(crate) grid_scroll: UniformListScrollHandle,
     pub(crate) playlist_smooth: SmoothScroll,
+    pub(crate) picker_scroll: UniformListScrollHandle,
+    pub(crate) picker_smooth: SmoothScroll,
     pub(crate) library_smooth: SmoothScroll,
     pub(crate) grid_smooth: SmoothScroll,
     pub(crate) lyrics_smooth: SmoothScroll,
@@ -192,6 +194,7 @@ pub(crate) struct MusicPlayer {
     /// The id of the last song looked up online, and how that went.
     pub(crate) lyrics_lookup: Option<(u64, lyrics::Lookup)>,
     pub(crate) lyrics_matches: Option<crate::ui::lyrics_matches::LyricsMatches>,
+    pub(crate) song_picker: Option<crate::ui::song_picker::SongPicker>,
     /// The playing song's next lyrics, while the ones on screen fade out.
     pub(crate) lyrics_swap: Option<crate::lyrics::swap::Swap>,
     /// While lyrics come in, after that or as their page is opened.
@@ -446,6 +449,7 @@ impl MusicPlayer {
         }
 
         let playlist_scroll = UniformListScrollHandle::new();
+        let picker_scroll = UniformListScrollHandle::new();
         let library_scroll = UniformListScrollHandle::new();
         let grid_scroll = UniformListScrollHandle::new();
         let lyrics_anim = LyricsAnim::new();
@@ -510,6 +514,8 @@ impl MusicPlayer {
             song_touch: Default::default(),
             selection: Selection::default(),
             playlist_scroll: playlist_scroll.clone(),
+            picker_scroll: picker_scroll.clone(),
+            picker_smooth: SmoothScroll::new(picker_scroll.0.borrow().base_handle.clone()),
             library_scroll: library_scroll.clone(),
             songs_from: Rc::default(),
             grid_scroll: grid_scroll.clone(),
@@ -535,6 +541,7 @@ impl MusicPlayer {
             lyrics_editor: None,
             lyrics_lookup: None,
             lyrics_matches: None,
+            song_picker: None,
             lyrics_swap: None,
             lyrics_entered: None,
             page_change: None,

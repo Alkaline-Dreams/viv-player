@@ -111,6 +111,9 @@ impl MusicPlayer {
         if self.tag_editor.is_some() {
             moving |= self.editor_smooth.step();
         }
+        if self.song_picker.is_some() {
+            moving |= self.picker_smooth.step();
+        }
         if self.picking_playlist_icon.is_some() {
             moving |= self.cover_smooth.step();
         }
@@ -255,6 +258,9 @@ impl MusicPlayer {
             Some(SliderKind::TagSelect(ix)) => {
                 self.tag_drag_select(ix, f32::from(position.x), cx);
             }
+            Some(SliderKind::PickerSelect) => {
+                self.picker_drag_select(f32::from(position.x), cx);
+            }
             Some(SliderKind::LyricSelect) => self.lyric_drag_select(position, cx),
             Some(SliderKind::SearchSelect) => {
                 let at = self.search_layout.borrow().index_at(f32::from(position.x));
@@ -290,13 +296,18 @@ impl MusicPlayer {
 
     /// Rows are `ratio` times as tall as they were: keep the same songs in view.
     pub(crate) fn keep_rows_in_view(&mut self, ratio: f32) {
-        for list in [&self.library_scroll, &self.playlist_scroll] {
+        for list in [
+            &self.library_scroll,
+            &self.playlist_scroll,
+            &self.picker_scroll,
+        ] {
             let handle = list.0.borrow().base_handle.clone();
             let at = handle.offset();
             handle.set_offset(point(at.x, at.y * ratio));
         }
         self.library_smooth.sync();
         self.playlist_smooth.sync();
+        self.picker_smooth.sync();
     }
 
     /// How wide the album column is. It gets a share of what a wide table has
@@ -342,6 +353,7 @@ impl MusicPlayer {
             ScrollTarget::Library => &self.library_scroll,
             ScrollTarget::Grid => &self.grid_scroll,
             ScrollTarget::Queue => &self.playlist_scroll,
+            ScrollTarget::Picker => &self.picker_scroll,
             ScrollTarget::Credits => return self.credits_smooth.handle.clone(),
             ScrollTarget::Settings => return self.settings_smooth.handle.clone(),
             ScrollTarget::Stats => return self.stats_smooth.handle.clone(),
@@ -354,6 +366,7 @@ impl MusicPlayer {
             ScrollTarget::Library => &mut self.library_smooth,
             ScrollTarget::Grid => &mut self.grid_smooth,
             ScrollTarget::Queue => &mut self.playlist_smooth,
+            ScrollTarget::Picker => &mut self.picker_smooth,
             ScrollTarget::Credits => &mut self.credits_smooth,
             ScrollTarget::Settings => &mut self.settings_smooth,
             ScrollTarget::Stats => &mut self.stats_smooth,

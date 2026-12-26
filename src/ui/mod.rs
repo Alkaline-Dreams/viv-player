@@ -37,6 +37,7 @@ pub mod scrolling_title;
 pub mod settings_view;
 mod sidebar;
 pub mod smooth_scroll;
+pub mod song_picker;
 mod song_row;
 pub mod song_touch;
 mod songs;

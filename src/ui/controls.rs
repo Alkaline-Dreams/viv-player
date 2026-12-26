@@ -1,6 +1,8 @@
 //! The controls that settings and dialogs are made of: switches, steppers,
 //! dropdowns, and the rows they sit in.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
     Context, Div, Hsla, MouseButton, SharedString, Stateful, deferred, div, prelude::*, px,
     relative, rgb,
@@ -10,12 +12,13 @@ use crate::{
     app::MusicPlayer,
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, THUMB, TRACK_BG,
-        button_hover, scaled, with_alpha,
+        BG, BUTTON, BUTTON_HOVER, CORNER, DIM, LINE_ALPHA, MUTED, PANEL, TEXT, THUMB, TRACK_BG,
+        button_hover, scaled, text_on, with_alpha,
     },
     ui::{
         icons::{Icon, icon},
-        widgets::icon_button,
+        text_edit::{FieldLayout, TextEdit},
+        widgets::{icon_button, name_field},
     },
 };
 
@@ -113,6 +116,70 @@ pub(crate) fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
                 .rounded(px(CORNER))
                 .bg(rgb(if on { palette().on_accent } else { MUTED })),
         )
+}
+
+/// A box that has a tick in it or not. What it's next to is what's clicked.
+pub(crate) fn checkbox(ticked: bool, color: u32) -> Div {
+    div()
+        .flex_none()
+        .size(px(scaled(22.)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(CORNER))
+        .border_2()
+        .border_color(rgb(if ticked { color } else { DIM }))
+        .when(ticked, |d| {
+            d.bg(rgb(color))
+                .child(icon(Icon::Check, 15., text_on(color)))
+        })
+}
+
+/// A box to search in. Without `focused` it only shows what was typed.
+pub(crate) fn search_box(
+    id: &'static str,
+    edit: &TextEdit,
+    layout: Rc<RefCell<FieldLayout>>,
+    focused: bool,
+    placeholder: &'static str,
+    placeholder_color: Hsla,
+) -> Stateful<Div> {
+    let accent = palette().accent;
+    let text = if focused {
+        name_field(edit, layout, accent, scaled(32.), true)
+            .text_sm()
+            .text_color(rgb(TEXT))
+    } else {
+        let (text, color): (SharedString, Hsla) = match edit.text() {
+            "" => (placeholder.into(), placeholder_color),
+            typed => (typed.to_string().into(), rgb(TEXT).into()),
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .text_color(color)
+            .child(text)
+    };
+    div()
+        .id(id)
+        .h(px(scaled(36.)))
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(CORNER))
+        .bg(with_alpha(0x000000, 0.22))
+        .border_1()
+        .border_color(if focused {
+            rgb(accent).into()
+        } else {
+            with_alpha(0xffffff, 0.14)
+        })
+        .cursor_text()
+        .child(icon(Icon::Search, 17., if focused { TEXT } else { MUTED }))
+        .child(div().flex_1().min_w_0().flex().items_center().child(text))
 }
 
 /// Above a dialog that takes up the whole screen, like the bar above the other

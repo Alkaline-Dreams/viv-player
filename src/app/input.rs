@@ -168,6 +168,12 @@ impl MusicPlayer {
             return;
         }
 
+        if input == ActiveInput::PickerSearch {
+            self.picker_key_down(ks, cx);
+            cx.stop_propagation();
+            return;
+        }
+
         if let ActiveInput::PlaylistName(ix) = input {
             let Some(edit) = self.rename_edit.as_mut() else {
                 self.active_input = None;

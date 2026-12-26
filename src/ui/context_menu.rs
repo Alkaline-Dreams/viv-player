@@ -71,6 +71,9 @@ impl MusicPlayer {
                         )
                         .child(separator())
                     })
+                    .child(menu_row(sheet, "pl-menu-add", "Add songs", false).on_click(
+                        cx.listener(move |this, _, _, cx| this.open_song_picker(pl_ix, cx)),
+                    ))
                     .child(
                         menu_row(sheet, "pl-menu-icon", "Change cover", false).on_click(
                             cx.listener(move |this, _, _, cx| {

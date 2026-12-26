@@ -104,6 +104,8 @@ pub(crate) enum SliderKind {
     TextSelect,
     /// Drag-selecting text in the search field.
     SearchSelect,
+    /// Drag-selecting text in the search field of the song picker.
+    PickerSelect,
     /// Drag-selecting text in a box of the song editor.
     TagSelect(usize),
     /// Drag-selecting text in a line of the Lyrics Editor.
@@ -127,12 +129,16 @@ pub(crate) enum ScrollTarget {
     Settings,
     /// The Stats page (`stats_smooth`).
     Stats,
+    /// The songs that can be added to a playlist (`picker_scroll`).
+    Picker,
 }
 
 /// Which text field is capturing typed keystrokes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveInput {
     Search,
+    /// The search field of the song picker.
+    PickerSearch,
     PlaylistName(usize),
     ColorHex,
     /// A box of the song editor.

@@ -14,7 +14,8 @@ use crate::{
     theme::{BG, TEXT, scaled, with_alpha},
     ui::{
         cover_viewer::CoverViewer, crop_editor::CropEditor, lyrics_editor::LyricsEditor,
-        lyrics_matches::LyricsMatches, page_change::part, tag_editor::TagEditor,
+        lyrics_matches::LyricsMatches, page_change::part, song_picker::SongPicker,
+        tag_editor::TagEditor,
     },
 };
 
@@ -42,17 +43,19 @@ pub(crate) enum Dialog {
     Crop,
     LyricsEditor,
     LyricsMatches,
+    SongPicker,
     Settings,
     Credits,
     Cover,
 }
 
-const ALL: [Dialog; 8] = [
+const ALL: [Dialog; 9] = [
     Dialog::TrackInfo,
     Dialog::TagEditor,
     Dialog::Crop,
     Dialog::LyricsEditor,
     Dialog::LyricsMatches,
+    Dialog::SongPicker,
     Dialog::Settings,
     Dialog::Credits,
     Dialog::Cover,
@@ -65,6 +68,7 @@ enum Shown {
     Crop(Option<CropEditor>),
     LyricsEditor(Option<LyricsEditor>),
     LyricsMatches(Option<LyricsMatches>),
+    SongPicker(Option<SongPicker>),
     Settings(bool),
     Credits(bool),
     Cover(Option<CoverViewer>),
@@ -301,6 +305,7 @@ impl MusicPlayer {
             Dialog::Crop => self.crop_editor.as_ref().map(|_| true),
             Dialog::LyricsEditor => self.lyrics_editor.as_ref().map(|_| true),
             Dialog::LyricsMatches => self.lyrics_matches.as_ref().map(|_| true),
+            Dialog::SongPicker => self.song_picker.as_ref().map(|_| true),
             Dialog::Settings => self.show_settings.then_some(true),
             Dialog::Credits => self.show_credits.then_some(true),
             Dialog::Cover => self.cover_viewer.as_ref().map(|viewer| !viewer.loading()),
@@ -318,6 +323,7 @@ impl MusicPlayer {
             Dialog::Crop => Shown::Crop(None),
             Dialog::LyricsEditor => Shown::LyricsEditor(None),
             Dialog::LyricsMatches => Shown::LyricsMatches(None),
+            Dialog::SongPicker => Shown::SongPicker(None),
             Dialog::Settings => Shown::Settings(false),
             Dialog::Credits => Shown::Credits(false),
             Dialog::Cover => Shown::Cover(None),
@@ -335,6 +341,7 @@ impl MusicPlayer {
             Shown::Crop(shown) => mem::swap(&mut self.crop_editor, shown),
             Shown::LyricsEditor(shown) => mem::swap(&mut self.lyrics_editor, shown),
             Shown::LyricsMatches(shown) => mem::swap(&mut self.lyrics_matches, shown),
+            Shown::SongPicker(shown) => mem::swap(&mut self.song_picker, shown),
             Shown::Settings(shown) => mem::swap(&mut self.show_settings, shown),
             Shown::Credits(shown) => mem::swap(&mut self.show_credits, shown),
             Shown::Cover(shown) => mem::swap(&mut self.cover_viewer, shown),
@@ -396,6 +403,7 @@ impl MusicPlayer {
             Dialog::Crop => self.render_crop_editor(window, cx),
             Dialog::LyricsEditor => self.render_lyrics_editor(cx),
             Dialog::LyricsMatches => self.render_lyrics_matches(cx),
+            Dialog::SongPicker => self.render_song_picker(cx),
             Dialog::Settings => self.render_settings(cx),
             Dialog::Credits => self.render_credits(cx),
             Dialog::Cover => self.render_cover_viewer(window, cx),

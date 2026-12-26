@@ -1,17 +1,17 @@
 //! The bar above each view: history buttons, title, actions and search.
 
-use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, prelude::*, px, rems, rgb};
+use gpui::{Context, MouseButton, MouseDownEvent, div, prelude::*, px, rems, rgb};
 
 use crate::{
     app::{
         MusicPlayer,
         state::{ActiveInput, NavView},
     },
-    settings::palette,
     theme::{CORNER, DIM, LINE_ALPHA, MUTED, TEXT, button_hover, scaled, with_alpha},
     ui::{
+        controls::search_box,
         icons::{Icon, icon},
-        widgets::{TextTooltip, action_btn, icon_button, name_field},
+        widgets::{TextTooltip, action_btn, icon_button},
     },
 };
 
@@ -19,7 +19,6 @@ pub(crate) const TOPBAR_HEIGHT: f32 = 60.;
 
 impl MusicPlayer {
     pub(crate) fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette();
         let search_focused = self.active_input == Some(ActiveInput::Search);
         let can_back = self.can_go_back();
         let can_fwd = self.can_go_forward();
@@ -169,105 +168,54 @@ impl MusicPlayer {
             _ => "Search library",
         };
 
-        let search_inner: AnyElement = if search_focused {
-            name_field(
-                &self.search_edit,
-                self.search_layout.clone(),
-                p.accent,
-                scaled(32.),
-                true,
-            )
-            .text_sm()
-            .text_color(rgb(TEXT))
-            .into_any_element()
-        } else if self.search_query.is_empty() {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .text_color(if self.tints.page.is_some() {
-                    // Shows on any cover's color.
-                    with_alpha(TEXT, 0.7)
-                } else {
-                    rgb(DIM).into()
-                })
-                .child(placeholder)
-                .into_any_element()
+        let placeholder_color = if self.tints.page.is_some() {
+            // Shows on any cover's color.
+            with_alpha(TEXT, 0.7)
         } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .text_color(rgb(TEXT))
-                .child(self.search_query.clone())
-                .into_any_element()
+            rgb(DIM).into()
         };
-
-        let search_box = div()
-            .id("search-box")
-            .when(compact, gpui::Styled::w_full)
-            .when(!compact, |d| d.w(px(scaled(260.))).min_w(px(scaled(104.))))
-            .h(px(scaled(36.)))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(px(CORNER))
-            .bg(with_alpha(0x000000, 0.22))
-            .border_1()
-            .border_color(if search_focused {
-                rgb(p.accent).into()
-            } else {
-                with_alpha(0xffffff, 0.14)
-            })
-            .cursor_text()
-            .when(!search_focused, |d| {
-                d.tooltip(|_, cx| cx.new(|_| TextTooltip("Search (Ctrl+F)".into())).into())
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    this.search_mouse_down(ev, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(icon(
-                Icon::Search,
-                17.,
-                if search_focused { TEXT } else { MUTED },
-            ))
-            .child(
+        let search_box = search_box(
+            "search-box",
+            &self.search_edit,
+            self.search_layout.clone(),
+            search_focused,
+            placeholder,
+            placeholder_color,
+        )
+        .when(compact, gpui::Styled::w_full)
+        .when(!compact, |d| d.w(px(scaled(260.))).min_w(px(scaled(104.))))
+        .when(!search_focused, |d| {
+            d.tooltip(|_, cx| cx.new(|_| TextTooltip("Search (Ctrl+F)".into())).into())
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                this.search_mouse_down(ev, window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .when(!self.search_query.is_empty(), |d| {
+            d.child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .id("clear-search")
+                    .size(px(scaled(20.)))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .child(search_inner),
+                    .justify_center()
+                    .rounded(px(CORNER))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(button_hover()))
+                    .child(icon(Icon::Close, 12., MUTED))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.clear_search(cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
             )
-            .when(!self.search_query.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("clear-search")
-                        .size(px(scaled(20.)))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(CORNER))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(button_hover()))
-                        .child(icon(Icon::Close, 12., MUTED))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.clear_search(cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                )
-            });
+        });
 
         let right_actions = match &self.nav {
             NavView::Queue => {

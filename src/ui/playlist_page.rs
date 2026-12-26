@@ -89,7 +89,7 @@ impl MusicPlayer {
                 empty_placeholder(
                     "Nothing in here yet",
                     if cfg!(target_os = "android") {
-                        "Tap the dots next to a song to add it."
+                        "Tap the dots above to add songs."
                     } else {
                         "Drag songs onto this playlist in the sidebar, or right-click a song."
                     },

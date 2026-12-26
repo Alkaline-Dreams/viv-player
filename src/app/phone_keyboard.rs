@@ -121,6 +121,7 @@ impl MusicPlayer {
     fn open_field(&mut self) -> Option<&mut TextEdit> {
         match self.active_input.as_ref()? {
             ActiveInput::Search => Some(&mut self.search_edit),
+            ActiveInput::PickerSearch => Some(&mut self.song_picker.as_mut()?.search),
             ActiveInput::PlaylistName(_) => self.rename_edit.as_mut(),
             ActiveInput::Tag(ix) => {
                 let boxes = &mut self.tag_editor.as_mut()?.boxes;
