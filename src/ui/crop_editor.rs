@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
-    RenderImage, ScrollEvent, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, ObjectFit, PinchEvent, Pixels, Point,
+    RenderImage, ScrollEvent, SharedString, TouchPhase, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use image::RgbaImage;
@@ -20,9 +20,9 @@ use crate::{
     files::file_title,
     library::{CropSquare, CustomCover, ImageFilter, PlaylistCoverMode},
     tags::metadata::{self, CropSource},
-    theme::{BG, ERROR, MUTED, TRACK_BG, scaled, with_alpha},
+    theme::{BG, ERROR, MUTED, PANEL, TRACK_BG, scaled, with_alpha},
     ui::{
-        controls::{dialog_backdrop, dialog_card, pill, row, toggle},
+        controls::{dialog_backdrop, dialog_card, page_bar, pill, row, toggle},
         decoded_images::{large_art, passing_art, prepare_large_art, render_image},
         dialogs::Dialog,
         widgets::{SLIDER_GRIP, action_btn, fraction_in, slider, touch_grip},
@@ -37,6 +37,14 @@ const SMALLEST_PX: f32 = 16.;
 const WHEEL_ZOOM: f32 = 0.0025;
 /// How tall each of the rows under the image is.
 const CONTROL_ROW: f32 = 36.;
+
+/// On a phone it's a page rather than a window.
+const FULL_PAGE: bool = cfg!(target_os = "android");
+/// What's around the image there: the bar at the top, and the controls below it,
+/// or beside it on a phone held sideways.
+const PAGE_BAR: f32 = 52.;
+const CONTROLS_BELOW: f32 = 178.;
+const CONTROLS_BESIDE: f32 = 320.;
 
 /// Whose picture an image is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +64,12 @@ pub(crate) struct CropEditor {
     pixels: RefCell<Option<(PixelView, Arc<RenderImage>)>>,
     /// Where the image was grabbed, and the middle of the part back then.
     grab: (Point<Pixels>, (f32, f32)),
+    /// Between two fingers, and whether the one that's left of them has yet to
+    /// grab it again.
+    pinch: Option<Point<Pixels>>,
+    pinched: bool,
+    /// Where the image is in the window.
+    stage_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// How large the frame was last drawn.
     frame_px: Cell<f32>,
     zoom_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -127,6 +141,15 @@ impl Part {
             x.clamp(half, (self.width - half).max(half)),
             y.clamp(half, (self.height - half).max(half)),
         );
+    }
+
+    /// Zoom around something that's this far from the middle, in parts of the
+    /// side, so that it stays there.
+    fn resize_around(&mut self, side: f32, (x, y): (f32, f32)) {
+        let before = self.side;
+        self.side = side.clamp(self.smallest(), self.largest());
+        let by = before - self.side;
+        self.move_to((self.middle.0 + x * by, self.middle.1 + y * by));
     }
 
     fn resize(&mut self, side: f32) {
@@ -235,6 +258,9 @@ impl MusicPlayer {
                     filter,
                     pixels: RefCell::default(),
                     grab: Default::default(),
+                    pinch: None,
+                    pinched: false,
+                    stage_bounds: Rc::default(),
                     frame_px: Cell::new(1.),
                     zoom_bounds: Rc::default(),
                     saving: false,
@@ -306,6 +332,8 @@ impl MusicPlayer {
     fn grab_crop(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(ed) = &mut self.crop_editor {
             ed.grab = (position, ed.part.middle);
+            ed.pinch = None;
+            ed.pinched = false;
         }
         self.begin_drag(SliderKind::CropMove, position, cx);
     }
@@ -318,7 +346,12 @@ impl MusicPlayer {
         if dragging == Some(SliderKind::CropZoom) {
             ed.part
                 .set_zoom(fraction_in(ed.zoom_bounds.get(), position));
+        } else if ed.pinch.is_some() {
+            return;
         } else {
+            if std::mem::take(&mut ed.pinched) {
+                ed.grab = (position, ed.part.middle);
+            }
             let (from, (x, y)) = ed.grab;
             let per_px = ed.part.side / ed.frame_px.get().max(1.);
             ed.part.move_to((
@@ -326,6 +359,28 @@ impl MusicPlayer {
                 y - f32::from(position.y - from.y) * per_px,
             ));
         }
+        cx.notify();
+    }
+
+    fn pinch_crop(&mut self, ev: &PinchEvent, cx: &mut Context<Self>) {
+        let Some(ed) = self.crop_editor.as_mut().filter(|ed| !ed.saving) else {
+            return;
+        };
+        ed.pinched = true;
+        if matches!(ev.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            ed.pinch = None;
+            return;
+        }
+        let before = ed.pinch.replace(ev.position).unwrap_or(ev.position);
+        let frame = ed.frame_px.get().max(1.);
+        let off = before - ed.stage_bounds.get().center();
+        let off = (f32::from(off.x) / frame, f32::from(off.y) / frame);
+        ed.part
+            .resize_around(ed.part.side / (1. + ev.delta).max(0.1), off);
+        let (by, per_px) = (ev.position - before, ed.part.side / frame);
+        let (x, y) = ed.part.middle;
+        ed.part
+            .move_to((x - f32::from(by.x) * per_px, y - f32::from(by.y) * per_px));
         cx.notify();
     }
 
@@ -338,11 +393,25 @@ impl MusicPlayer {
         let part = &ed.part;
 
         let view = window.viewport_size();
-        let stage_w = scaled(520.).min(f32::from(view.width) * 0.9);
-        let stage_h = scaled(400.)
-            .min(f32::from(view.height) - scaled(296.))
-            .max(120.);
-        let frame = (stage_h - scaled(56.)).round();
+        let sideways = self.window_width > self.window_height;
+        let (stage_w, stage_h) = match (FULL_PAGE, sideways) {
+            (false, _) => (
+                scaled(520.).min(f32::from(view.width) * 0.9),
+                scaled(400.)
+                    .min(f32::from(view.height) - scaled(296.))
+                    .max(120.),
+            ),
+            (true, false) => (
+                self.window_width,
+                (self.window_height - scaled(PAGE_BAR + CONTROLS_BELOW)).max(120.),
+            ),
+            (true, true) => (
+                (self.window_width - scaled(CONTROLS_BESIDE)).max(160.),
+                (self.window_height - scaled(PAGE_BAR)).max(120.),
+            ),
+        };
+        let around = scaled(if FULL_PAGE { 40. } else { 56. });
+        let frame = (stage_h.min(stage_w) - around).round();
         let (side_w, side_h) = ((stage_w - frame) / 2., (stage_h - frame) / 2.);
         ed.frame_px.set(frame);
 
@@ -414,7 +483,17 @@ impl MusicPlayer {
                     .border_1()
                     .border_color(with_alpha(0xffffff, 0.9)),
             )
+            .child({
+                let place = ed.stage_bounds.clone();
+                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .size_full()
+            })
             .child(touch_grip(0., Self::grab_crop, cx))
+            .on_pinch(cx.listener(|this, ev: &PinchEvent, _, cx| {
+                this.pinch_crop(ev, cx);
+                cx.stop_propagation();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -440,7 +519,12 @@ impl MusicPlayer {
             .items_center()
             .h(px(scaled(CONTROL_ROW)))
             .text_sm()
-            .child(div().flex_none().w(px(scaled(140.))).child("Zoom"))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(scaled(if FULL_PAGE { 72. } else { 140. })))
+                    .child("Zoom"),
+            )
             .child(
                 slider(
                     "crop-zoom",
@@ -484,6 +568,87 @@ impl MusicPlayer {
             .child(zoom)
             .child(row("Image smoothing", smoothing).h(px(scaled(CONTROL_ROW))));
 
+        let save = action_btn("crop-save", None, "Save", true)
+            .when(ed.saving, |d| d.opacity(0.45))
+            .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx)));
+        let new_image =
+            pill("crop-new-image", "New image…", false).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(ed) = this.crop_editor.as_ref().filter(|ed| !ed.saving) {
+                    this.prompt_picture(ed.of.clone(), cx);
+                }
+            }));
+
+        // A playlist's goes away by picking another kind of cover.
+        let remove = match &ed.of {
+            PictureOf::Artist(key) if self.library_store.artist_pictures.contains_key(key) => {
+                let key = key.clone();
+                Some(pill("crop-remove", "Remove", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.crop_editor.as_ref().is_some_and(|ed| !ed.saving) {
+                            this.dismiss(Dialog::Crop);
+                            this.set_artist_picture(&key, None, cx);
+                        }
+                    },
+                )))
+            }
+            _ => None,
+        };
+
+        if FULL_PAGE {
+            let line = file_title(&ed.path).into();
+            let bar = page_bar(
+                "crop-back",
+                "Edit image",
+                Some(line),
+                Self::close_crop_editor,
+                cx,
+            );
+            let problem = ed.problem.clone().map(|problem| {
+                div()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(PANEL))
+                    .text_sm()
+                    .text_color(rgb(ERROR))
+                    .child(problem)
+            });
+            let controls = div()
+                .flex_none()
+                .map(|d| {
+                    if sideways {
+                        d.w(px(scaled(CONTROLS_BESIDE)))
+                    } else {
+                        d.w_full()
+                    }
+                })
+                .child(controls)
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .px_5()
+                        .pt_3()
+                        .child(new_image.flex_1())
+                        .children(remove.map(gpui::Styled::flex_1)),
+                );
+            let page = div()
+                .id("crop-page")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(bar.child(save))
+                .children(problem)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .flex()
+                        .when(!sideways, gpui::Styled::flex_col)
+                        .child(stage)
+                        .child(controls),
+                );
+            return Some(self.place_page(Dialog::Crop, page));
+        }
+
         let footer = div()
             .flex()
             .items_center()
@@ -503,28 +668,7 @@ impl MusicPlayer {
                     .flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.close_crop_editor(cx))),
             )
-            .child(
-                action_btn("crop-save", None, "Save", true)
-                    .flex_none()
-                    .when(ed.saving, |d| d.opacity(0.45))
-                    .on_click(cx.listener(|this, _, _, cx| this.save_crop(cx))),
-            );
-
-        // A playlist's goes away by picking another kind of cover.
-        let remove = match &ed.of {
-            PictureOf::Artist(key) if self.library_store.artist_pictures.contains_key(key) => {
-                let key = key.clone();
-                Some(pill("crop-remove", "Remove", false).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if this.crop_editor.as_ref().is_some_and(|ed| !ed.saving) {
-                            this.dismiss(Dialog::Crop);
-                            this.set_artist_picture(&key, None, cx);
-                        }
-                    },
-                )))
-            }
-            _ => None,
-        };
+            .child(save);
 
         let card = dialog_card("crop-card", |_, _| {}, cx)
             .child(
@@ -556,16 +700,7 @@ impl MusicPlayer {
                             ),
                     )
                     .children(remove)
-                    .child(
-                        pill("crop-new-image", "New image…", false).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(ed) = this.crop_editor.as_ref().filter(|ed| !ed.saving)
-                                {
-                                    this.prompt_picture(ed.of.clone(), cx);
-                                }
-                            },
-                        )),
-                    ),
+                    .child(new_image),
             )
             .child(stage)
             .child(controls)
@@ -635,6 +770,24 @@ mod tests {
         // Zooming out from a corner pushes it back inside.
         part.set_zoom(0.);
         assert_eq!(part.middle, (500., 300.));
+    }
+
+    #[test]
+    fn what_is_between_two_fingers_stays_there() {
+        let mut part = Part::new((800, 600), None);
+        part.resize_around(300., (0., 0.));
+        let at = (0.25, -0.1);
+        let spot = |part: &Part| {
+            (
+                part.middle.0 + at.0 * part.side,
+                part.middle.1 + at.1 * part.side,
+            )
+        };
+        let before = spot(&part);
+        part.resize_around(200., at);
+        let after = spot(&part);
+        assert_eq!(part.side, 200.);
+        assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
     }
 
     #[test]

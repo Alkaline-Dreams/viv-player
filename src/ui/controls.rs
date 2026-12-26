@@ -10,9 +10,13 @@ use crate::{
     app::MusicPlayer,
     settings::palette,
     theme::{
-        BG, BUTTON, BUTTON_HOVER, CORNER, MUTED, PANEL, TEXT, THUMB, TRACK_BG, button_hover, scaled,
+        BG, BUTTON, BUTTON_HOVER, CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, THUMB, TRACK_BG,
+        button_hover, scaled, with_alpha,
     },
-    ui::icons::{Icon, icon},
+    ui::{
+        icons::{Icon, icon},
+        widgets::icon_button,
+    },
 };
 
 /// The title over a group of rows.
@@ -108,6 +112,59 @@ pub(crate) fn toggle(id: &'static str, on: bool) -> Stateful<Div> {
                 .size(px(scaled(18.)))
                 .rounded(px(CORNER))
                 .bg(rgb(if on { palette().on_accent } else { MUTED })),
+        )
+}
+
+/// Above a dialog that takes up the whole screen, like the bar above the other
+/// pages. `line` goes under the title.
+pub(crate) fn page_bar(
+    back: &'static str,
+    title: &'static str,
+    line: Option<SharedString>,
+    close: fn(&mut MusicPlayer, &mut Context<MusicPlayer>),
+    cx: &mut Context<MusicPlayer>,
+) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .h(px(scaled(52.)))
+        .border_b_1()
+        .border_color(with_alpha(0xffffff, LINE_ALPHA))
+        .child(
+            icon_button(back, Icon::ChevronLeft, 34., 20., TEXT)
+                .relative()
+                .top(px(1.))
+                .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .map(|d| {
+                            if line.is_some() {
+                                d.text_base().line_height(relative(1.25))
+                            } else {
+                                d.text_lg()
+                            }
+                        })
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .children(line.map(|line| {
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .line_height(relative(1.3))
+                        .text_color(rgb(MUTED))
+                        .child(line)
+                })),
         )
 }
 

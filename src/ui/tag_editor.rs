@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     AnyElement, AsyncApp, ClipboardItem, Context, Div, ExternalPaths, Hsla, Image, Keystroke,
-    MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, ScrollEvent, SharedString,
+    MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, ScrollEvent, SharedString, Stateful,
     WeakEntity, div, point, prelude::*, px, relative, rgb,
 };
 
@@ -27,9 +27,9 @@ use crate::{
         metadata::{self, BasicTags},
         tag_write::{self, ArtEdit, Edit, Field, TagKey, TagSheet},
     },
-    theme::{BG, CORNER, DIM, ERROR, MUTED, TEXT, TRACK_BG, scaled},
+    theme::{BG, CORNER, DIM, ERROR, MUTED, PANEL, TEXT, TRACK_BG, scaled},
     ui::{
-        controls::{dialog_backdrop, dialog_card, pill, section},
+        controls::{dialog_backdrop, dialog_card, page_bar, pill, section},
         decoded_images::art,
         dialogs::Dialog,
         icons::{Icon, icon},
@@ -169,6 +169,11 @@ struct Saved {
 
 /// The cover is as tall as the three fields beside it.
 const COVER_SIZE: f32 = 215.;
+/// The same when it's above them, on a phone.
+const COVER_ABOVE: f32 = 224.;
+
+/// On a phone it's a page rather than a window.
+const FULL_PAGE: bool = cfg!(target_os = "android");
 
 impl MusicPlayer {
     /// A dialog that takes over the keyboard shortcuts is open.
@@ -705,6 +710,38 @@ impl TagEditor {
         self.problem = None;
         self.confirm_discard = false;
     }
+
+    /// What it's doing or needs to know, and in which color.
+    fn news(&self) -> Option<(SharedString, u32)> {
+        if let Stage::Saving { done, total } = self.stage {
+            let text = if total == 1 {
+                "Saving…".into()
+            } else {
+                format!("Saved {done} of {total} songs…").into()
+            };
+            Some((text, MUTED))
+        } else if self.confirm_discard {
+            Some(("You have unsaved changes.".into(), TEXT))
+        } else {
+            self.problem.clone().map(|problem| (problem, ERROR))
+        }
+    }
+
+    fn warning(&self) -> &'static str {
+        if self.album_only {
+            "Saving changes the music files themselves."
+        } else {
+            "Saving changes the music file itself."
+        }
+    }
+}
+
+fn save_button(ed: &TagEditor, cx: &mut Context<MusicPlayer>) -> Option<Stateful<Div>> {
+    matches!(ed.stage, Stage::Ready).then(|| {
+        action_btn("tag-save", None, "Save", true)
+            .when(!ed.changed(), |b| b.opacity(0.45))
+            .on_click(cx.listener(|this, _, _, cx| this.save_tag_editor(cx)))
+    })
 }
 
 /// Save songs from `waiting` until there are none left. Returns those that
@@ -785,6 +822,11 @@ async fn save_one(
 impl MusicPlayer {
     pub(crate) fn render_tag_editor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ed = self.tag_editor.as_ref()?;
+        let title = if ed.album_only {
+            "Album cover"
+        } else {
+            "Edit song"
+        };
 
         let title_bar = div()
             .flex()
@@ -803,11 +845,7 @@ impl MusicPlayer {
                         div()
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(if ed.album_only {
-                                "Album cover"
-                            } else {
-                                "Edit song"
-                            }),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -846,14 +884,35 @@ impl MusicPlayer {
                 this.editor_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .px_5()
-            .pb_4()
+            .map(|d| if FULL_PAGE { d.p_4() } else { d.px_5().pb_4() })
             .child(content);
 
         let leave_box = |this: &mut Self, cx: &mut Context<Self>| {
             this.active_input = None;
             cx.notify();
         };
+        if FULL_PAGE {
+            let bar = page_bar(
+                "tag-back",
+                title,
+                Some(ed.heading.clone()),
+                Self::request_close_tag_editor,
+                cx,
+            );
+            let page = div()
+                .id("tag-editor-page")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        leave_box(this, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(bar.children(save_button(ed, cx)))
+                .children(self.render_tag_news(ed, cx))
+                .child(body);
+            return Some(self.place_page(Dialog::TagEditor, page));
+        }
         let card = dialog_card("tag-editor-card", leave_box, cx)
             .w(px(scaled(if ed.album_only { 520. } else { 700. })))
             .max_w(relative(0.94))
@@ -870,27 +929,39 @@ impl MusicPlayer {
             }));
         Some(self.place_dialog(Dialog::TagEditor, backdrop, card))
     }
+
+    /// What there is to say, under the bar of the page.
+    fn render_tag_news(&self, ed: &TagEditor, cx: &mut Context<Self>) -> Option<Div> {
+        let (text, color) = ed.news()?;
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_2()
+                .bg(rgb(PANEL))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+                .when(ed.confirm_discard, |d| {
+                    d.child(
+                        pill("tag-discard", "Discard", false).on_click(
+                            cx.listener(|this, _, _, cx| this.request_close_tag_editor(cx)),
+                        ),
+                    )
+                }),
+        )
+    }
+
     fn render_tag_footer(&self, ed: &TagEditor, cx: &mut Context<Self>) -> Div {
-        let note: (SharedString, u32) = if let Stage::Saving { done, total } = ed.stage {
-            let text = if total == 1 {
-                "Saving…".into()
-            } else {
-                format!("Saved {done} of {total} songs…").into()
-            };
-            (text, MUTED)
-        } else if ed.confirm_discard {
-            ("You have unsaved changes.".into(), TEXT)
-        } else if let Some(problem) = &ed.problem {
-            (problem.clone(), ERROR)
-        } else {
-            let text = if ed.album_only {
-                "Saving changes the music files themselves."
-            } else {
-                "Saving changes the music file itself."
-            };
-            (text.into(), MUTED)
-        };
-        let ready = matches!(ed.stage, Stage::Ready);
+        let note = ed.news().unwrap_or((ed.warning().into(), MUTED));
         div()
             .flex()
             .items_center()
@@ -919,14 +990,7 @@ impl MusicPlayer {
                         .on_click(cx.listener(|this, _, _, cx| this.request_close_tag_editor(cx))),
                 )
             })
-            .when(ready, |d| {
-                d.child(
-                    action_btn("tag-save", None, "Save", true)
-                        .flex_none()
-                        .when(!ed.changed(), |b| b.opacity(0.45))
-                        .on_click(cx.listener(|this, _, _, cx| this.save_tag_editor(cx))),
-                )
-            })
+            .children(save_button(ed, cx))
     }
 
     fn render_tag_form(&self, ed: &TagEditor, cx: &mut Context<Self>) -> AnyElement {
@@ -934,57 +998,88 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .gap_3()
-            .when(ed.saving(), |d| d.opacity(0.55));
+            .when(ed.saving(), |d| d.opacity(0.55))
+            // Sideways, the fields stay near each other.
+            .when(FULL_PAGE, |d| d.w_full().max_w(px(scaled(700.))).mx_auto());
+        let warning = FULL_PAGE.then(|| {
+            div()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .when(ed.album_only, gpui::Styled::text_center)
+                .child(ed.warning())
+        });
         if ed.album_only {
             return form
                 .child(self.render_cover_row(ed, None, cx))
+                .children(warning)
                 .into_any_element();
         }
+        let tall = self.compact_layout();
         let field = |f: Field, cx: &mut Context<Self>| -> Div {
             let ix = ed.boxes.iter().position(|b| b.key == TagKey::Field(f));
             div()
                 .min_w_0()
                 .children(ix.map(|ix| self.render_tag_box(ed, ix, cx)))
         };
-        let names = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(field(Field::Title, cx))
-            .child(field(Field::Artist, cx))
-            .child(field(Field::AlbumArtist, cx));
         let row = || div().flex().gap_3();
         let extras: Vec<usize> = (0..ed.boxes.len())
             .filter(|&i| !matches!(ed.boxes[i].key, TagKey::Field(_)))
             .collect();
 
-        form.child(self.render_cover_row(ed, Some(names), cx))
-            .child(
+        let form = if tall {
+            // One under the other, and only short ones side by side.
+            let pair = |a: Field, b: Field, cx: &mut Context<Self>| {
                 row()
-                    .child(field(Field::Album, cx).flex_1())
-                    .child(field(Field::Year, cx).w(px(scaled(150.)))),
-            )
-            .child(
-                row()
-                    .child(field(Field::Genre, cx).flex_1())
-                    .child(field(Field::Composer, cx).flex_1()),
-            )
-            .child(
-                row()
-                    .child(field(Field::Track, cx).flex_1())
-                    .child(field(Field::TrackTotal, cx).flex_1())
-                    .child(field(Field::Disc, cx).flex_1())
-                    .child(field(Field::DiscTotal, cx).flex_1()),
-            )
-            .child(
-                row()
-                    .child(field(Field::Label, cx).flex_1())
-                    .child(field(Field::Bpm, cx).w(px(scaled(150.)))),
-            )
-            .child(field(Field::Comment, cx))
+                    .child(field(a, cx).flex_1())
+                    .child(field(b, cx).flex_1())
+            };
+            form.child(self.render_cover_row(ed, None, cx))
+                .child(field(Field::Title, cx))
+                .child(field(Field::Artist, cx))
+                .child(field(Field::Album, cx))
+                .child(field(Field::AlbumArtist, cx))
+                .child(pair(Field::Year, Field::Genre, cx))
+                .child(pair(Field::Track, Field::TrackTotal, cx))
+                .child(pair(Field::Disc, Field::DiscTotal, cx))
+                .child(field(Field::Composer, cx))
+                .child(pair(Field::Label, Field::Bpm, cx))
+        } else {
+            let names = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(field(Field::Title, cx))
+                .child(field(Field::Artist, cx))
+                .child(field(Field::AlbumArtist, cx));
+            form.child(self.render_cover_row(ed, Some(names), cx))
+                .child(
+                    row()
+                        .child(field(Field::Album, cx).flex_1())
+                        .child(field(Field::Year, cx).w(px(scaled(150.)))),
+                )
+                .child(
+                    row()
+                        .child(field(Field::Genre, cx).flex_1())
+                        .child(field(Field::Composer, cx).flex_1()),
+                )
+                .child(
+                    row()
+                        .child(field(Field::Track, cx).flex_1())
+                        .child(field(Field::TrackTotal, cx).flex_1())
+                        .child(field(Field::Disc, cx).flex_1())
+                        .child(field(Field::DiscTotal, cx).flex_1()),
+                )
+                .child(
+                    row()
+                        .child(field(Field::Label, cx).flex_1())
+                        .child(field(Field::Bpm, cx).w(px(scaled(150.)))),
+                )
+        };
+        let columns = if tall { 1 } else { 2 };
+        form.child(field(Field::Comment, cx))
             .when(!extras.is_empty(), |d| {
                 d.child(section("Other tags"))
-                    .children(extras.chunks(2).map(|pair| {
+                    .children(extras.chunks(columns).map(|pair| {
                         row()
                             .children(pair.iter().map(|&ix| {
                                 div()
@@ -993,7 +1088,7 @@ impl MusicPlayer {
                                     .child(self.render_tag_box(ed, ix, cx))
                             }))
                             // A lone last one keeps to its column.
-                            .when(pair.len() == 1, |d| d.child(div().flex_1()))
+                            .when(pair.len() < columns, |d| d.child(div().flex_1()))
                     }))
             })
             .when(!ed.addable.is_empty(), |d| {
@@ -1023,6 +1118,7 @@ impl MusicPlayer {
                         }),
                 )
             })
+            .children(warning)
             .into_any_element()
     }
 
@@ -1034,9 +1130,20 @@ impl MusicPlayer {
             ArtEdit::Remove => None,
         };
         let has_cover = shown.is_some();
+        let centered = ed.album_only || beside.is_none();
+        let side = match (beside.is_some() || !FULL_PAGE, ed.album_only) {
+            (true, _) => scaled(COVER_SIZE),
+            (false, false) => scaled(COVER_ABOVE),
+            // There's nothing else on the page.
+            (false, true) => {
+                let around = scaled(200.);
+                let room = (self.window_width - scaled(32.)).min(self.window_height - around);
+                room.clamp(scaled(120.), scaled(440.)).floor()
+            }
+        };
         let tile = div()
             .id("tag-cover")
-            .size(px(scaled(COVER_SIZE)))
+            .size(px(side))
             .flex_none()
             .rounded(px(CORNER))
             .overflow_hidden()
@@ -1062,6 +1169,7 @@ impl MusicPlayer {
             .flex_wrap()
             .items_center()
             .gap_2()
+            .when(centered, gpui::Styled::justify_center)
             .child(
                 pill("tag-cover-choose", "Choose cover…", false)
                     .on_click(cx.listener(|this, _, _, cx| this.prompt_cover(cx))),
@@ -1112,7 +1220,13 @@ impl MusicPlayer {
             // One group, so a narrow window moves it down whole.
             controls = controls.child(
                 div()
-                    .ml_auto()
+                    .map(|d| {
+                        if centered {
+                            d.w_full().justify_center()
+                        } else {
+                            d.ml_auto()
+                        }
+                    })
                     .flex()
                     .flex_none()
                     .items_center()
@@ -1133,7 +1247,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .gap_3()
-            .when(ed.album_only, gpui::Styled::items_center)
+            .when(centered, gpui::Styled::items_center)
             .child(
                 div()
                     .flex()
@@ -1164,7 +1278,7 @@ impl MusicPlayer {
                     .id(("tag-box", ix))
                     .px_2p5()
                     .rounded(px(CORNER))
-                    .bg(rgb(BG))
+                    .bg(rgb(if FULL_PAGE { PANEL } else { BG }))
                     .border_1()
                     .border_color(Hsla::from(rgb(if focused { accent } else { TRACK_BG })))
                     .text_sm()
@@ -1180,7 +1294,7 @@ impl MusicPlayer {
                         &field.edit,
                         field.layout.clone(),
                         accent,
-                        scaled(34.),
+                        scaled(if FULL_PAGE { 40. } else { 34. }),
                         focused,
                     )),
             )

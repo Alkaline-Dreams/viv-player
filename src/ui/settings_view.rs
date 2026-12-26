@@ -19,17 +19,15 @@ use crate::{
         LIQUID_SPEED_MIN, LIQUID_SPEED_STEP, LyricsLookup, LyricsSize, OFFSET_LIMIT_MS,
         OFFSET_STEP_MS, PACE_MAX, PACE_MIN, Settings,
     },
-    theme::{BUTTON, BUTTON_HOVER, CORNER, ERROR, LINE_ALPHA, MUTED, TEXT, scaled, with_alpha},
+    theme::{BUTTON, BUTTON_HOVER, CORNER, ERROR, MUTED, TEXT, scaled, with_alpha},
     ui::{
         color_picker::ColorPickerTarget,
         controls::{
-            close_btn, dialog_backdrop, dialog_card, pill, progress_bar, row, row_stacked,
-            row_with_note, section, stepper, toggle,
+            close_btn, dialog_backdrop, dialog_card, page_bar, pill, progress_bar, row,
+            row_stacked, row_with_note, section, stepper, toggle,
         },
         credits::credit_count,
         dialogs::Dialog,
-        icons::Icon,
-        widgets::icon_button,
     },
 };
 
@@ -124,35 +122,20 @@ impl MusicPlayer {
         let s = &self.settings;
 
         let full_page = cfg!(target_os = "android");
-        let title = div()
-            .text_lg()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child("Settings");
         let title_bar = if full_page {
-            // Like the bar above the other pages.
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .h(px(scaled(52.)))
-                .border_b_1()
-                .border_color(with_alpha(0xffffff, LINE_ALPHA))
-                .child(
-                    icon_button("settings-back", Icon::ChevronLeft, 34., 20., TEXT)
-                        .relative()
-                        .top(px(1.))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                )
-                .child(title)
+            page_bar("settings-back", "Settings", None, Self::close_settings, cx)
         } else {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .pb_2()
-                .child(title)
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Settings"),
+                )
                 .child(
                     close_btn("settings-close", 30.)
                         .mr(px(scaled(-7.)))
