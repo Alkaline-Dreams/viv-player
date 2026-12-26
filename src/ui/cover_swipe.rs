@@ -1,6 +1,6 @@
 //! The covers of the full-screen player on a phone, which are next to each other:
 //! another song's slides in from the side it's on, and dragging the cover far
-//! enough skips to that song.
+//! enough skips to that song. Dragging it down closes the player.
 
 use std::{
     sync::Arc,
@@ -380,7 +380,12 @@ impl MusicPlayer {
             f32::from(at.x - finger.start.x),
             f32::from(at.y - finger.start.y),
         );
+        let was_tapping = finger.tapping;
         finger.tapping &= moved.hypot(down) < TAP;
+        if was_tapping && !finger.tapping && down > moved.abs() && finger.offset == 0. {
+            self.pull_down_by_cover(at, cx);
+            return;
+        }
         finger.speed.moved_to(f32::from(at.x), Instant::now());
         let offset = finger.offset + moved;
         let free = Side::shown_at(offset).is_none_or(|side| ways.contains(&(side, true)));

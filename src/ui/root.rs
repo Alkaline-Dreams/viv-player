@@ -679,7 +679,9 @@ impl MusicPlayer {
                     if phase == DispatchPhase::Capture
                         && slid
                             .update(cx, |this, cx| {
-                                this.pull_menu(ev, cx) || this.slide_song(ev, cx)
+                                this.pull_menu(ev, cx)
+                                    || this.pan_player(ev, cx)
+                                    || this.slide_song(ev, cx)
                             })
                             .unwrap_or(false)
                     {

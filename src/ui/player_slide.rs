@@ -1,6 +1,7 @@
 //! How the full-screen player opens and closes on a phone. It slides up from the
 //! small player above the tabs, which fades into it while the tabs go down out of
-//! the way, and closes the other way around. A finger can pull it up as well.
+//! the way, and closes the other way around. A finger can pull it up as well, and
+//! back down.
 
 use std::{
     cell::Cell,
@@ -8,7 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{Bounds, Canvas, Context, Div, Pixels, Point, Window, canvas, div, prelude::*, px};
+use gpui::{
+    Bounds, Canvas, Context, Div, Pixels, Point, ScrollEvent, ScrollSource, TouchPhase, Window,
+    canvas, div, prelude::*, px,
+};
 
 use crate::{
     app::{
@@ -20,6 +24,7 @@ use crate::{
     ui::{
         cover_swipe::{FLICK, FLICK_AT_LEAST, FingerSpeed, TAP},
         lyrics_view::keep_cover,
+        menu_sheet::goes_down,
         page_change::part,
     },
 };
@@ -37,6 +42,8 @@ const SHORTEST: Duration = Duration::from_millis(140);
 
 /// How far up it has to be pulled to go on opening.
 const FAR_ENOUGH: f32 = 0.35;
+/// How far down, to go on closing.
+const FAR_DOWN: f32 = 0.2;
 
 /// Side of the small cover above the lyrics.
 pub(super) const SMALL_COVER: f32 = 56.;
@@ -148,9 +155,15 @@ impl Slide {
 /// What a tap on part of the small player does.
 type Tap = fn(&mut MusicPlayer, &mut Context<MusicPlayer>);
 
-/// A finger on the small player.
+/// A finger on the small player, or one that pulls the full-screen one down.
 pub(crate) struct Pull {
     start: Point<Pixels>,
+    /// Where it is now.
+    at: Point<Pixels>,
+    /// How far up the player was at the start: 0 or 1.
+    from: f32,
+    /// It would scroll something, if that could be scrolled.
+    panning: bool,
     /// Upwards.
     speed: FingerSpeed,
     tapping: bool,
@@ -331,6 +344,9 @@ impl MusicPlayer {
         }
         self.full_view.pull = Some(Pull {
             start: at,
+            at,
+            from: 0.,
+            panning: false,
             speed: FingerSpeed::new(-f32::from(at.y), Instant::now()),
             tapping: true,
             tap,
@@ -344,6 +360,84 @@ impl MusicPlayer {
         self.full_view.slide = Some(Slide::held_at(0.));
     }
 
+    /// A finger on the full-screen player goes down, which takes the player along.
+    fn hold_open_player(&mut self, at: Point<Pixels>, panning: bool, cx: &mut Context<Self>) {
+        self.full_view.slide = Some(Slide::held_at(1.));
+        self.full_view.pull = Some(Pull {
+            start: at,
+            at,
+            from: 1.,
+            panning,
+            speed: FingerSpeed::new(-f32::from(at.y), Instant::now()),
+            tapping: false,
+            tap: None,
+        });
+        cx.notify();
+    }
+
+    /// The finger on the large cover goes down rather than sideways.
+    pub(super) fn pull_down_by_cover(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.let_go_of_cover();
+        self.hold_open_player(at, false, cx);
+        self.dragging = Some(SliderKind::Player);
+    }
+
+    /// Whether a finger put down here can pull the full-screen player down. On the
+    /// lyrics, it scrolls those.
+    fn can_pull_down(&self, at: Point<Pixels>) -> bool {
+        let view = &self.full_view;
+        let on_lyrics = view.lyrics
+            && self.lyrics().is_some()
+            && self.lyrics_smooth.handle.bounds().contains(&at);
+        self.compact_layout()
+            && view.open
+            && view.slide.is_none()
+            && view.turn.is_none()
+            && self.dragging.is_none()
+            && self.context_menu.is_none()
+            && self.menu_sheet.is_none()
+            && !self.show_settings
+            && !self.dialog_open()
+            && !on_lyrics
+    }
+
+    /// A finger moves over the window. Returns whether that pulls the full-screen
+    /// player down, and so does nothing else.
+    pub(super) fn pan_player(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) -> bool {
+        if ev.source != ScrollSource::Touch {
+            return false;
+        }
+        if ev.touch_phase == TouchPhase::Started {
+            self.full_view.may_pull_down = self.can_pull_down(ev.position);
+        }
+        let by = ev.delta.pixel_delta(px(20.));
+        let pulling = self.full_view.pull.as_ref().is_some_and(|p| p.panning);
+        if !pulling {
+            if !self.full_view.may_pull_down {
+                return false;
+            }
+            let lifted = matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+            if lifted || by.y <= px(0.) {
+                // It may not have moved yet.
+                self.full_view.may_pull_down = !lifted && by.x == px(0.) && by.y == px(0.);
+                return false;
+            }
+            self.full_view.may_pull_down = false;
+            self.hold_open_player(ev.position, true, cx);
+        }
+        match ev.touch_phase {
+            TouchPhase::Started | TouchPhase::Moved => {
+                if let Some(mut at) = self.full_view.pull.as_ref().map(|pull| pull.at) {
+                    at.y += by.y;
+                    self.pull_player(at, cx);
+                }
+            }
+            TouchPhase::Ended => self.drop_player(cx),
+            TouchPhase::Cancelled => self.stop_pulling(cx),
+        }
+        true
+    }
+
     pub(crate) fn pull_player(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         // Something else may have closed it.
         let Some(mut pull) = self.full_view.pull.take() else {
@@ -355,10 +449,12 @@ impl MusicPlayer {
         if !pull.tapping && up > 0. && !self.full_view.shown() {
             self.hold_player(cx);
         }
+        pull.at = at;
+        let from = pull.from;
         self.full_view.pull = Some(pull);
         let height = f32::from(self.slide_height()).max(1.);
         if let Some(slide) = self.full_view.slide.as_mut().filter(|slide| slide.held) {
-            slide.from = (up / height).clamp(0., 1.);
+            slide.from = (from + up / height).clamp(0., 1.);
             cx.notify();
         }
     }
@@ -373,25 +469,36 @@ impl MusicPlayer {
             return;
         }
         let speed = pull.speed.at_release(Instant::now());
-        self.let_go_of_held(pull.tapping, speed, cx);
+        self.let_go_of_held(&pull, speed, cx);
     }
 
-    /// Stop pulling up the player, which goes back down.
+    /// Stop moving the player, which goes back to where it was.
     pub(crate) fn let_go_of_player(&mut self, cx: &mut Context<Self>) {
         if self.dragging == Some(SliderKind::Player) {
             self.dragging = None;
-            self.full_view.pull = None;
-            self.let_go_of_held(false, -FLICK, cx);
+            self.stop_pulling(cx);
         }
     }
 
-    fn let_go_of_held(&mut self, tapped: bool, speed: f32, cx: &mut Context<Self>) {
+    fn stop_pulling(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut pull) = self.full_view.pull.take() {
+            pull.tapping = false;
+            let back = if pull.from > 0. { FLICK } else { -FLICK };
+            self.let_go_of_held(&pull, back, cx);
+        }
+    }
+
+    fn let_go_of_held(&mut self, pull: &Pull, speed: f32, cx: &mut Context<Self>) {
         let Some(held) = self.full_view.slide.take_if(|slide| slide.held) else {
             return;
         };
         let height = f32::from(self.slide_height()).max(1.);
-        let opens = tapped || goes_up(held.from, held.from * height, speed);
-        let next = if tapped {
+        let opens = if pull.from > 0. {
+            !goes_down(height * (1. - held.from), height * FAR_DOWN, -speed)
+        } else {
+            pull.tapping || goes_up(held.from, held.from * height, speed)
+        };
+        let next = if pull.tapping {
             Some(Slide::new(true, held.from))
         } else {
             // It's down already if it never moved. The next touch can be there right

@@ -318,8 +318,10 @@ pub(crate) struct FullView {
     pub(crate) window_is_full: bool,
     /// On its way up or down, on a phone.
     pub(crate) slide: Option<Slide>,
-    /// The finger that's pulling it up.
+    /// The finger that's pulling it up or down.
     pub(crate) pull: Option<Pull>,
+    /// One was put down where it could do so, but didn't move yet.
+    pub(crate) may_pull_down: bool,
     /// On a phone, it shows the lyrics instead of the large cover.
     pub(crate) lyrics: bool,
     /// The song whose lyrics it's to show as soon as it has some.

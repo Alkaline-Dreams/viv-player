@@ -74,13 +74,13 @@ pub(crate) struct MenuSheet {
     pull: Option<Pull>,
 }
 
-/// Whether one that's let go of this far down, and moving down this quickly,
-/// closes.
-fn goes_down(down: f32, height: f32, speed: f32) -> bool {
+/// Whether something that's let go of this far down, and moving down this quickly,
+/// closes. At rest, it does from `far_enough` on.
+pub(super) fn goes_down(down: f32, far_enough: f32, speed: f32) -> bool {
     if speed.abs() >= FLICK && down >= FLICK_AT_LEAST {
         speed > 0.
     } else {
-        down >= height * FAR_ENOUGH
+        down >= far_enough
     }
 }
 
@@ -138,7 +138,7 @@ impl MenuSheet {
             return Some(false);
         }
         let speed = pull.speed.at_release(now);
-        let closes = phase == TouchPhase::Ended && goes_down(pull.down, height, speed);
+        let closes = phase == TouchPhase::Ended && goes_down(pull.down, height * FAR_ENOUGH, speed);
         self.slide = Some(held.let_go(!closes, -speed / height, now));
         self.closing = closes;
         self.pull = None;
@@ -440,12 +440,12 @@ mod tests {
 
     #[test]
     fn it_closes_when_pulled_far_or_quickly() {
-        assert!(goes_down(200., 500., 0.));
-        assert!(!goes_down(100., 500., 0.));
-        assert!(goes_down(60., 500., 900.));
+        assert!(goes_down(200., 150., 0.));
+        assert!(!goes_down(100., 150., 0.));
+        assert!(goes_down(60., 150., 900.));
         // Flicked back up, however far down it was.
-        assert!(!goes_down(300., 500., -900.));
-        assert!(!goes_down(5., 500., 900.));
+        assert!(!goes_down(300., 150., -900.));
+        assert!(!goes_down(5., 150., 900.));
     }
 
     #[test]
