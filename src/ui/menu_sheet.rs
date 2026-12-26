@@ -42,9 +42,10 @@ enum Subject {
         artist: SharedString,
         thumb: Option<Arc<Image>>,
     },
-    Album {
+    /// An album or artist.
+    Songs {
         title: SharedString,
-        artist: SharedString,
+        line: SharedString,
         thumb: Option<Arc<Image>>,
     },
     Playlist {
@@ -103,7 +104,7 @@ impl MenuSheet {
     pub(super) fn song(&self) -> Option<&PathBuf> {
         match self.subject.as_ref()? {
             Subject::Song { path, .. } => Some(path),
-            Subject::Album { .. } | Subject::Playlist { .. } => None,
+            Subject::Songs { .. } | Subject::Playlist { .. } => None,
         }
     }
 
@@ -151,10 +152,18 @@ impl MusicPlayer {
             ContextTarget::Selected => return None,
             ContextTarget::Album(key) => {
                 let album = self.view_cache.album(key)?;
-                return Some(Subject::Album {
+                return Some(Subject::Songs {
                     title: album.title.clone(),
-                    artist: album.artist.clone(),
+                    line: album.artist.clone(),
                     thumb: album.thumb.clone(),
+                });
+            }
+            ContextTarget::Artist(key) => {
+                let artist = self.view_cache.artist(key)?;
+                return Some(Subject::Songs {
+                    title: artist.name.clone(),
+                    line: format_count(artist.track_indices.len(), "song").into(),
+                    thumb: self.artist_picture(artist),
                 });
             }
             ContextTarget::SidebarPlaylist(ix) => {
@@ -359,9 +368,9 @@ fn subject_row(subject: &Subject) -> Div {
             thumb,
             ..
         }
-        | Subject::Album {
+        | Subject::Songs {
             title,
-            artist,
+            line: artist,
             thumb,
         } => (
             thumbnail(thumb.clone(), PICTURE),

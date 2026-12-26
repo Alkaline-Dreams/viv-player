@@ -163,6 +163,7 @@ impl Render for MusicPlayer {
         self.sync_selection();
         self.leave_lyrics_page();
         self.step_dialogs(window);
+        self.step_cover_viewer(window);
         self.step_page_change(window);
         self.step_full_view(window);
         self.step_tints(window, cx);
@@ -240,6 +241,7 @@ impl Render for MusicPlayer {
                 if !this.show_settings
                     && this.tag_editor.is_none()
                     && this.crop_editor.is_none()
+                    && this.cover_viewer.is_none()
                     && this.lyrics_matches.is_none()
                     && this.active_input.is_none()
                 {
@@ -263,6 +265,10 @@ impl Render for MusicPlayer {
                 }
                 if this.lyrics_matches.is_some() {
                     this.close_lyrics_matches(cx);
+                    return;
+                }
+                if this.cover_viewer.is_some() {
+                    this.close_cover_viewer(cx);
                     return;
                 }
                 if this.crop_editor.is_some() {
@@ -303,6 +309,7 @@ impl Render for MusicPlayer {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 if this.tag_editor.is_none()
                     && this.crop_editor.is_none()
+                    && this.cover_viewer.is_none()
                     && this.lyrics_matches.is_none()
                 {
                     this.toggle_settings(cx);
@@ -695,6 +702,7 @@ impl MusicPlayer {
                                 this.seek_preview = None;
                                 this.let_go_of_cover();
                                 this.let_go_of_player(cx);
+                                this.let_go_of_viewer();
                                 this.end_drag(cx);
                             }
                         })

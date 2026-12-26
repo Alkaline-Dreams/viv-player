@@ -234,6 +234,7 @@ impl MusicPlayer {
                 }
             }
             Some(SliderKind::CropMove | SliderKind::CropZoom) => self.drag_crop(position, cx),
+            Some(SliderKind::Viewer) => self.drag_viewer(position, cx),
             Some(SliderKind::Scrollbar(target)) => {
                 let handle = self.scroll_handle_for(target);
                 if let Some(geom) = self.scrollbar_geom(target) {
@@ -402,6 +403,7 @@ impl MusicPlayer {
         match self.dragging.take() {
             Some(SliderKind::Cover) => self.drop_cover(cx),
             Some(SliderKind::Player) => self.drop_player(cx),
+            Some(SliderKind::Viewer) => self.drop_viewer(cx),
             _ => {}
         }
         cx.notify();

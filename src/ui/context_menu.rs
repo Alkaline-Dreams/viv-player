@@ -17,6 +17,7 @@ use crate::{
     settings::palette,
     theme::{CORNER, MUTED, PANEL, TRACK_BG, scaled},
     ui::{
+        crop_editor::PictureOf,
         icons::{Icon, icon},
         menu_sheet::MenuSheet,
         widgets::menu_row_el,
@@ -121,6 +122,11 @@ impl MusicPlayer {
             return Some(self.float_menu(body, position, cx));
         }
 
+        if let ContextTarget::Artist(key) = &target {
+            let body = self.render_artist_menu(key, cx);
+            return Some(self.float_menu(body, position, cx));
+        }
+
         let (path, queue_ix, playlist_row) = match &target {
             ContextTarget::Queue(id) => {
                 match self.tracks.iter().position(|t| t.id == *id) {
@@ -136,6 +142,7 @@ impl MusicPlayer {
             ContextTarget::Playing(path) => (path.clone(), None, None),
             ContextTarget::Selected
             | ContextTarget::Album(_)
+            | ContextTarget::Artist(_)
             | ContextTarget::SidebarPlaylist(_) => unreachable!(),
         };
         let lib = self
@@ -401,6 +408,48 @@ impl MusicPlayer {
             )
             .child(separator());
         self.add_playlist_rows(body, &paths, None, cx)
+    }
+
+    fn render_artist_menu(&self, key: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let sheet = self.menu_sheet.is_some();
+        let songs = self.view_cache.songs_of_artist_arc(key);
+        let (to_play, to_shuffle, to_queue) = (songs.clone(), songs.clone(), songs);
+        let picture_of = PictureOf::Artist(key.to_string());
+        menu_box(sheet)
+            .child(
+                menu_row(sheet, "artist-menu-play", "Play", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.play_library_list(&to_play, 0, cx);
+                    },
+                )),
+            )
+            .child(
+                menu_row(sheet, "artist-menu-shuffle", "Shuffle", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.shuffle_library_list(&to_shuffle, cx);
+                    },
+                )),
+            )
+            .child(
+                menu_row(sheet, "artist-menu-queue", "Add to queue", false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.enqueue_library_indices(&to_queue, cx);
+                    },
+                )),
+            )
+            .child(separator())
+            .child(
+                menu_row(sheet, "artist-menu-picture", "Change picture", false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.edit_picture(picture_of.clone(), cx);
+                        cx.notify();
+                    }),
+                ),
+            )
     }
 
     /// The menu for several selected songs.

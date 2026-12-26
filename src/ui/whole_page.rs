@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Side of the cover at the top of such a page.
-pub(super) const PAGE_COVER: f32 = 148.;
+pub(super) const PAGE_COVER: f32 = 204.;
 
 /// How far the page is scrolled when its large title starts to go under the bar
 /// above it, and how much further until it's gone.

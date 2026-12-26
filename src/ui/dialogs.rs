@@ -13,13 +13,15 @@ use crate::{
     app::{MusicPlayer, state::InfoModalState},
     theme::{BG, TEXT, scaled, with_alpha},
     ui::{
-        crop_editor::CropEditor, lyrics_editor::LyricsEditor, lyrics_matches::LyricsMatches,
-        page_change::part, tag_editor::TagEditor,
+        cover_viewer::CoverViewer, crop_editor::CropEditor, lyrics_editor::LyricsEditor,
+        lyrics_matches::LyricsMatches, page_change::part, tag_editor::TagEditor,
     },
 };
 
 /// How dark the window gets behind a dialog.
 const DIM: f32 = 0.55;
+/// And behind an enlarged cover.
+const COVER_DIM: f32 = 0.9;
 const DIMMING: Duration = Duration::from_millis(180);
 /// How far below its place a dialog starts, and how long it takes to get there
 /// and to fade in.
@@ -42,9 +44,10 @@ pub(crate) enum Dialog {
     LyricsMatches,
     Settings,
     Credits,
+    Cover,
 }
 
-const ALL: [Dialog; 7] = [
+const ALL: [Dialog; 8] = [
     Dialog::TrackInfo,
     Dialog::TagEditor,
     Dialog::Crop,
@@ -52,6 +55,7 @@ const ALL: [Dialog; 7] = [
     Dialog::LyricsMatches,
     Dialog::Settings,
     Dialog::Credits,
+    Dialog::Cover,
 ];
 
 /// What a dialog shows, or none if it isn't open.
@@ -63,6 +67,7 @@ enum Shown {
     LyricsMatches(Option<LyricsMatches>),
     Settings(bool),
     Credits(bool),
+    Cover(Option<CoverViewer>),
 }
 
 /// How a dialog looks at some point.
@@ -298,6 +303,7 @@ impl MusicPlayer {
             Dialog::LyricsMatches => self.lyrics_matches.as_ref().map(|_| true),
             Dialog::Settings => self.show_settings.then_some(true),
             Dialog::Credits => self.show_credits.then_some(true),
+            Dialog::Cover => self.cover_viewer.as_ref().map(|viewer| !viewer.loading()),
         }
     }
 
@@ -314,6 +320,7 @@ impl MusicPlayer {
             Dialog::LyricsMatches => Shown::LyricsMatches(None),
             Dialog::Settings => Shown::Settings(false),
             Dialog::Credits => Shown::Credits(false),
+            Dialog::Cover => Shown::Cover(None),
         };
         self.swap_shown(&mut shown);
         self.dialogs.motion.leave(dialog, shown, Instant::now());
@@ -330,6 +337,7 @@ impl MusicPlayer {
             Shown::LyricsMatches(shown) => mem::swap(&mut self.lyrics_matches, shown),
             Shown::Settings(shown) => mem::swap(&mut self.show_settings, shown),
             Shown::Credits(shown) => mem::swap(&mut self.show_credits, shown),
+            Shown::Cover(shown) => mem::swap(&mut self.cover_viewer, shown),
         }
     }
 
@@ -390,6 +398,7 @@ impl MusicPlayer {
             Dialog::LyricsMatches => self.render_lyrics_matches(cx),
             Dialog::Settings => self.render_settings(cx),
             Dialog::Credits => self.render_credits(cx),
+            Dialog::Cover => self.render_cover_viewer(window, cx),
         }
     }
 
@@ -407,13 +416,18 @@ impl MusicPlayer {
             .top(px(self.whole_pixels(look.down)))
             .when(look.visible < 1., |d| d.opacity(look.visible));
         let insets = self.window_insets;
+        let dim = if dialog == Dialog::Cover {
+            COVER_DIM
+        } else {
+            DIM
+        };
         deferred(
             backdrop
                 .pt(insets.top)
                 .pr(insets.right)
                 .pb(insets.bottom)
                 .pl(insets.left)
-                .bg(with_alpha(0x000000, DIM * look.dim))
+                .bg(with_alpha(0x000000, dim * look.dim))
                 .child(card)
                 .children(self.leaving_cover()),
         )

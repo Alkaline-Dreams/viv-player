@@ -42,7 +42,7 @@ pub(crate) fn with_gradient(tile: Div, gradient: PlaylistGradient) -> Div {
 
 /// Which of a playlist's two or more covers go in its four corners: the top
 /// left and right, then the bottom ones.
-fn grid_cells(thumbs: &[Arc<gpui::Image>]) -> [&Arc<gpui::Image>; 4] {
+pub(super) fn grid_cells(thumbs: &[Arc<gpui::Image>]) -> [&Arc<gpui::Image>; 4] {
     match thumbs.len() {
         2 => [0, 1, 1, 0],
         3 => [0, 1, 2, 0],

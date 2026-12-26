@@ -92,6 +92,8 @@ pub(crate) enum SliderKind {
     /// Moving the image in the crop window.
     CropMove,
     CropZoom,
+    /// Moving around the enlarged cover.
+    Viewer,
     /// Dragging the sidebar's right edge.
     Sidebar,
     /// Sliding a song table sideways by its header.
@@ -155,6 +157,8 @@ pub(crate) enum ContextTarget {
     /// All of the selected songs.
     Selected,
     Album(AlbumKey),
+    /// By [`library::artist_key_for`].
+    Artist(String),
     SidebarPlaylist(usize),
 }
 
@@ -279,6 +283,10 @@ impl ViewCache {
 
     pub(crate) fn album(&self, key: &AlbumKey) -> Option<&library::AlbumSummary> {
         self.all_albums.iter().find(|album| album.key == *key)
+    }
+
+    pub(crate) fn artist(&self, key: &str) -> Option<&library::ArtistSummary> {
+        self.all_artists.iter().find(|artist| artist.key == key)
     }
 
     pub(crate) fn visible_albums(&self) -> &[library::AlbumSummary] {

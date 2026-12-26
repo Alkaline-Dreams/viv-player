@@ -747,16 +747,80 @@ pub struct CropSource {
 
 /// Blocking: load an image file for the crop window.
 pub fn load_crop_source(path: &Path) -> Option<CropSource> {
+    let image = decode_upright(&std::fs::read(path).ok()?)?;
+    let size = (image.width(), image.height());
+    let full = image.to_rgba8();
+    Some(CropSource {
+        size,
+        full,
+        previews: previews_of(image)?,
+    })
+}
+
+/// Where to find all of a cover.
+pub enum CoverSource {
+    /// In a song, or in its folder.
+    Song(PathBuf),
+    Chosen(CustomCover),
+    /// The covers of four songs: the top left and right, then the bottom ones.
+    Collage(Vec<PathBuf>),
+}
+
+/// A cover as sharp as it comes.
+pub struct WholeCover {
+    pub size: (u32, u32),
+    /// See [`CropSource::previews`].
+    pub previews: Vec<(u32, Arc<Image>)>,
+}
+
+/// Blocking: load a cover to look at closely.
+pub fn load_whole_cover(source: &CoverSource) -> Option<WholeCover> {
+    let image = match source {
+        CoverSource::Song(path) => cover_of_song(path)?,
+        CoverSource::Chosen(cover) => {
+            let image = decode_upright(&std::fs::read(&cover.path).ok()?)?;
+            let square = crop_square(&image, cover.crop)?;
+            if cover.filter == ImageFilter::Nearest {
+                let pixels = scale_cover(&square, LARGE_COVER_PX, cover.filter);
+                let size = (pixels.width(), pixels.height());
+                let previews = vec![(size.0, encode_png(&pixels.into_rgba8())?)];
+                return Some(WholeCover { size, previews });
+            }
+            square
+        }
+        CoverSource::Collage(songs) => {
+            const SIDE: u32 = 1024;
+            let mut collage = RgbaImage::new(SIDE * 2, SIDE * 2);
+            for (at, song) in (0..4).zip(songs) {
+                let square = crop_square(&cover_of_song(song)?, None)?;
+                let square = scale::smooth(&square, SIDE, SIDE).into_rgba8();
+                let (x, y) = (at % 2 * SIDE, at / 2 * SIDE);
+                image::imageops::replace(&mut collage, &square, x.into(), y.into());
+            }
+            collage.into()
+        }
+    };
+    Some(WholeCover {
+        size: (image.width(), image.height()),
+        previews: previews_of(image)?,
+    })
+}
+
+fn cover_of_song(path: &Path) -> Option<DynamicImage> {
+    let tagged = read_tags(path);
+    let own = tagged.as_ref().and_then(best_picture);
+    own.and_then(|picture| decode_upright(picture.data()))
+        .or_else(|| decode_upright(&std::fs::read(folder_cover_path(path)?).ok()?))
+}
+
+fn previews_of(mut image: DynamicImage) -> Option<Vec<(u32, Arc<Image>)>> {
     const LARGEST: u32 = 2048;
     const SMALLEST: u32 = 512;
     const ENLARGED: u32 = 1024;
-    let mut image = decode_upright(&std::fs::read(path).ok()?)?;
-    let size = (image.width(), image.height());
-    if size.0 == 0 || size.1 == 0 {
+    let mut longest = image.width().max(image.height());
+    if image.width().min(image.height()) == 0 {
         return None;
     }
-    let full = image.to_rgba8();
-    let mut longest = size.0.max(size.1);
     let mut previews = Vec::new();
     if longest > LARGEST {
         longest = LARGEST;
@@ -769,11 +833,7 @@ pub fn load_crop_source(path: &Path) -> Option<CropSource> {
         previews.push((longest, encode_image(&image, 92)?));
         longest /= 2;
         if longest < SMALLEST {
-            return Some(CropSource {
-                size,
-                full,
-                previews,
-            });
+            return Some(previews);
         }
         image = scale::smooth_within(&image, longest);
     }
@@ -1103,6 +1163,42 @@ mod tests {
         assert!(is_blue(&cropped, 256) && is_small_animated_gif(&cropped.bytes));
         assert!(is_blue(&pixels, 270) && is_small_animated_gif(&pixels.bytes));
         assert_eq!(whole.bytes, bytes);
+    }
+
+    #[test]
+    fn whole_covers_are_found_wherever_they_are() {
+        let dir = std::env::temp_dir().join(format!("viv_whole_test_{}", std::process::id()));
+        let song = |name: &str, color: [u8; 4], width: u32| {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let cover = RgbaImage::from_pixel(width, 60, image::Rgba(color));
+            cover.save(folder.join("cover.png")).unwrap();
+            let path = folder.join("song.wav");
+            std::fs::write(&path, silent_wav()).unwrap();
+            path
+        };
+        let red = song("a", [255, 0, 0, 255], 60);
+        let blue = song("b", [0, 0, 255, 255], 90);
+        let one = load_whole_cover(&CoverSource::Song(blue.clone())).unwrap();
+        let songs = vec![red.clone(), blue.clone(), blue, red];
+        let four = load_whole_cover(&CoverSource::Collage(songs)).unwrap();
+        let pixels = load_whole_cover(&CoverSource::Chosen(CustomCover {
+            path: dir.join("b").join("cover.png"),
+            crop: None,
+            filter: ImageFilter::Nearest,
+        }));
+        std::fs::remove_dir_all(&dir).ok();
+
+        // All of it, not just a square.
+        assert_eq!(one.size, (90, 60));
+        assert_eq!(one.previews[0].0, 1024);
+        assert_eq!(four.size, (2048, 2048));
+        let drawn = image::load_from_memory(&four.previews[0].1.bytes).unwrap();
+        let drawn = drawn.to_rgb8();
+        let is_red = |x, y| drawn.get_pixel(x, y).0[0] > 200;
+        assert!(is_red(500, 500) && is_red(1500, 1500));
+        assert!(!is_red(1500, 500) && !is_red(500, 1500));
+        assert_eq!(pixels.unwrap().size, (1020, 1020));
     }
 
     #[test]

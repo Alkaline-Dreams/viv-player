@@ -8,6 +8,7 @@ mod controls;
 pub mod cover_shadow;
 mod cover_slide;
 pub(crate) mod cover_swipe;
+pub mod cover_viewer;
 pub mod credits;
 pub mod crop_editor;
 pub mod decoded_images;

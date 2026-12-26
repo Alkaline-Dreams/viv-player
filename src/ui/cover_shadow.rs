@@ -9,13 +9,13 @@ use image::{DynamicImage, GrayImage, Luma, Rgba, RgbaImage, imageops};
 
 use crate::{
     theme::{CORNER, with_alpha},
-    ui::{
-        albums::ALBUM_HERO_ART,
-        decoded_images::{Outline, outline_shadow},
-    },
+    ui::decoded_images::{Outline, outline_shadow},
 };
 
-/// One of the shadows behind a cover, for one of [`ALBUM_HERO_ART`] pixels.
+/// Side of a cover that the shadows are made for.
+const FULL_SIZE: f32 = 176.;
+
+/// One of the shadows behind a cover, for one of [`FULL_SIZE`] pixels.
 struct Layer {
     down: f32,
     blur: f32,
@@ -38,7 +38,7 @@ const TIGHT: Layer = Layer {
 /// How large the shadow of a cover of `side` pixels is, next to the above.
 fn lift(side: f32) -> f32 {
     // Small covers aren't as far off the page.
-    (side / ALBUM_HERO_ART).clamp(0.4, 1.4)
+    (side / FULL_SIZE).clamp(0.4, 1.4)
 }
 
 /// Behind something solid, the size of a cover of `side` pixels.

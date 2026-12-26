@@ -26,9 +26,10 @@ use crate::{
         scaled, with_alpha,
     },
     ui::{
-        albums::edit_badge,
+        albums::{more_button, with_menu},
         color_picker::{self, ColorPickerTarget},
         controls::{close_btn, pill},
+        cover_viewer::CoverOf,
         crop_editor::PictureOf,
         icons::{Icon, icon},
         playlist_cover::{playlist_cover_shadow, render_playlist_cover_box, with_gradient},
@@ -40,7 +41,7 @@ use crate::{
 };
 
 /// Playlist page cover art (square, logical px).
-pub(super) const PLAYLIST_HERO_ART: f32 = 216.;
+pub(super) const PLAYLIST_HERO_ART: f32 = 272.;
 /// The most icons side by side in the cover picker: half of them, so they
 /// make two even rows.
 const ICONS_PER_ROW: f32 = PlaylistIcon::ALL.len().div_ceil(2) as f32;
@@ -246,7 +247,6 @@ impl MusicPlayer {
         });
         let cover_tile = div()
             .id("pl-hero-icon-tile")
-            .group("pl-cover")
             .relative()
             .flex_none()
             .rounded(px(CORNER))
@@ -257,7 +257,7 @@ impl MusicPlayer {
                     .border_color(Hsla::from(rgb(p.accent)))
             })
             .on_click(
-                cx.listener(move |this, _, _, cx| this.toggle_playlist_icon_picker(pl_ix, cx)),
+                cx.listener(move |this, _, _, cx| this.view_cover(&CoverOf::Playlist(pl_ix), cx)),
             )
             .child(
                 div()
@@ -274,9 +274,10 @@ impl MusicPlayer {
                         grid_thumbs,
                         custom_img,
                         cover_px,
-                    ))
-                    .child(edit_badge("pl-cover", picking_cover, compact)),
+                    )),
             );
+        let menu = ContextTarget::SidebarPlaylist(pl_ix);
+        let cover_tile = with_menu(cover_tile, menu.clone(), cx);
 
         let cover_picker_panel =
             picking_cover.then(|| self.render_cover_picker(pl_ix, playlist, cx));
@@ -362,14 +363,10 @@ impl MusicPlayer {
                                 None => {
                                     div()
                                         .id("pl-title")
-                                        .group("pl-title")
                                         .when(!compact, |d| d.self_start().ml(px(-10.)))
                                         .max_w_full()
                                         .px(px(8.))
                                         .py_0p5()
-                                        .flex()
-                                        .items_center()
-                                        .map(|d| if compact { d.gap_2() } else { d.gap_3() })
                                         .rounded(px(CORNER))
                                         .border_2()
                                         .border_color(gpui::transparent_black())
@@ -389,17 +386,6 @@ impl MusicPlayer {
                                                 .font_weight(gpui::FontWeight::BOLD)
                                                 .child(title_str),
                                         )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .opacity(if compact { 0.6 } else { 0. })
-                                                .group_hover("pl-title", |s| s.opacity(1.))
-                                                .child(icon(
-                                                    Icon::Edit,
-                                                    if compact { 16. } else { 20. },
-                                                    MUTED,
-                                                )),
-                                        )
                                         .tooltip(|_, cx| {
                                             cx.new(|_| TextTooltip("Click to rename".into())).into()
                                         })
@@ -415,15 +401,15 @@ impl MusicPlayer {
                                     .text_color(with_alpha(TEXT, 0.8))
                                     .child(meta_line),
                             )
-                            .when(row_count > 0, |d| {
-                                d.child(
-                                    div()
-                                        .pt_3()
-                                        .flex()
-                                        .flex_wrap()
-                                        .when(compact, gpui::Styled::justify_center)
-                                        .gap_2()
-                                        .child(
+                            .child(
+                                div()
+                                    .pt_3()
+                                    .flex()
+                                    .flex_wrap()
+                                    .when(compact, gpui::Styled::justify_center)
+                                    .gap_2()
+                                    .when(row_count > 0, |d| {
+                                        d.child(
                                             action_btn("pl-play", Some(Icon::Play), "Play", true)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.play_open_playlist(pl_ix, false, cx);
@@ -441,9 +427,10 @@ impl MusicPlayer {
                                                     this.play_open_playlist(pl_ix, true, cx);
                                                 }),
                                             ),
-                                        ),
-                                )
-                            }),
+                                        )
+                                    })
+                                    .child(more_button(menu, cx)),
+                            ),
                     ),
             )
             .children(cover_picker_panel)

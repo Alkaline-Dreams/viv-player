@@ -250,6 +250,7 @@ impl MusicPlayer {
             ContextTarget::Playing(_)
             | ContextTarget::Selected
             | ContextTarget::Album(_)
+            | ContextTarget::Artist(_)
             | ContextTarget::SidebarPlaylist(_) => None,
         };
         if let Some(key) = key {

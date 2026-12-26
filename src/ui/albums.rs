@@ -16,18 +16,18 @@ use crate::{
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
     theme::{
-        BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale,
-        with_alpha,
+        BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, TEXT, TRACK_BG, scaled, ui_scale, with_alpha,
     },
     ui::{
         cover_shadow::with_shadow,
+        cover_viewer::CoverOf,
         decoded_images::art_at,
         icons::{Icon, icon},
         player_bar::PLAYER_BAR_HEIGHT,
         songs::play_buttons,
         topbar::TOPBAR_HEIGHT,
         whole_page::PAGE_COVER,
-        widgets::{TextTooltip, empty_placeholder},
+        widgets::empty_placeholder,
     },
 };
 
@@ -47,7 +47,7 @@ const SONGS_ROOM: f32 = 254.;
 /// Space above and below the cover at the top of a page.
 pub(super) const HEADER_PADDING: f32 = 50.;
 /// Cover at the top of an album's page (square, logical px).
-pub(super) const ALBUM_HERO_ART: f32 = 176.;
+pub(super) const ALBUM_HERO_ART: f32 = 236.;
 /// Smallest the cover at the top of a page gets: as tall as what's beside it.
 const MIN_HEADER_COVER: f32 = 104.;
 
@@ -81,30 +81,6 @@ pub(super) fn cover_tile(thumb: Option<Arc<gpui::Image>>, size: f32, missing: Ic
             .justify_center()
             .child(icon(missing, (size * 0.28).round(), DIM)),
     }
-}
-
-/// The pencil on a picture that can be changed, which shows while the mouse is
-/// over `group`. While the picture is being changed it's a cross, and stays.
-pub(super) fn edit_badge(group: &'static str, open: bool, always_show: bool) -> Div {
-    div()
-        .absolute()
-        .bottom(px(scaled(10.)))
-        .right(px(scaled(10.)))
-        .size(px(scaled(40.)))
-        .rounded(px(CORNER))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgb(PANEL))
-        .opacity(if open {
-            1.
-        } else if always_show {
-            0.85
-        } else {
-            0.
-        })
-        .group_hover(group, |s| s.opacity(1.))
-        .child(icon(if open { Icon::Close } else { Icon::Edit }, 18., TEXT))
 }
 
 /// Top of an album's or artist's page: cover, title, facts and buttons.
@@ -221,26 +197,40 @@ pub(super) fn playable_cover(
     tile.child(play)
 }
 
-/// Right-clicking an album anywhere opens its menu.
-pub(super) fn with_album_menu(
+/// Right-clicking this opens the menu of `target`.
+pub(super) fn with_menu(
     card: Stateful<Div>,
-    key: &AlbumKey,
+    target: ContextTarget,
     cx: &mut Context<MusicPlayer>,
 ) -> Stateful<Div> {
-    let key = key.clone();
     card.on_mouse_down(
         MouseButton::Right,
         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
-            this.open_context_menu(ContextTarget::Album(key.clone()), ev.position, cx);
+            this.open_context_menu(target.clone(), ev.position, cx);
         }),
     )
 }
 
-/// The dots beside the buttons on an album's page.
-fn more_button(key: AlbumKey, cx: &mut Context<MusicPlayer>) -> Stateful<Div> {
+/// Clicking the cover at the top of a page enlarges it, and right-clicking it opens
+/// the menu of `target`.
+pub(super) fn page_cover(
+    tile: Div,
+    of: CoverOf,
+    target: ContextTarget,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let tile = tile
+        .id("page-cover")
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| this.view_cover(&of, cx)));
+    with_menu(tile, target, cx)
+}
+
+/// The dots beside the buttons at the top of a page.
+pub(super) fn more_button(target: ContextTarget, cx: &mut Context<MusicPlayer>) -> Stateful<Div> {
     div()
-        .id("album-more")
+        .id("page-more")
         .size(px(scaled(36.)))
         .flex_none()
         .rounded(px(CORNER))
@@ -255,7 +245,7 @@ fn more_button(key: AlbumKey, cx: &mut Context<MusicPlayer>) -> Stateful<Div> {
             MouseButton::Left,
             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_context_menu(ContextTarget::Album(key.clone()), ev.position, cx);
+                this.open_context_menu(target.clone(), ev.position, cx);
             }),
         )
 }
@@ -306,7 +296,7 @@ fn render_album_card(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }));
-    with_album_menu(card, &album.key, cx)
+    with_menu(card, ContextTarget::Album(album.key.clone()), cx)
 }
 
 impl MusicPlayer {
@@ -430,35 +420,16 @@ impl MusicPlayer {
                     .child(details.join(", ")),
             );
 
-        let buttons = play_buttons(album.track_indices, cx).child(more_button(key.clone(), cx));
+        let target = ContextTarget::Album(key.clone());
+        let buttons = play_buttons(album.track_indices, cx).child(more_button(target.clone(), cx));
 
-        // Like a playlist's: point at the cover to change it.
         let side = scaled(if compact {
             PAGE_COVER
         } else {
             self.header_cover(ALBUM_HERO_ART, 0.)
         });
-        let tile = cover_tile(album.thumb.clone(), side, Icon::Disc)
-            .id("album-cover-edit")
-            .group("album-cover")
-            .cursor_pointer()
-            .tooltip(|_, cx| cx.new(|_| TextTooltip("Change cover".into())).into())
-            .on_click(cx.listener(move |this, _, _, cx| this.open_album_cover_editor(&key, cx)))
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(scaled(8.)))
-                    .right(px(scaled(8.)))
-                    .size(px(scaled(36.)))
-                    .rounded(px(CORNER))
-                    .bg(rgb(PANEL))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(if compact { 0.85 } else { 0. })
-                    .group_hover("album-cover", |s| s.opacity(1.))
-                    .child(icon(Icon::Edit, scaled(17.), TEXT)),
-            );
+        let tile = cover_tile(album.thumb.clone(), side, Icon::Disc);
+        let tile = page_cover(tile, CoverOf::Album(key), target, cx);
         let cover = with_shadow(tile, album.thumb.as_ref(), side);
 
         let songs = Arc::from(filtered);

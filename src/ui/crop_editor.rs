@@ -350,7 +350,7 @@ impl MusicPlayer {
         let (shown_w, shown_h) = (part.width * scale, part.height * scale);
         let picture = match ed.filter {
             ImageFilter::Smooth => {
-                preview_for(&ed.source, shown_w.max(shown_h), window, cx).map(|preview| {
+                preview_for(&ed.source.previews, shown_w.max(shown_h), window, cx).map(|preview| {
                     large_art(preview)
                         .absolute()
                         .left(px(stage_w / 2. - part.middle.0 * scale))
@@ -580,21 +580,20 @@ impl MusicPlayer {
 /// decoded, the largest smaller one that is. Those are kept ready, so there's
 /// always something to show after zooming out; larger ones aren't, as they take
 /// the most memory.
-fn preview_for(
-    source: &CropSource,
+pub(super) fn preview_for(
+    previews: &[(u32, Arc<gpui::Image>)],
     shown_px: f32,
     window: &mut Window,
     cx: &mut Context<MusicPlayer>,
 ) -> Option<Arc<gpui::Image>> {
     let wanted = shown_px * window.scale_factor();
     // Largest first.
-    let sharp = source
-        .previews
+    let sharp = previews
         .iter()
         .rposition(|(longest, _)| *longest as f32 >= wanted)
         .unwrap_or(0);
     let mut best = None;
-    for (_, image) in &source.previews[sharp..] {
+    for (_, image) in &previews[sharp..] {
         if prepare_large_art(image, window, cx) && best.is_none() {
             best = Some(image.clone());
         }

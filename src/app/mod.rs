@@ -70,6 +70,7 @@ use crate::{
     ui::{
         color_picker::ColorPickerState,
         cover_swipe::{Beside, CoverSwipe},
+        cover_viewer::CoverViewer,
         crop_editor::CropEditor,
         decoded_images::{self, DecodedImages, header_size},
         player_slide::{CoverPlaces, Pull, Slide},
@@ -201,6 +202,7 @@ pub(crate) struct MusicPlayer {
     /// Images chosen for playlists and artists, loaded and cropped.
     pub(crate) custom_covers: HashMap<CustomCover, Arc<gpui::Image>>,
     pub(crate) crop_editor: Option<CropEditor>,
+    pub(crate) cover_viewer: Option<CoverViewer>,
     /// Where on the scrollbar thumb the pointer grabbed it (px from its top).
     pub(crate) scrollbar_grab: f32,
     /// Size of the window's usable safe content area, as of the last frame.
@@ -537,6 +539,7 @@ impl MusicPlayer {
             picking_playlist_icon: None,
             custom_covers: HashMap::new(),
             crop_editor: None,
+            cover_viewer: None,
             scrollbar_grab: 0.,
             window_width: 0.,
             window_height: 0.,

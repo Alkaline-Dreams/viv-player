@@ -10,18 +10,18 @@ use gpui::{
 use crate::{
     app::{
         MusicPlayer,
-        state::{NavView, ScrollTarget},
+        state::{ContextTarget, NavView, ScrollTarget},
     },
     format::{format_count, format_duration_long},
     library::{self, AlbumSummary, ArtistSummary},
     theme::{CORNER, LINE_ALPHA, MUTED, TEXT, row_hover, scaled, with_alpha},
     ui::{
         albums::{
-            card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
-            with_album_menu,
+            card_min_width, cover_tile, grid_columns, more_button, page_cover, page_header,
+            playable_cover, with_menu,
         },
         cover_shadow::with_shadow,
-        crop_editor::PictureOf,
+        cover_viewer::CoverOf,
         icons::Icon,
         songs::{SongTable, play_buttons},
         widgets::{action_btn, empty_placeholder},
@@ -82,7 +82,7 @@ fn render_artist(
 }
 
 /// The picture on an artist's page.
-const PICTURE: f32 = 184.;
+const PICTURE: f32 = 240.;
 /// How tall the row of albums under it is.
 const ALBUMS_HEIGHT: f32 = 233.;
 /// The same with small covers, for a window too short for the large ones.
@@ -141,7 +141,7 @@ fn render_small_artist_album(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }));
-    with_album_menu(card, &album.key, cx)
+    with_menu(card, ContextTarget::Album(album.key.clone()), cx)
 }
 
 /// One of the albums on an artist's page. The title gets two lines, so that
@@ -191,7 +191,7 @@ fn render_artist_album(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
         }));
-    with_album_menu(card, &album.key, cx)
+    with_menu(card, ContextTarget::Album(album.key.clone()), cx)
 }
 
 impl MusicPlayer {
@@ -260,7 +260,7 @@ impl MusicPlayer {
         let below = if show_albums { ALBUMS_HEIGHT } else { 0. };
         if self.compact_layout() {
             return ArtistHeader {
-                picture: 132.,
+                picture: 184.,
                 small_albums: show_albums,
             };
         }
@@ -338,6 +338,8 @@ impl MusicPlayer {
                 ),
             )
         });
+        let target = ContextTarget::Artist(key.clone());
+        let buttons = buttons.child(more_button(target.clone(), cx));
 
         let compact = self.compact_layout();
         let show_albums = show_albums && !artist_albums.is_empty();
@@ -345,14 +347,8 @@ impl MusicPlayer {
         let small_albums = header.small_albums;
         let picture = self.artist_picture(&artist);
         let side = scaled(header.picture);
-        let tile = cover_tile(picture.clone(), side, Icon::Users)
-            .id("artist-picture")
-            .group("artist-picture")
-            .cursor_pointer()
-            .child(edit_badge("artist-picture", false, compact))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.edit_picture(PictureOf::Artist(key.clone()), cx);
-            }));
+        let tile = cover_tile(picture.clone(), side, Icon::Users);
+        let tile = page_cover(tile, CoverOf::Artist(key), target, cx);
         let picture = with_shadow(tile, picture.as_ref(), side);
 
         // One row, side to side, so the songs keep the room below.

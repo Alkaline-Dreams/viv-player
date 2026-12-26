@@ -176,6 +176,7 @@ impl MusicPlayer {
         self.info_modal.is_some()
             || self.tag_editor.is_some()
             || self.crop_editor.is_some()
+            || self.cover_viewer.is_some()
             || self.lyrics_editor.is_some()
             || self.lyrics_matches.is_some()
     }
