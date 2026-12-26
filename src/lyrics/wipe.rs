@@ -2,11 +2,11 @@
 //! for as long as the line does: every frame of the wipe is a few new numbers for
 //! the shaders in wipe.hlsl, and nothing is laid out or painted again.
 
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use gpui::{Hsla, Rgba, ShaderText, ShaderTextProgram};
 
 use super::sweep::Sweep;
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use super::sweep::{Path, RISE, SINK};
 
 /// wipe.hlsl, compiled along with the app by build.rs (Windows D3D11).
@@ -16,8 +16,16 @@ const PROGRAM: ShaderTextProgram = ShaderTextProgram {
     pixel: include_bytes!(concat!(env!("OUT_DIR"), "/wipe_pixel.cso")),
 };
 
-/// What the shaders are told for each frame. Matches `Params` in wipe.hlsl.
-#[cfg(windows)]
+/// The same for wgpu.
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
+const PROGRAM: ShaderTextProgram = ShaderTextProgram {
+    vertex: include_bytes!("wipe.wgsl"),
+    pixel: &[],
+};
+
+/// What the shaders are told for each frame. Matches `Params` in wipe.hlsl
+/// and wipe.wgsl.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct Params {
@@ -33,7 +41,7 @@ struct Params {
     unused: [f32; 3],
 }
 
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Params {
     fn as_bytes(&self) -> &[u8] {
         // Shaders take whole rows of four numbers, so there are no gaps.
@@ -44,14 +52,14 @@ impl Params {
 }
 
 /// A line that has been painted, and can be moved through its wipe.
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub struct Swept {
     text: ShaderText,
     path: Path,
     params: Params,
 }
 
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Swept {
     /// `lift` is how high letters go, in pixels on screen, of which there are
     /// `scale` for each that the text is laid out in.
@@ -109,11 +117,11 @@ impl Swept {
     }
 }
 
-/// Elsewhere the line is painted again for every frame: see `paint_swept`.
-#[cfg(not(windows))]
+/// There, the line is painted again for every frame: see `paint_swept`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct Swept;
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Swept {
     pub fn move_to(&self, _: &Sweep) {}
 }

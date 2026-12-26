@@ -21,7 +21,7 @@ use gpui::{
     App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, TextStyle, Window,
     WrappedLine, point, px, size,
 };
-#[cfg(windows)]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use gpui::{ShaderTextRun, WrapBoundary};
 
 pub use super::wipe::Swept;
@@ -403,7 +403,7 @@ pub fn paint_faded(
 
 /// The parts of a row from `start` to `end` along the text that are each lit
 /// evenly, and how much, with the soft edge going from `from` to `to`.
-#[cfg(any(test, not(windows)))]
+#[cfg(any(test, target_os = "macos", target_os = "ios"))]
 fn strips((start, end): (f32, f32), (from, to): (f32, f32)) -> Vec<(f32, f32, f32)> {
     const STEPS: usize = 8;
     let step = (to - from) / STEPS as f32;
@@ -436,9 +436,13 @@ pub fn paint_swept(
     fade: EdgeFade,
     bounds: Bounds<Pixels>,
     window: &mut Window,
-    #[cfg_attr(windows, allow(unused_variables))] cx: &mut App,
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "ios")),
+        allow(unused_variables)
+    )]
+    cx: &mut App,
 ) -> Option<Swept> {
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         // The letters stay still here.
         let _ = raise;
@@ -485,7 +489,7 @@ pub fn paint_swept(
         }
         None
     }
-    #[cfg(windows)]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
         let line_height = style.line_height_in_pixels(window.rem_size());
         let line = shape(text, style, lit, bounds.size.width, window)?;

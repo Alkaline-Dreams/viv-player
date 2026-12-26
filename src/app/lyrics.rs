@@ -734,13 +734,16 @@ impl MusicPlayer {
     /// The line being sung is drawn over the window, apart from the others. Not
     /// while something could be in front of it, or while the lyrics come and go.
     pub(crate) fn wipe_floats(&self) -> bool {
-        #[cfg(not(windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             return false;
         }
-        #[cfg(windows)]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         {
-            !self.page_covered()
+            // A phone's player fades between its cover and the lyrics.
+            let settled = self.full_view.turn.is_none() && self.full_view.pull.is_none();
+            settled
+                && !self.page_covered()
                 && !self.lyrics_sync_open
                 && self.lyrics_swap.is_none()
                 && self.lyrics_entered.is_none()
