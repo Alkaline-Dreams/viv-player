@@ -2,8 +2,8 @@
 //! background drawn at the screen's own resolution.
 
 use gpui::{
-    AnyElement, App, Context, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Stateful,
-    Window, div, prelude::*, px, relative, rems, rgb,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, MouseButton, MouseDownEvent, SharedString,
+    Stateful, Window, div, prelude::*, px, relative, rems, rgb,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
         icons::{Icon, icon_tinted},
         lyrics_view::{NAME_LINE_HEIGHT, STACK_NAMES_AT, cover_square, stretched_cover},
         player_slide::{SMALL_COVER, drawn_side, note_place},
-        scrolling_title::two_row_title,
+        scrolling_title::{NameLook, one_row_name, two_row_title},
         widgets::{SLIDER_HEIGHT, TextTooltip, repeat_look, touch_grip},
     },
 };
@@ -34,6 +34,11 @@ impl MusicPlayer {
                 .size_full()
                 .child(self.lyrics_bg.place(true))
                 .child(view);
+        }
+        if self.sideways_phone() {
+            return div()
+                .size_full()
+                .child(self.render_sideways_full_view(window, cx));
         }
         let pointer = self.buttons_opacity();
         let insets = self.window_insets;
@@ -78,13 +83,269 @@ impl MusicPlayer {
             })
     }
 
+    /// What can be done with the playing song, at the top right on a phone.
+    fn compact_full_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let buttons = div().flex_none().flex().items_center().gap_0p5();
+        let Some(current) = self.current_track() else {
+            return buttons;
+        };
+        let path = current.path.clone();
+        let (heart, color) = if self.library_store.favorites.contains(&path) {
+            (Icon::HeartFilled, rgb(palette().accent).into())
+        } else {
+            (Icon::Heart, with_alpha(TEXT, 0.85))
+        };
+        buttons
+            .child(
+                glass_button("full-fav", heart, 38., color)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx))),
+            )
+            .child(
+                glass_button("full-background", Icon::Waves, 38., with_alpha(TEXT, 0.85))
+                    .on_click(cx.listener(|this, _, _, cx| this.next_background(cx))),
+            )
+            .child(
+                glass_button("full-more", Icon::More, 38., with_alpha(TEXT, 0.85))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_context_menu(
+                                ContextTarget::Playing(path.clone()),
+                                ev.position,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_click(|_, _, cx| cx.stop_propagation()),
+            )
+    }
+
+    /// The full-screen player on a phone held sideways: the cover over the names,
+    /// and the lyrics beside it. The menu and the player are in front of those, at
+    /// the top and the bottom. They go away by themselves or with a tap on nothing
+    /// in particular, and come back with another.
+    fn render_sideways_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        // As much on both sides as the camera needs on its own, so that it's all
+        // in the middle.
+        let insets = self.window_insets;
+        let margin = f32::from(insets.left.max(insets.right)) + SIDEWAYS_MARGIN;
+        let whole_width = self.window_width + f32::from(insets.left + insets.right);
+        let page = div()
+            .size_full()
+            .pt(insets.top + px(SIDEWAYS_EDGE))
+            .pb(insets.bottom + px(SIDEWAYS_EDGE))
+            .px(px(margin))
+            .flex()
+            .gap(px(SIDEWAYS_GAP));
+        let view = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .id("sideways-player")
+            .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                this.tap_sideways(ev.position(), None, cx);
+            }))
+            .child(self.lyrics_bg.place(true));
+        // The menu or the player. They can't be pressed once they're almost gone.
+        let in_front = |id: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .absolute()
+                .left_0()
+                .w_full()
+                .occlude()
+                .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                    if !this.full_view.menu_seen {
+                        cx.stop_propagation();
+                    }
+                }))
+        };
+        let back = glass_button(
+            "leave-full-view",
+            Icon::ChevronLeft,
+            40.,
+            with_alpha(TEXT, 0.95),
+        )
+        // Its arrow lines up with the seek bar.
+        .ml(px(-16.))
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.leave_full_view(cx);
+        }));
+        let (Some(current), Some(shown)) = (self.current_track(), &self.shown_song) else {
+            let nothing = self.current_track().is_none().then_some("Nothing playing");
+            return view.child(
+                page.child(back).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(with_alpha(TEXT, 0.85))
+                        .children(nothing),
+                ),
+            );
+        };
+
+        let track = &shown.track;
+        let lyrics = self
+            .meta
+            .as_ref()
+            .filter(|_| track.id == current.id)
+            .and_then(|meta| meta.lyrics.as_ref());
+        // As upright, the last song still shows until the next one is there.
+        let waiting = track.id != current.id || self.meta.is_none();
+        let has_lyrics = lyrics.is_some() || waiting && shown.has_lyrics;
+
+        let max_side = LARGE_COVER_PX as f32 / window.scale_factor();
+        let rem = f32::from(window.rem_size());
+        let names_h = (SIDEWAYS_NAMES * rem).ceil();
+        let height = self.window_height - 2. * SIDEWAYS_EDGE;
+        let width = whole_width - 2. * margin;
+        let side = (height - names_h)
+            .min(width * SIDEWAYS_COVER)
+            .min(max_side)
+            .floor();
+        let beside = (width - side - SIDEWAYS_GAP).max(240.);
+        // The menu is a bit above the cover, and the seek bar lines up with where
+        // that ends.
+        let over = (height - side - names_h) / 2.;
+        let menu_top = over.floor() - SIDEWAYS_MENU_ABOVE;
+        let top = (over + SIDEWAYS_DOWN.min(over)).floor();
+        let bottom = top + side;
+        let player_top = bottom - (SLIDER_HEIGHT + seek_bar_size(beside)) / 2.;
+
+        let cover = div()
+            .id("full-cover")
+            .relative()
+            .flex_none()
+            .size(px(side))
+            .child(note_place(&self.full_view.cover_places, |places| {
+                &places.large
+            }))
+            // It changes along with the song, but stays where it is.
+            .child(cover_square(shown, side));
+        let names = div()
+            .flex_none()
+            .w_full()
+            .h(px(names_h))
+            .flex()
+            .flex_col()
+            .pt_2()
+            .text_center()
+            .child(two_row_title(
+                &track.title,
+                NameLook::title(1.125 * rem, NAME_LINE_HEIGHT),
+                side,
+                &self.title_scroll,
+                window,
+            ))
+            .children(track.artist.as_ref().map(|artist| {
+                let look = NameLook::detail(0.875 * rem, NAME_LINE_HEIGHT, 0.8);
+                one_row_name(artist, look, side, &self.artist_scroll, window)
+            }));
+
+        // How much there is of the menu and the player. The lyrics make room for
+        // them as they slide in.
+        let seen = self.buttons_opacity();
+        let there = seen * seen * (3. - 2. * seen);
+        let away = (1. - there) * SIDEWAYS_SLIDE;
+        // While they can't be seen, they can't be pressed either.
+        let menu = (seen > 0.).then(|| {
+            let label = if self.finding_asked_lyrics() {
+                Some("Looking for lyrics…".into())
+            } else {
+                track.album.clone()
+            };
+            let bright = with_alpha(TEXT, 0.85);
+            in_front("sideways-menu", cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.hide_menu(cx);
+                }))
+                .top(px(menu_top - away))
+                .h(px(SIDEWAYS_MENU))
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .opacity(there)
+                .child(back)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(with_alpha(TEXT, 0.72))
+                        .children(label),
+                )
+                .child(
+                    div()
+                        .id("sideways-menu-buttons")
+                        .flex_none()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .mr(px(-11.))
+                        // To look for them. If there are any, they show.
+                        .when(!has_lyrics, |d| {
+                            d.child(
+                                glass_button("full-open-lyrics", Icon::Lyrics, 38., bright)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.ask_for_lyrics(cx)),
+                                    ),
+                            )
+                        })
+                        .child(
+                            glass_button("full-open-queue", Icon::Queue, 38., bright).on_click(
+                                cx.listener(|this, _, _, cx| this.navigate(NavView::Queue, cx)),
+                            ),
+                        )
+                        .child(self.compact_full_buttons(cx)),
+                )
+        });
+        let player = (seen > 0.).then(|| {
+            in_front("sideways-controls", cx)
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .top(px(player_top + away))
+                .opacity(there)
+                .child(self.render_full_player(beside, cx))
+        });
+        let covered = (
+            (menu_top + SIDEWAYS_MENU) * there,
+            (height - player_top) * there,
+        );
+        let lines = lyrics.map(|loaded| self.render_lyric_lines(loaded, 0.82, covered, cx));
+
+        view.child(
+            page.child(
+                div()
+                    .w(px(side))
+                    .flex_none()
+                    .h_full()
+                    .pt(px(top))
+                    .child(cover)
+                    .child(names),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    // The lines have a margin of their own.
+                    .child(div().h_full().mx(rems(-1.25)).children(lines))
+                    .children(player)
+                    .children(menu),
+            ),
+        )
+    }
     /// The full-screen player on a phone, without its background.
     pub(super) fn render_compact_full_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let insets = self.window_insets;
-        let p = palette();
         let current = self.current_track();
-        let is_fav = current.is_some_and(|t| self.library_store.favorites.contains(&t.path));
-        let more_path = current.map(|t| t.path.clone());
         let header_label: SharedString = current
             .and_then(|t| t.album.clone())
             .filter(|a| !a.is_empty())
@@ -119,49 +380,7 @@ impl MusicPlayer {
                     .text_color(with_alpha(TEXT, 0.72))
                     .child(header_label),
             )
-            .child(div().flex_none().flex().items_center().gap_0p5().when(
-                current.is_some(),
-                |d| {
-                    d.child(
-                        glass_button(
-                            "full-fav",
-                            if is_fav {
-                                Icon::HeartFilled
-                            } else {
-                                Icon::Heart
-                            },
-                            38.,
-                            if is_fav {
-                                rgb(p.accent).into()
-                            } else {
-                                with_alpha(TEXT, 0.85)
-                            },
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite_current(cx))),
-                    )
-                    .child(
-                        glass_button("full-background", Icon::Waves, 38., with_alpha(TEXT, 0.85))
-                            .on_click(cx.listener(|this, _, _, cx| this.next_background(cx))),
-                    )
-                    .when_some(more_path, |d, path| {
-                        d.child(
-                            glass_button("full-more", Icon::More, 38., with_alpha(TEXT, 0.85))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.open_context_menu(
-                                            ContextTarget::Playing(path.clone()),
-                                            ev.position,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                                .on_click(|_, _, cx| cx.stop_propagation()),
-                        )
-                    })
-                },
-            ));
+            .child(self.compact_full_buttons(cx));
 
         let body: AnyElement = match (current, &self.shown_song) {
             (None, _) => div()
@@ -359,15 +578,17 @@ impl MusicPlayer {
                         .justify_end()
                         .gap_0p5()
                         .opacity((1. - turned / 0.4).max(0.))
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .line_clamp(2)
-                                .text_color(with_alpha(TEXT, 1.))
-                                .child(track.title.clone()),
-                        )
-                        .children(track.artist.clone().map(|a| line(a, 0.85).text_sm()))
+                        .child(two_row_title(
+                            &track.title,
+                            NameLook::title(1.25 * rem, 1.618),
+                            width,
+                            &self.title_scroll,
+                            window,
+                        ))
+                        .children(track.artist.as_ref().map(|artist| {
+                            let look = NameLook::detail(0.875 * rem, 1.618, 0.85);
+                            one_row_name(artist, look, width, &self.artist_scroll, window)
+                        }))
                         .children(track.album.clone().map(|a| line(a, 0.65).text_xs())),
                 )
         });
@@ -418,7 +639,10 @@ impl MusicPlayer {
                         // They have a margin of their own.
                         .mx(rems(-1.25))
                         .opacity(visible)
-                        .children(lyrics.map(|loaded| self.render_lyric_lines(loaded, 0.82, cx))),
+                        .children(
+                            lyrics
+                                .map(|loaded| self.render_lyric_lines(loaded, 0.82, (0., 0.), cx)),
+                        ),
                 )
         });
         let moving = turning.then(|| {
@@ -474,7 +698,7 @@ impl MusicPlayer {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(lyrics.map(|loaded| self.render_lyric_lines(loaded, zoom, cx)));
+            .children(lyrics.map(|loaded| self.render_lyric_lines(loaded, zoom, (0., 0.), cx)));
 
         let page = div()
             .relative()
@@ -550,7 +774,7 @@ impl MusicPlayer {
         // Grows with the cover.
         let size = |v: f32| player_size(v, width);
         let (seek_bar, left_time, right_time) =
-            self.render_seek_bar(size(6.), with_alpha(0xffffff, 0.25), cx);
+            self.render_seek_bar(seek_bar_size(width), with_alpha(0xffffff, 0.25), cx);
         let accent = palette().accent;
         let mode = |id, glyph, on: bool| {
             let color = if on {
@@ -569,6 +793,12 @@ impl MusicPlayer {
             (Icon::Play, "Play (Space)")
         };
         let (repeat_icon, repeat_tip) = repeat_look(self.repeat);
+        // Between the times instead of under them, where there's little height.
+        let raised = if self.sideways_phone() {
+            times_size(width) * NAME_LINE_HEIGHT
+        } else {
+            0.
+        };
 
         div()
             .flex_none()
@@ -595,6 +825,7 @@ impl MusicPlayer {
             )
             .child(
                 div()
+                    .mt(px(-raised))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -652,7 +883,7 @@ impl MusicPlayer {
             .flex_col()
             .child(two_row_title(
                 &track.title,
-                title_size,
+                NameLook::title(title_size, NAME_LINE_HEIGHT),
                 width,
                 &self.title_scroll,
                 window,
@@ -667,6 +898,23 @@ const PLAY_BUTTON: f32 = 84.;
 /// Heights on a phone.
 const COMPACT_TOP_BAR: f32 = 52.;
 const COMPACT_PILL: f32 = 36.;
+/// The same held sideways: around everything, and between the cover and the rest.
+const SIDEWAYS_EDGE: f32 = 16.;
+const SIDEWAYS_MARGIN: f32 = 24.;
+const SIDEWAYS_GAP: f32 = 32.;
+const SIDEWAYS_MENU: f32 = 40.;
+/// How far its buttons reach above their icons.
+const SIDEWAYS_MENU_ABOVE: f32 = 11.;
+/// How far below the middle the cover and its names are. With a title of one line,
+/// it looks like there's the same space above and below them.
+const SIDEWAYS_DOWN: f32 = 12.;
+/// How far the menu and the player slide as they come and go.
+const SIDEWAYS_SLIDE: f32 = 14.;
+/// The most of the width that the cover gets.
+const SIDEWAYS_COVER: f32 = 0.32;
+/// Room for two lines of title and the artist, in rems: their text sizes at their
+/// line height, and a gap above.
+const SIDEWAYS_NAMES: f32 = (2. * 1.125 + 0.875) * NAME_LINE_HEIGHT + 0.5;
 /// Room for two lines of title, the artist and the album, in rems: their text
 /// sizes at the usual line height, and the gaps between them.
 const COMPACT_NAMES: f32 = (2. * 1.25 + 0.875 + 0.75) * 1.618 + 2. * 0.125;
@@ -674,6 +922,11 @@ const COMPACT_NAMES: f32 = (2. * 1.25 + 0.875 + 0.75) * 1.618 + 2. * 0.125;
 /// `v` scaled to a full-screen player `width` wide.
 fn player_size(v: f32, width: f32) -> f32 {
     (v * (width / 560.).clamp(0.7, 1.4)).round()
+}
+
+/// How thick the seek bar is.
+fn seek_bar_size(width: f32) -> f32 {
+    player_size(6., width)
 }
 
 /// Text size of the times under the seek bar.

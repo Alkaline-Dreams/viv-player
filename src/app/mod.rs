@@ -285,6 +285,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) wipe_layer: Option<gpui::WeakEntity<crate::ui::lyrics_wipe::WipeLayer>>,
     /// The part of a long title that scrolls in the full-screen view.
     pub(crate) title_scroll: crate::ui::scrolling_title::SharedTitle,
+    /// The same for the artist, on a phone.
+    pub(crate) artist_scroll: crate::ui::scrolling_title::SharedTitle,
     /// Track id currently being opened off-thread for gapless pre-queueing.
     pub(crate) gapless_preparing: Option<u64>,
     /// Available audio output device names, refreshed when opening Settings.
@@ -337,6 +339,16 @@ pub(crate) struct FullView {
     /// The covers on their way sideways, on a phone.
     pub(crate) swipe: Option<CoverSwipe>,
     pub(crate) beside: Vec<Beside>,
+    /// Held sideways, whether its menu was there when a finger last came down.
+    pub(crate) menu_seen: bool,
+    /// When it last started to come back.
+    pub(crate) menu_woke: Option<Instant>,
+    /// A tap while it was hidden, on the right half or the left one, and what it
+    /// does if there isn't another.
+    pub(crate) tapped: Option<(bool, gpui::Task<()>)>,
+    /// Whether Android was told to leave it the whole screen.
+    #[cfg(target_os = "android")]
+    pub(crate) has_screen: bool,
     /// The playing song is the previous one, rather than a next one.
     pub(crate) went_back: bool,
 }
@@ -601,6 +613,7 @@ impl MusicPlayer {
             wiped_line: Default::default(),
             wipe_layer: None,
             title_scroll: Default::default(),
+            artist_scroll: Default::default(),
             gapless_preparing: None,
             output_devices: Vec::new(),
             default_music_folder: None,

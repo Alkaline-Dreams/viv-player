@@ -2,7 +2,7 @@
 
 pub(crate) mod files;
 
-use ::jni::{jni_sig, jni_str, objects::JValue};
+use ::jni::{jni_sig, jni_str, objects::JValue, strings::JNIStr};
 use gpui::{App, Application};
 use gpui_mobile::{
     StatusBarContentStyle, SystemChromeStyle,
@@ -60,21 +60,34 @@ fn android_main(app: android_activity::AndroidApp) {
 /// A short vibration, unless the user turned those off. The stronger one is for
 /// something that was picked up.
 pub(crate) fn feel(strong: bool) {
-    let felt = in_java(|env| {
-        let class = jni::find_app_class(env, "systems.alkaline.vivplayer.Touch")?;
-        let activity = jni::activity(env)?;
-        env.call_static_method(
-            &class,
-            jni_str!("feel"),
-            jni_sig!("(Landroid/app/Activity;Z)V"),
-            &[JValue::Object(&activity), JValue::Bool(strong)],
-        )
-        .map(|_| ())
-        .map_err(text)
-    });
+    let felt = tell_activity("systems.alkaline.vivplayer.Touch", jni_str!("feel"), strong);
     if let Err(err) = felt {
         log::warn!("Couldn't vibrate: {err}");
     }
+}
+
+/// Have the whole screen, without Android's bars, and keep it on. Or not anymore.
+pub(crate) fn take_screen(whole: bool) {
+    let taken = tell_activity("systems.alkaline.vivplayer.Screen", jni_str!("take"), whole);
+    if let Err(err) = taken {
+        log::warn!("Couldn't change the system bars: {err}");
+    }
+}
+
+/// Call one of our own methods that takes the activity and a yes or no.
+fn tell_activity(class: &str, method: &JNIStr, yes: bool) -> Result<(), String> {
+    in_java(|env| {
+        let class = jni::find_app_class(env, class)?;
+        let activity = jni::activity(env)?;
+        env.call_static_method(
+            &class,
+            method,
+            jni_sig!("(Landroid/app/Activity;Z)V"),
+            &[JValue::Object(&activity), JValue::Bool(yes)],
+        )
+        .map(|_| ())
+        .map_err(text)
+    })
 }
 
 /// Nothing else can be asked of Java while an exception waits, so none is left

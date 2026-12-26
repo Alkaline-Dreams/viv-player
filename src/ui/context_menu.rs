@@ -620,6 +620,8 @@ impl MusicPlayer {
             d.child(menu_label(sheet, "Add to playlist")).child(
                 div()
                     .id("menu-playlists-scroll")
+                    // In a short window, the whole menu scrolls.
+                    .flex_none()
                     .when(!sheet, |d| d.max_h(px(scaled(184.))).overflow_y_scroll())
                     .flex()
                     .flex_col()
@@ -653,7 +655,8 @@ impl MusicPlayer {
             return self.place_menu_sheet(sheet, body, cx);
         }
         let max_h = (self.window_height - 24.).max(200.);
-        let max_w = (self.window_width - 24.).max(200.);
+        // The name of a playlist can be long.
+        let max_w = (self.window_width - 24.).clamp(200., scaled(400.));
         let body = body
             .max_h(px(max_h))
             .max_w(px(max_w))

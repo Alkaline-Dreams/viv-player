@@ -30,11 +30,16 @@ pub(crate) fn shift(d: Duration, ms: i32) -> Duration {
     }
 }
 
+const BUTTONS_STAY: Duration = Duration::from_millis(2500);
+/// How long they take to come back on a phone held sideways.
+const BUTTONS_COME: Duration = Duration::from_millis(220);
+/// The longest that the second of two taps can take.
+const DOUBLE_TAP: Duration = Duration::from_millis(280);
+
 /// They stay for a while after the pointer moves, then fade out.
 fn button_opacity(still_for: Duration) -> f32 {
-    const STAY: f32 = 2.5;
     const FADE: f32 = 0.4;
-    (1. - (still_for.as_secs_f32() - STAY) / FADE).clamp(0., 1.)
+    (1. - (still_for.as_secs_f32() - BUTTONS_STAY.as_secs_f32()) / FADE).clamp(0., 1.)
 }
 
 /// How looking for a song's lyrics online went.
@@ -192,7 +197,7 @@ impl MusicPlayer {
         cx.notify();
         let song = self.current_track().filter(|track| track.id == asked);
         let song = song.map(|track| track.path.clone());
-        let (Some(path), true) = (song, self.full_view.open && self.compact_layout()) else {
+        let (Some(path), true) = (song, self.full_view.open && self.phone_player()) else {
             self.full_view.lyrics_asked = None;
             return;
         };
@@ -211,7 +216,9 @@ impl MusicPlayer {
             }
         }
         self.full_view.lyrics_asked = None;
-        if self.lyrics().is_some() {
+        if self.lyrics().is_some() && self.sideways_phone() {
+            // They're there already.
+        } else if self.lyrics().is_some() {
             // From the cover, even if the song before was on its lyrics.
             self.full_view.lyrics &= self.full_view.turn.is_some();
             self.turn_to_lyrics(true, cx);
@@ -522,14 +529,103 @@ impl MusicPlayer {
         }
     }
 
+    /// A finger touched the screen or moves on it. Held sideways, that keeps the
+    /// full-screen player's menu and buttons there, but doesn't bring them back.
+    pub(crate) fn note_touch(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.full_view.menu_seen && self.full_view.open && self.sideways_phone() {
+            self.show_menu(at, cx);
+        }
+    }
+
+    fn show_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let (seen, now) = (self.buttons_opacity(), Instant::now());
+        self.pointer = Some((at, now));
+        if seen < 1. {
+            // From however much there still is of it.
+            self.full_view.menu_woke = now.checked_sub(BUTTONS_COME.mul_f32(seen));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn hide_menu(&mut self, cx: &mut Context<Self>) {
+        // As if it had been there for long enough, so it fades out.
+        self.pointer = Instant::now()
+            .checked_sub(BUTTONS_STAY)
+            .map(|then| (Point::default(), then));
+        cx.notify();
+    }
+
+    /// A tap on the sideways full-screen player that no button is for. On a lyric,
+    /// it goes to its `time`. Elsewhere, it shows the menu or hides it. While that's
+    /// hidden, two in a row on one half of the screen skip to the next song or go
+    /// back to the last one.
+    pub(crate) fn tap_sideways(
+        &mut self,
+        at: Point<Pixels>,
+        time: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.full_view.menu_seen {
+            match time {
+                Some(time) => self.seek_to_lyric(time, cx),
+                None => self.hide_menu(cx),
+            }
+            return;
+        }
+        let insets = self.window_insets;
+        let whole_width = gpui::px(self.window_width) + insets.left + insets.right;
+        let right = at.x > whole_width / 2.;
+        // This also keeps the first one from doing anything by itself.
+        let first = self.full_view.tapped.take();
+        if first.is_some_and(|(side, _)| side == right) {
+            if right {
+                self.next(cx);
+            } else {
+                self.play_previous(cx);
+            }
+            return;
+        }
+        let song = self.current_track().map(|track| track.id);
+        let alone = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOUBLE_TAP).await;
+            this.update(cx, |this, cx| {
+                this.full_view.tapped = None;
+                if !this.full_view.open || !this.sideways_phone() {
+                    return;
+                }
+                match time {
+                    None => this.show_menu(at, cx),
+                    Some(time) if this.current_track().map(|track| track.id) == song => {
+                        this.seek_to_lyric(time, cx);
+                    }
+                    Some(_) => {}
+                }
+            })
+            .ok();
+        });
+        self.full_view.tapped = Some((right, alone));
+    }
     /// How visible the buttons over the lyrics are, from 0 to 1. On the page
     /// those are the ones for the lyrics, and in full screen the way out.
     pub(crate) fn buttons_opacity(&self) -> f32 {
         match self.pointer {
-            // There's no pointer to bring them back.
-            _ if cfg!(target_os = "android") => 1.,
+            // There's no pointer to bring them back. Only that one player needs
+            // the space.
+            _ if cfg!(target_os = "android") && !(self.full_view.open && self.sideways_phone()) => {
+                1.
+            }
             _ if self.dragging.is_some() || self.lyrics_sync_open => 1.,
-            Some((_, moved)) => button_opacity(moved.elapsed()),
+            _ if cfg!(target_os = "android")
+                && (self.context_menu.is_some() || self.finding_asked_lyrics()) =>
+            {
+                1.
+            }
+            Some((_, moved)) => {
+                let came = self.full_view.menu_woke.map_or(1., |since| {
+                    since.elapsed().as_secs_f32() / BUTTONS_COME.as_secs_f32()
+                });
+                button_opacity(moved.elapsed()).min(came)
+            }
             None => 0.,
         }
     }
@@ -763,7 +859,10 @@ impl MusicPlayer {
                 }
                 let now = Instant::now();
                 let wipe = this.wipe_moving();
-                let title = this.title_scroll.borrow_mut().due(now, this.is_playing());
+                // Both, as one that isn't needed stays at rest.
+                let title = [&this.title_scroll, &this.artist_scroll]
+                    .map(|row| row.borrow_mut().due(now, this.is_playing()))
+                    .contains(&true);
                 let text = wipe || title;
                 let text_due = text && this.wipe_pacer.due(now);
                 // Unless it's the quicker one, the background waits for the
@@ -786,7 +885,9 @@ impl MusicPlayer {
                 }
                 if text_due {
                     this.wipe_pacer.drew(now, Some(WIPE_INTERVAL));
-                    this.title_scroll.borrow_mut().step(now);
+                    for row in [&this.title_scroll, &this.artist_scroll] {
+                        row.borrow_mut().step(now);
+                    }
                     if wipe && !this.step_wipe() {
                         redraw(this.wipe_layer.as_ref(), cx);
                     } else {

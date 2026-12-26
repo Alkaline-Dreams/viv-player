@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use gpui::WindowBounds;
 use gpui::{
     Background, BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, ExternalPaths, Hsla,
-    LongPressEvent, MouseButton, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels,
-    ScrollEvent, TouchDragEvent, TouchPhase, Window, canvas, div, linear_color_stop,
+    LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit,
+    Pixels, ScrollEvent, TouchDragEvent, TouchPhase, Window, canvas, div, linear_color_stop,
     linear_gradient, prelude::*, px, relative, rgb,
 };
 
@@ -169,6 +169,8 @@ impl Render for MusicPlayer {
         self.step_cover_viewer(window);
         self.step_page_change(window);
         self.step_full_view(window);
+        #[cfg(target_os = "android")]
+        self.take_whole_screen();
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_cover_swipe(window, cx);
@@ -182,9 +184,9 @@ impl Render for MusicPlayer {
         *self.playing_bars.borrow_mut() = Default::default();
         // And the lyrics where the one being sung is.
         *self.wiped_line.borrow_mut() = None;
-        self.title_scroll
-            .borrow_mut()
-            .redrawing(self.full_view.open);
+        for row in [&self.title_scroll, &self.artist_scroll] {
+            row.borrow_mut().redrawing(self.full_view.shown());
+        }
         if self.drag.is_some() && !cx.has_active_drag() && !self.song_touch.holding() {
             self.drag = None;
         }
@@ -656,6 +658,7 @@ impl MusicPlayer {
     fn track_drags(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let player = cx.weak_entity();
         let (touched, held, slid) = (player.clone(), player.clone(), player.clone());
+        let pressed = player.clone();
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
@@ -678,6 +681,13 @@ impl MusicPlayer {
                             }
                         })
                         .ok();
+                });
+                window.on_mouse_event(move |ev: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        pressed
+                            .update(cx, |this, cx| this.note_touch(ev.position, cx))
+                            .ok();
+                    }
                 });
                 window.on_mouse_event(move |ev: &LongPressEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
@@ -704,17 +714,23 @@ impl MusicPlayer {
                         return;
                     }
                     player
-                        .update(cx, |this, cx| match ev.phase {
-                            _ if this.dragging.is_none() => {}
-                            TouchPhase::Started => {}
-                            TouchPhase::Moved => this.update_drag(ev.position, cx),
-                            TouchPhase::Ended => this.end_drag(cx),
-                            TouchPhase::Cancelled => {
-                                this.seek_preview = None;
-                                this.let_go_of_cover();
-                                this.let_go_of_player(cx);
-                                this.let_go_of_viewer();
-                                this.end_drag(cx);
+                        .update(cx, |this, cx| {
+                            if ev.phase == TouchPhase::Started {
+                                this.full_view.menu_seen = this.buttons_opacity() > 0.5;
+                            }
+                            this.note_touch(ev.position, cx);
+                            match ev.phase {
+                                _ if this.dragging.is_none() => {}
+                                TouchPhase::Started => {}
+                                TouchPhase::Moved => this.update_drag(ev.position, cx),
+                                TouchPhase::Ended => this.end_drag(cx),
+                                TouchPhase::Cancelled => {
+                                    this.seek_preview = None;
+                                    this.let_go_of_cover();
+                                    this.let_go_of_player(cx);
+                                    this.let_go_of_viewer();
+                                    this.end_drag(cx);
+                                }
                             }
                         })
                         .ok();

@@ -1,7 +1,9 @@
 //! What only a phone has: a Back button, and access to files that the user can
 //! allow or not.
 
-use gpui::Context;
+use std::time::Instant;
+
+use gpui::{Context, Point};
 
 use crate::{
     android::files::{self, Access},
@@ -10,6 +12,23 @@ use crate::{
 };
 
 impl MusicPlayer {
+    /// Held sideways, the full-screen player has the whole screen, which stays on.
+    pub(crate) fn take_whole_screen(&mut self) {
+        let whole = self.full_view.open && self.sideways_phone();
+        if std::mem::replace(&mut self.full_view.has_screen, whole) == whole {
+            return;
+        }
+        crate::android::take_screen(whole);
+        if whole {
+            // The lyrics may have been behind the cover.
+            self.update_lyric_line();
+            self.lyrics_anim.snap_next_frame();
+            // The menu is there to begin with.
+            self.full_view.menu_woke = None;
+            self.pointer = Some((Point::default(), Instant::now()));
+        }
+    }
+
     /// The Back button, with nothing open over the page. If there's nowhere to
     /// go back to, Android leaves the app.
     pub(crate) fn press_back(&mut self, cx: &mut Context<Self>) {

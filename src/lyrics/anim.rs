@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use gpui::{ScrollHandle, point, px};
+use gpui::{Bounds, Pixels, ScrollHandle, point, px};
 
 /// How quickly highlights cross-fade (per second; ~95% after 330ms).
 const FADE_RATE: f32 = 9.0;
@@ -58,9 +58,8 @@ pub struct LyricsAnim {
 
 impl LyricsAnim {
     /// How visible line `ix` is at the current scroll position, given the
-    /// fade at the top and bottom of the view.
-    pub fn line_opacity(&self, ix: usize, fade: f32) -> f32 {
-        let view = self.scroll.bounds();
+    /// fade at the top and bottom of what's seen of the view.
+    pub fn line_opacity(&self, ix: usize, view: Bounds<Pixels>, fade: f32) -> f32 {
         let Some(line) = self.scroll.bounds_for_item(ix) else {
             return 1.; // not laid out yet
         };

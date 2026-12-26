@@ -5,26 +5,29 @@
 //! new numbers for the shaders in scrolling_title.hlsl, and nothing is laid out
 //! or painted again.
 
-#[cfg(windows)]
-use std::time::Duration;
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, FontWeight, SharedString, TextStyle, Window, div, prelude::*, px, relative,
-};
-#[cfg(windows)]
-use gpui::{Bounds, Pixels, Rgba, ShaderText, ShaderTextProgram, ShaderTextRun, TextRun, canvas};
-
-use crate::{
-    theme::{TEXT, with_alpha},
-    ui::lyrics_view::NAME_LINE_HEIGHT,
+    AnyElement, Bounds, FontWeight, Hsla, Pixels, Rgba, ShaderText, ShaderTextProgram,
+    SharedString, TextRun, TextStyle, Window, canvas, div, prelude::*, px, relative,
 };
 
+use crate::theme::{TEXT, with_alpha};
 /// scrolling_title.hlsl, compiled along with the app by build.rs (Windows D3D11).
 #[cfg(windows)]
 const PROGRAM: ShaderTextProgram = ShaderTextProgram {
     vertex: include_bytes!(concat!(env!("OUT_DIR"), "/title_vertex.cso")),
     pixel: include_bytes!(concat!(env!("OUT_DIR"), "/title_pixel.cso")),
+};
+/// The same for wgpu.
+#[cfg(not(windows))]
+const PROGRAM: ShaderTextProgram = ShaderTextProgram {
+    vertex: include_bytes!("scrolling_title.wgsl"),
+    pixel: &[],
 };
 
 /// How long it rests before each round, in seconds.
@@ -58,8 +61,7 @@ fn shift_at(seconds: f32, length: f32, speed: f32) -> f32 {
 }
 
 /// What the shaders are told for each frame. Matches `Params` in
-/// scrolling_title.hlsl.
-#[cfg(windows)]
+/// scrolling_title.hlsl and scrolling_title.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct Params {
@@ -70,7 +72,6 @@ struct Params {
     unused: [f32; 3],
 }
 
-#[cfg(windows)]
 impl Params {
     fn as_bytes(&self) -> &[u8] {
         // Shaders take whole rows of four numbers, so there are no gaps.
@@ -81,7 +82,6 @@ impl Params {
 }
 
 /// A row that has been painted, and can be scrolled. In pixels of the window.
-#[cfg(windows)]
 struct Painted {
     text: ShaderText,
     params: Params,
@@ -91,7 +91,6 @@ struct Painted {
     fade: f32,
 }
 
-#[cfg(windows)]
 impl Painted {
     fn new(color: Rgba, view: [f32; 2], length: f32, font_size: f32) -> Self {
         let params = Params {
@@ -127,15 +126,12 @@ impl Painted {
     }
 }
 
-/// The scrolling row, if there is one.
+/// A scrolling row, if there is one.
 pub(crate) struct TitleScroll {
-    #[cfg(windows)]
     text: SharedString,
     /// When it first came to rest.
-    #[cfg(windows)]
     since: Instant,
     /// Once it's painted.
-    #[cfg(windows)]
     painted: Option<Painted>,
 }
 
@@ -144,11 +140,8 @@ pub(crate) type SharedTitle = Rc<RefCell<TitleScroll>>;
 impl Default for TitleScroll {
     fn default() -> Self {
         Self {
-            #[cfg(windows)]
             text: SharedString::default(),
-            #[cfg(windows)]
             since: Instant::now(),
-            #[cfg(windows)]
             painted: None,
         }
     }
@@ -157,50 +150,38 @@ impl Default for TitleScroll {
 impl TitleScroll {
     /// The player is about to be drawn, with the title or without.
     pub(crate) fn redrawing(&mut self, shown: bool) {
-        #[cfg(windows)]
-        {
-            self.painted = None;
-            if !shown {
-                // It starts over when it's back.
-                self.text = SharedString::default();
-            }
+        self.painted = None;
+        if !shown {
+            // It starts over when it's back.
+            self.text = SharedString::default();
         }
-        #[cfg(not(windows))]
-        let _ = shown;
     }
 
     /// It doesn't look as it should by now. While the music is paused, it stays
     /// at rest once it is.
     pub(crate) fn due(&mut self, now: Instant, playing: bool) -> bool {
-        #[cfg(windows)]
-        {
-            let Some(painted) = &self.painted else {
-                return false;
-            };
-            let shift = painted.shift(now.saturating_duration_since(self.since));
-            if shift == 0. && !playing {
-                self.since = now;
-            }
-            shift != painted.params.shift
+        let Some(painted) = &self.painted else {
+            return false;
+        };
+        let shift = painted.shift(now.saturating_duration_since(self.since));
+        if shift == 0. && !playing {
+            self.since = now;
         }
-        #[cfg(not(windows))]
-        {
-            let _ = (now, playing);
-            false
-        }
+        shift != painted.params.shift
     }
 
     /// Scroll it to where it should be, without drawing anything again.
     pub(crate) fn step(&mut self, now: Instant) {
-        #[cfg(windows)]
         if let Some(painted) = &mut self.painted {
             painted.scroll_to(painted.shift(now.saturating_duration_since(self.since)));
         }
-        #[cfg(not(windows))]
-        let _ = now;
     }
 
-    #[cfg(windows)]
+    // There are no shaders for text there.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn paint(&mut self, _: &SharedString, _: &TextStyle, _: Bounds<Pixels>, _: &mut Window) {}
+
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn paint(
         &mut self,
         text: &SharedString,
@@ -233,7 +214,7 @@ impl TitleScroll {
             let origin = bounds.origin + gpui::point(start, baseline);
             let font_size = line.font_size;
             line.runs.iter().flat_map(move |run| {
-                run.glyphs.iter().map(move |glyph| ShaderTextRun {
+                run.glyphs.iter().map(move |glyph| gpui::ShaderTextRun {
                     origin: origin + glyph.position,
                     font_id: run.font_id,
                     glyph_id: glyph.id,
@@ -254,10 +235,54 @@ impl TitleScroll {
         }
     }
 }
+/// How a name looks.
+#[derive(Clone, Copy)]
+pub(crate) struct NameLook {
+    pub(crate) size: f32,
+    pub(crate) line_height: f32,
+    pub(crate) weight: FontWeight,
+    pub(crate) color: Hsla,
+}
+
+impl NameLook {
+    pub(crate) fn title(size: f32, line_height: f32) -> Self {
+        Self {
+            size,
+            line_height,
+            weight: FontWeight::BOLD,
+            color: with_alpha(TEXT, 1.),
+        }
+    }
+
+    pub(crate) fn detail(size: f32, line_height: f32, alpha: f32) -> Self {
+        Self {
+            weight: FontWeight::NORMAL,
+            color: with_alpha(TEXT, alpha),
+            ..Self::title(size, line_height)
+        }
+    }
+
+    fn style(&self, window: &Window) -> TextStyle {
+        TextStyle {
+            color: self.color,
+            font_size: px(self.size).into(),
+            line_height: relative(self.line_height),
+            font_weight: self.weight,
+            ..window.text_style()
+        }
+    }
+
+    fn text(&self) -> gpui::Div {
+        div()
+            .text_size(px(self.size))
+            .line_height(relative(self.line_height))
+            .font_weight(self.weight)
+            .text_color(self.color)
+    }
+}
 
 /// Where the second row of `title` starts, if it needs more than two in this
 /// width.
-#[cfg(windows)]
 fn second_row(
     title: &SharedString,
     style: &TextStyle,
@@ -280,66 +305,78 @@ fn second_row(
     Some(run.glyphs.get(first.glyph_ix)?.index)
 }
 
-/// `title` in bold, in two rows of this width at most.
+/// A row that scrolls, as wide as it can be.
+fn scrolling_row(
+    text: SharedString,
+    style: TextStyle,
+    scroll: &SharedTitle,
+    window: &Window,
+) -> impl IntoElement + use<> {
+    let line_height = style.line_height_in_pixels(window.rem_size());
+    let scroll = scroll.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| scroll.borrow_mut().paint(&text, &style, bounds, window),
+    )
+    .flex_none()
+    .w_full()
+    .h(line_height)
+}
+
+/// `title` in two rows of this width at most.
 pub(crate) fn two_row_title(
     title: &SharedString,
-    text_size: f32,
+    look: NameLook,
     width: f32,
     scroll: &SharedTitle,
     window: &Window,
 ) -> AnyElement {
-    let style = TextStyle {
-        color: with_alpha(TEXT, 1.),
-        font_size: px(text_size).into(),
-        line_height: relative(NAME_LINE_HEIGHT),
-        font_weight: FontWeight::BOLD,
-        ..window.text_style()
-    };
-    let text = div()
-        .text_size(px(text_size))
-        .line_height(relative(NAME_LINE_HEIGHT))
-        .font_weight(FontWeight::BOLD)
-        .text_color(style.color);
-    #[cfg(not(windows))]
-    {
-        let _ = (width, scroll);
+    let style = look.style(window);
+    let text = look.text();
+    let Some(second) = second_row(title, &style, px(width), window) else {
         return text
             .line_clamp(2)
             .text_ellipsis()
             .child(title.clone())
             .into_any_element();
-    }
-    #[cfg(windows)]
-    {
-        let Some(second) = second_row(title, &style, px(width), window) else {
-            return text.line_clamp(2).child(title.clone()).into_any_element();
-        };
-        let (first, rest) = title.split_at(second);
-        let rest = SharedString::from(rest.trim().to_string());
-        let line_height = style.line_height_in_pixels(window.rem_size());
-        let scroll = scroll.clone();
-        text.flex()
-            .flex_col()
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .child(SharedString::from(first.trim_end().to_string())),
-            )
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        scroll.borrow_mut().paint(&rest, &style, bounds, window);
-                    },
-                )
-                .flex_none()
+    };
+    let (first, rest) = title.split_at(second);
+    let rest = SharedString::from(rest.trim().to_string());
+    text.flex()
+        .flex_col()
+        .child(
+            div()
                 .w_full()
-                .h(line_height),
-            )
-            .into_any_element()
-    }
+                .whitespace_nowrap()
+                .child(SharedString::from(first.trim_end().to_string())),
+        )
+        .child(scrolling_row(rest, style, scroll, window))
+        .into_any_element()
 }
 
+/// `name` in one row of this width, which scrolls if it's longer.
+pub(crate) fn one_row_name(
+    name: &SharedString,
+    look: NameLook,
+    width: f32,
+    scroll: &SharedTitle,
+    window: &Window,
+) -> AnyElement {
+    let style = look.style(window);
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let run = style.clone().to_run(name.len());
+    let line = window
+        .text_system()
+        .shape_line(name.clone(), font_size, &[run], None);
+    if line.width <= px(width) {
+        return look
+            .text()
+            .truncate()
+            .child(name.clone())
+            .into_any_element();
+    }
+    scrolling_row(name.clone(), style, scroll, window).into_any_element()
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -42,6 +42,17 @@ impl MusicPlayer {
         self.window_width > 0. && self.window_width < 720.
     }
 
+    /// A phone that's held sideways, so wide but with little height.
+    pub(crate) fn sideways_phone(&self) -> bool {
+        cfg!(target_os = "android") && !self.compact_layout() && self.window_height < 500.
+    }
+
+    /// The full-screen player is one for phones, with either the names or the
+    /// lyrics.
+    pub(crate) fn phone_player(&self) -> bool {
+        self.compact_layout() || self.sideways_phone()
+    }
+
     /// Sidebar width at the current UI scale: the user's dragged width
     /// (stored unscaled in settings) times the window-size scale.
     pub(crate) fn sidebar_width(&self) -> f32 {

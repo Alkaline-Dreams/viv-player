@@ -228,6 +228,7 @@ impl MusicPlayer {
     /// The full-screen player shows the large cover of a song that has lyrics.
     pub(crate) fn lyrics_behind_cover(&self) -> bool {
         let view = &self.full_view;
+        // Held sideways, they're beside each other.
         self.compact_layout() && view.shown() && !view.lyrics && view.turn.is_none()
     }
 

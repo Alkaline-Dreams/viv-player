@@ -63,7 +63,7 @@ impl MusicPlayer {
             return;
         }
         // Going somewhere means seeing it.
-        if self.full_view.open && self.compact_layout() {
+        if self.full_view.open && self.phone_player() {
             self.toggle_full_view(cx);
         }
         self.full_view.open = false;

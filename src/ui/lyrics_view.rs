@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ObjectFit, Pixels, ScrollEvent, SharedString, Stateful,
-    Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, ObjectFit, Pixels, ScrollEvent,
+    SharedString, Stateful, TextStyle, Window, canvas, div, point, prelude::*, px, relative,
 };
 
 use crate::{
@@ -129,6 +129,22 @@ fn painted_text(
             .left_0()
             .size_full(),
         )
+}
+
+/// How far from the edge of the lyrics a tap can be, past the width of the text.
+const BESIDE_LYRIC: f32 = 48.;
+
+/// How wide a lyric would be in one row.
+fn text_width(text: &SharedString, size: f32, window: &Window) -> Pixels {
+    let style = TextStyle {
+        font_weight: FontWeight::BOLD,
+        ..window.text_style()
+    };
+    let run = style.to_run(text.len());
+    window
+        .text_system()
+        .shape_line(text.clone(), px(size), &[run], None)
+        .width
 }
 
 /// A lyric whose rows fade near the edges of the view.
@@ -280,12 +296,12 @@ impl MusicPlayer {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_lyric_lines(loaded, 1., cx)),
-            )
+            .child(div().flex_1().min_h_0().child(self.render_lyric_lines(
+                loaded,
+                1.,
+                (0., 0.),
+                cx,
+            )))
             .children(self.render_lyrics_sync_panel(cx))
             .into_any_element();
 
@@ -373,20 +389,26 @@ impl MusicPlayer {
             _ => actions,
         }
     }
-    /// The scrolling lyrics. Their text is `zoom` times the usual size.
+    /// The scrolling lyrics. Their text is `zoom` times the usual size. They fade
+    /// out where something is in front of them, at the top and at the bottom.
     pub(crate) fn render_lyric_lines(
         &self,
         loaded: &LoadedLyrics,
         zoom: f32,
+        (above, below): (f32, f32),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let anim = &self.lyrics_anim;
         // Lines fade out themselves near the top and bottom. A tinted overlay
         // would show as a band against the moving backdrop.
         let view = anim.scroll.bounds();
+        let seen = Bounds::from_corners(
+            view.origin + point(px(0.), px(above)),
+            view.bottom_right() - point(px(0.), px(below)),
+        );
         let edges = |height: f32| EdgeFade {
-            view,
-            height: height.min(f32::from(view.size.height) * MAX_FADE),
+            view: seen,
+            height: height.min(f32::from(seen.size.height) * MAX_FADE),
         };
 
         let leaving = self.leaving_opacity();
@@ -414,7 +436,7 @@ impl MusicPlayer {
             .flex()
             .flex_col()
             .map(|d| {
-                if self.compact_layout() {
+                if self.compact_layout() || self.sideways_phone() && self.full_view.open {
                     d.px_5()
                 } else {
                     d.px_10()
@@ -448,6 +470,7 @@ impl MusicPlayer {
                         let unlit = lerp(rest, LYRIC_ALPHA_UNSUNG, emphasis);
                         let base = if progress >= 1. { lit } else { unlit };
                         let time = line.time;
+                        let text: SharedString = line.text.clone().into();
                         let entering = |text: Div| entering(i, lyric_size, text);
 
                         div()
@@ -465,12 +488,14 @@ impl MusicPlayer {
                             .map(|d| {
                                 if line.text.is_empty() {
                                     let entering = self.line_entering(i);
-                                    d.opacity(anim.line_opacity(i, edges.height) * entering)
-                                        .child(icon_tinted(
-                                            Icon::Music,
-                                            lyric_size,
-                                            with_alpha(TEXT, lerp(unlit, lit, progress)),
-                                        ))
+                                    d.opacity(
+                                        anim.line_opacity(i, edges.view, edges.height) * entering,
+                                    )
+                                    .child(icon_tinted(
+                                        Icon::Music,
+                                        lyric_size,
+                                        with_alpha(TEXT, lerp(unlit, lit, progress)),
+                                    ))
                                 } else if emphasis > 0.
                                     && progress > 0.
                                     && let Some(sweep) = self.sweep_of(i)
@@ -519,9 +544,18 @@ impl MusicPlayer {
                                     d.child(entering(fading_text(line.text.clone().into(), edges)))
                                 }
                             })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.seek_to_lyric(time, cx)),
-                            )
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                                if !(this.full_view.open && this.sideways_phone()) {
+                                    this.seek_to_lyric(time, cx);
+                                    return;
+                                }
+                                cx.stop_propagation();
+                                // What's to the right of the text isn't for it.
+                                let start = this.lyrics_anim.scroll.bounds().left();
+                                let width = text_width(&text, lyric_size, window);
+                                let on_it = ev.position().x < start + width + px(BESIDE_LYRIC);
+                                this.tap_sideways(ev.position(), on_it.then_some(time), cx);
+                            }))
                     }))
             }
             Lyrics::Plain(lines) => {
