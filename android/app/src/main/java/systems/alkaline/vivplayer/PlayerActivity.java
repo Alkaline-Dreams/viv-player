@@ -2,6 +2,7 @@ package systems.alkaline.vivplayer;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.os.Bundle;
 import android.os.Process;
 import android.view.KeyEvent;
 import android.view.View;
@@ -13,6 +14,13 @@ import dev.gpui.mobile.GpuiActivity;
 /** The player's one screen. */
 public final class PlayerActivity extends GpuiActivity {
     private Keys keys;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        // Even if nothing plays, when some phones would change the ringtone's.
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+    }
 
     @Override
     public void setContentView(View view) {
@@ -48,10 +56,10 @@ public final class PlayerActivity extends GpuiActivity {
      * Gives Android the volume and headphone buttons before GPUI gets them. It
      * has no use for them, but wouldn't pass them on.
      *
-     * Keys only come by here while this or something in it has the focus. It
-     * also takes the focus once the keyboard is closed. The text box would get
-     * it back otherwise, pass on Back a second time, and have the keyboard open
-     * again when coming back to the player.
+     * Keys only come by here while this or something in it has the focus. So it
+     * takes the focus whenever nothing else has it, as when the keyboard is
+     * closed. The text box could get it back otherwise, pass on Back a second
+     * time, and have the keyboard open again when coming back to the player.
      */
     private static final class Keys extends FrameLayout {
         Keys(Context context) {
@@ -60,6 +68,19 @@ public final class PlayerActivity extends GpuiActivity {
             setFocusableInTouchMode(true);
             setDefaultFocusHighlightEnabled(false);
             requestFocus();
+            getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
+                if (now == null) {
+                    requestFocus();
+                }
+            });
+        }
+
+        @Override
+        public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && findFocus() == null) {
+                requestFocus();
+            }
         }
 
         @Override
