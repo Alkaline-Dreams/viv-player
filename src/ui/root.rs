@@ -249,6 +249,7 @@ impl Render for MusicPlayer {
                     && this.cover_viewer.is_none()
                     && this.lyrics_matches.is_none()
                     && this.song_picker.is_none()
+                    && this.playlist_deletion.is_none()
                     && this.active_input.is_none()
                 {
                     this.toggle_track_info_current(cx);
@@ -267,6 +268,10 @@ impl Render for MusicPlayer {
                 this.active_input = None;
                 if this.show_credits {
                     this.close_credits(cx);
+                    return;
+                }
+                if this.playlist_deletion.is_some() {
+                    this.keep_playlist(cx);
                     return;
                 }
                 if this.lyrics_matches.is_some() {
@@ -322,6 +327,7 @@ impl Render for MusicPlayer {
                     && this.cover_viewer.is_none()
                     && this.lyrics_matches.is_none()
                     && this.song_picker.is_none()
+                    && this.playlist_deletion.is_none()
                 {
                     this.toggle_settings(cx);
                 }

@@ -195,6 +195,7 @@ pub(crate) struct MusicPlayer {
     pub(crate) lyrics_lookup: Option<(u64, lyrics::Lookup)>,
     pub(crate) lyrics_matches: Option<crate::ui::lyrics_matches::LyricsMatches>,
     pub(crate) song_picker: Option<crate::ui::song_picker::SongPicker>,
+    pub(crate) playlist_deletion: Option<crate::ui::playlist_deletion::PlaylistDeletion>,
     /// The playing song's next lyrics, while the ones on screen fade out.
     pub(crate) lyrics_swap: Option<crate::lyrics::swap::Swap>,
     /// While lyrics come in, after that or as their page is opened.
@@ -556,6 +557,7 @@ impl MusicPlayer {
             lyrics_lookup: None,
             lyrics_matches: None,
             song_picker: None,
+            playlist_deletion: None,
             lyrics_swap: None,
             lyrics_entered: None,
             page_change: None,

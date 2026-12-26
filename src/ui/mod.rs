@@ -30,6 +30,7 @@ mod player_bar;
 pub(crate) mod player_slide;
 pub mod playing_bars;
 mod playlist_cover;
+pub mod playlist_deletion;
 mod playlist_page;
 mod queue_page;
 mod root;

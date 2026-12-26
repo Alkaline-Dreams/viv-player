@@ -14,8 +14,8 @@ use crate::{
     theme::{BG, TEXT, scaled, with_alpha},
     ui::{
         cover_viewer::CoverViewer, crop_editor::CropEditor, lyrics_editor::LyricsEditor,
-        lyrics_matches::LyricsMatches, page_change::part, song_picker::SongPicker,
-        tag_editor::TagEditor,
+        lyrics_matches::LyricsMatches, page_change::part, playlist_deletion::PlaylistDeletion,
+        song_picker::SongPicker, tag_editor::TagEditor,
     },
 };
 
@@ -44,18 +44,20 @@ pub(crate) enum Dialog {
     LyricsEditor,
     LyricsMatches,
     SongPicker,
+    PlaylistDeletion,
     Settings,
     Credits,
     Cover,
 }
 
-const ALL: [Dialog; 9] = [
+const ALL: [Dialog; 10] = [
     Dialog::TrackInfo,
     Dialog::TagEditor,
     Dialog::Crop,
     Dialog::LyricsEditor,
     Dialog::LyricsMatches,
     Dialog::SongPicker,
+    Dialog::PlaylistDeletion,
     Dialog::Settings,
     Dialog::Credits,
     Dialog::Cover,
@@ -69,6 +71,7 @@ enum Shown {
     LyricsEditor(Option<LyricsEditor>),
     LyricsMatches(Option<LyricsMatches>),
     SongPicker(Option<SongPicker>),
+    PlaylistDeletion(Option<PlaylistDeletion>),
     Settings(bool),
     Credits(bool),
     Cover(Option<CoverViewer>),
@@ -306,6 +309,7 @@ impl MusicPlayer {
             Dialog::LyricsEditor => self.lyrics_editor.as_ref().map(|_| true),
             Dialog::LyricsMatches => self.lyrics_matches.as_ref().map(|_| true),
             Dialog::SongPicker => self.song_picker.as_ref().map(|_| true),
+            Dialog::PlaylistDeletion => self.playlist_deletion.as_ref().map(|_| true),
             Dialog::Settings => self.show_settings.then_some(true),
             Dialog::Credits => self.show_credits.then_some(true),
             Dialog::Cover => self.cover_viewer.as_ref().map(|viewer| !viewer.loading()),
@@ -324,6 +328,7 @@ impl MusicPlayer {
             Dialog::LyricsEditor => Shown::LyricsEditor(None),
             Dialog::LyricsMatches => Shown::LyricsMatches(None),
             Dialog::SongPicker => Shown::SongPicker(None),
+            Dialog::PlaylistDeletion => Shown::PlaylistDeletion(None),
             Dialog::Settings => Shown::Settings(false),
             Dialog::Credits => Shown::Credits(false),
             Dialog::Cover => Shown::Cover(None),
@@ -342,6 +347,7 @@ impl MusicPlayer {
             Shown::LyricsEditor(shown) => mem::swap(&mut self.lyrics_editor, shown),
             Shown::LyricsMatches(shown) => mem::swap(&mut self.lyrics_matches, shown),
             Shown::SongPicker(shown) => mem::swap(&mut self.song_picker, shown),
+            Shown::PlaylistDeletion(shown) => mem::swap(&mut self.playlist_deletion, shown),
             Shown::Settings(shown) => mem::swap(&mut self.show_settings, shown),
             Shown::Credits(shown) => mem::swap(&mut self.show_credits, shown),
             Shown::Cover(shown) => mem::swap(&mut self.cover_viewer, shown),
@@ -404,6 +410,7 @@ impl MusicPlayer {
             Dialog::LyricsEditor => self.render_lyrics_editor(cx),
             Dialog::LyricsMatches => self.render_lyrics_matches(cx),
             Dialog::SongPicker => self.render_song_picker(cx),
+            Dialog::PlaylistDeletion => self.render_playlist_deletion(cx),
             Dialog::Settings => self.render_settings(cx),
             Dialog::Credits => self.render_credits(cx),
             Dialog::Cover => self.render_cover_viewer(window, cx),

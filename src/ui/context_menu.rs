@@ -109,8 +109,7 @@ impl MusicPlayer {
                     .child(separator())
                     .child(menu_row(sheet, "pl-menu-delete", "Delete", true).on_click(
                         cx.listener(move |this, _, _, cx| {
-                            this.context_menu = None;
-                            this.delete_playlist(pl_ix, cx);
+                            this.ask_to_delete_playlist(pl_ix, cx);
                         }),
                     ));
             return Some(self.float_menu(body, position, cx));
