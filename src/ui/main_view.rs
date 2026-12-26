@@ -1,7 +1,8 @@
 //! Picks the view to draw, and the welcome page for an empty library.
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, ScrollEvent, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::{
@@ -11,14 +12,16 @@ use crate::{
     },
     format::format_count,
     library,
-    settings::palette,
     theme::{CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, row_hover, with_alpha},
     ui::{
         icons::{Icon, icon},
-        playlist_cover::render_playlist_cover_box,
+        playlist_cover::{favorites_cover, render_playlist_cover_box},
         widgets::{action_btn, empty_placeholder},
     },
 };
+
+/// The covers on a phone's Library page.
+const HUB_COVER: f32 = 48.;
 
 impl MusicPlayer {
     pub(crate) fn render_main_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -38,14 +41,13 @@ impl MusicPlayer {
         }
     }
 
-    /// Mobile Library hub: Favorites, History, Stats, Playlists, and folder tools.
+    /// The Library page of a phone: Favorites and the playlists, then History,
+    /// Stats and the folder tools.
     fn render_mobile_library_hub(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette();
         let fav_count = self.library_store.favorites.len();
 
         let nav_row = |id: &'static str,
                        glyph: Icon,
-                       tint: u32,
                        label: &'static str,
                        subtitle: String,
                        target: NavView,
@@ -53,8 +55,8 @@ impl MusicPlayer {
             div()
                 .id(id)
                 .w_full()
-                .px_4()
-                .py_3()
+                .px_3()
+                .py_2()
                 .rounded(px(CORNER))
                 .bg(rgb(PANEL))
                 .hover(|s| s.bg(row_hover()))
@@ -64,14 +66,14 @@ impl MusicPlayer {
                 .gap_3()
                 .child(
                     div()
-                        .size(px(40.))
+                        .size(px(HUB_COVER))
                         .flex_none()
                         .rounded(px(CORNER))
-                        .bg(with_alpha(tint, 0.16))
+                        .bg(with_alpha(TEXT, 0.16))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(glyph, 20., tint)),
+                        .child(icon(glyph, 20., TEXT)),
                 )
                 .child(
                     div()
@@ -88,6 +90,47 @@ impl MusicPlayer {
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
         };
 
+        let playlist_row = |id: ElementId, cover: Div, name: String, songs: usize| {
+            div()
+                .id(id)
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded(px(CORNER))
+                .hover(|s| s.bg(row_hover()))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(cover)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format_count(songs, "song")),
+                        ),
+                )
+        };
+        let favorites = playlist_row(
+            "hub-favorites".into(),
+            favorites_cover(HUB_COVER),
+            "Favorites".into(),
+            fav_count,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.navigate(NavView::Favorites, cx)));
+
         let playlists: Vec<_> = self
             .library_store
             .playlists
@@ -103,59 +146,39 @@ impl MusicPlayer {
                 let custom_img = pl
                     .custom_cover()
                     .and_then(|cover| self.custom_covers.get(&cover).cloned());
-                let count_label = format_count(pl.tracks.len(), "song");
-                div()
-                    .id(("mobile-playlist-row", ix))
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(CORNER))
-                    .hover(|s| s.bg(row_hover()))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(render_playlist_cover_box(pl, grid_thumbs, custom_img, 48.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .truncate()
-                                    .child(pl.name.clone()),
-                            )
-                            .child(div().text_xs().text_color(rgb(MUTED)).child(count_label)),
-                    )
-                    .child(
-                        div()
-                            .id(("mobile-playlist-more", ix))
-                            .size(px(36.))
-                            .flex_none()
-                            .rounded(px(CORNER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::More, 18., MUTED))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_context_menu(
-                                        ContextTarget::SidebarPlaylist(ix),
-                                        ev.position,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .on_click(|_, _, cx| cx.stop_propagation()),
-                    )
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.navigate(NavView::Playlist(ix), cx)),
-                    )
+                let cover = render_playlist_cover_box(pl, grid_thumbs, custom_img, HUB_COVER);
+                playlist_row(
+                    ("mobile-playlist-row", ix).into(),
+                    cover,
+                    pl.name.clone(),
+                    pl.tracks.len(),
+                )
+                .child(
+                    div()
+                        .id(("mobile-playlist-more", ix))
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(CORNER))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::More, 18., MUTED))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_context_menu(
+                                    ContextTarget::SidebarPlaylist(ix),
+                                    ev.position,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .on_click(|_, _, cx| cx.stop_propagation()),
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.navigate(NavView::Playlist(ix), cx)),
+                )
             })
             .collect();
 
@@ -176,42 +199,6 @@ impl MusicPlayer {
             .gap_3()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(nav_row(
-                        "hub-favorites",
-                        Icon::HeartFilled,
-                        p.accent,
-                        "Favorites",
-                        format_count(fav_count, "song"),
-                        NavView::Favorites,
-                        cx,
-                    ))
-                    .when(self.settings.play_history, |col| {
-                        col.child(nav_row(
-                            "hub-history",
-                            Icon::History,
-                            TEXT,
-                            "History",
-                            "Recently & most played".into(),
-                            NavView::History(HistoryList::Recent),
-                            cx,
-                        ))
-                        .child(nav_row(
-                            "hub-stats",
-                            Icon::Chart,
-                            TEXT,
-                            "Stats",
-                            "Listening insights".into(),
-                            NavView::Stats,
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .pt_2()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -241,21 +228,37 @@ impl MusicPlayer {
                             ),
                     ),
             )
-            .map(|d| {
-                if playlists.is_empty() {
-                    d.child(
-                        div()
-                            .px_3()
-                            .py_4()
-                            .rounded(px(CORNER))
-                            .bg(rgb(PANEL))
-                            .text_sm()
-                            .text_color(rgb(MUTED))
-                            .child("No playlists yet. Tap New to create one."),
-                    )
-                } else {
-                    d.child(div().flex().flex_col().gap_1().children(playlists))
-                }
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(favorites)
+                    .children(playlists),
+            )
+            .when(self.settings.play_history, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(nav_row(
+                            "hub-history",
+                            Icon::History,
+                            "History",
+                            "Recently & most played".into(),
+                            NavView::History(HistoryList::Recent),
+                            cx,
+                        ))
+                        .child(nav_row(
+                            "hub-stats",
+                            Icon::Chart,
+                            "Stats",
+                            "Listening insights".into(),
+                            NavView::Stats,
+                            cx,
+                        )),
+                )
             })
             .child(
                 div()

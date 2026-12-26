@@ -12,7 +12,7 @@ use crate::{
         color_picker::blend_rgb,
         cover_shadow::{Spot, shadow_at},
         decoded_images::{art_at, may_be_see_through, pixel_art_at},
-        icons::icon,
+        icons::{Icon, icon},
     },
 };
 
@@ -168,4 +168,25 @@ pub(crate) fn render_playlist_cover_box(
         .items_center()
         .justify_center()
         .child(icon(pl.icon.icon(), size * 0.46, icon_on(mid)))
+}
+
+/// Favorites, among the playlists.
+pub(super) fn favorites_cover(size: f32) -> Div {
+    let gradient = PlaylistGradient::Accent;
+    let (start, end) = gradient.stops(palette().accent);
+    let tile = div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(CORNER))
+        .overflow_hidden();
+    with_gradient(tile, gradient)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(
+            Icon::HeartFilled,
+            size * 0.46,
+            icon_on(blend_rgb(start, end, 0.5)),
+        ))
 }
