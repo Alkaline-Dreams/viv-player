@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, PathPromptOptions};
+use gpui::{App, Context, PathPromptOptions, Task};
 
 use crate::{
     app::MusicPlayer,
@@ -162,20 +162,9 @@ impl MusicPlayer {
             "{}.m3u8",
             valid_file_name(&name).unwrap_or("Playlist".into())
         );
-        // With no folder given, Windows starts in the last one used. GPUI also
-        // can't open the dialog in a folder on a network drive.
-        let receiver = cx.prompt_for_new_path(Path::new(""), Some(&suggested));
+        let saving = save_as(suggested, name, songs, cx);
         cx.spawn(async move |this, cx| {
-            let saved = match receiver.await {
-                Ok(Ok(Some(file))) => {
-                    cx.background_executor()
-                        .spawn(async move { export(file, &name, &songs) })
-                        .await
-                }
-                Ok(Err(err)) => Err(err),
-                Ok(Ok(None)) | Err(_) => return,
-            };
-            if let Err(err) = saved {
+            if let Err(err) = saving.await {
                 this.update(cx, |this, cx| {
                     this.notices
                         .problem(format!("Couldn't export the playlist: {err:#}"));
@@ -199,7 +188,39 @@ impl MusicPlayer {
     }
 }
 
+/// Ask where to save a playlist, and do it unless the user changes their mind.
+#[cfg(not(target_os = "android"))]
+fn save_as(suggested: String, name: String, songs: Vec<Song>, cx: &App) -> Task<Result<()>> {
+    // With no folder given, Windows starts in the last one used. GPUI also
+    // can't open the dialog in a folder on a network drive.
+    let picked = cx.prompt_for_new_path(Path::new(""), Some(&suggested));
+    cx.background_executor().spawn(async move {
+        match picked.await {
+            Ok(Ok(Some(file))) => export(file, &name, &songs),
+            Ok(Err(err)) => Err(err),
+            Ok(Ok(None)) | Err(_) => Ok(()),
+        }
+    })
+}
+
+/// GPUI can't ask that on Android.
+#[cfg(target_os = "android")]
+fn save_as(suggested: String, name: String, songs: Vec<Song>, cx: &App) -> Task<Result<()>> {
+    let (tell, saved) = futures_channel::oneshot::channel();
+    // The page to pick a place is open for as long as the user likes.
+    std::thread::spawn(move || {
+        let contents = |folder: &Path| m3u::write(&name, &songs, folder);
+        tell.send(crate::android::files::save_as(&suggested, contents))
+            .ok();
+    });
+    cx.background_executor().spawn(async move {
+        let saved = saved.await.unwrap_or(Ok(()));
+        saved.map_err(anyhow::Error::msg)
+    })
+}
+
 /// Blocking: save a playlist where the user picked.
+#[cfg(any(not(target_os = "android"), test))]
 fn export(mut file: PathBuf, name: &str, songs: &[Song]) -> Result<()> {
     if !is_playlist_file(&file) {
         file.as_mut_os_string().push(".m3u8");

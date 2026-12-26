@@ -95,8 +95,19 @@ public final class PhoneFiles {
 
     /** Where a folder picked in Android's file manager is. Null if it's not on the phone. */
     static String folderPath(Uri folder) {
-        String id = DocumentsContract.getTreeDocumentId(folder);
-        String provider = folder.getAuthority();
+        return path(folder.getAuthority(), DocumentsContract.getTreeDocumentId(folder));
+    }
+
+    /** The folder that a file picked there is in. Null if it's not on the phone. */
+    static String folderOf(Context context, Uri file) {
+        if (!DocumentsContract.isDocumentUri(context, file)) {
+            return null;
+        }
+        String path = path(file.getAuthority(), DocumentsContract.getDocumentId(file));
+        return path == null ? null : new File(path).getParent();
+    }
+
+    private static String path(String provider, String id) {
         if ("com.android.providers.downloads.documents".equals(provider)) {
             return id.startsWith("raw:") ? id.substring(4) : null;
         }

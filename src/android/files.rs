@@ -9,12 +9,12 @@ use gpui_mobile::{
     android::jni::{activity, find_app_class, get_string},
     packages::permission_handler::{Permission, check_permission},
 };
-use jni::{jni_sig, jni_str, objects::JValue};
+use jni::{Env, jni_sig, jni_str, objects::JValue};
 
 use super::{in_java, text};
 
 const FILES: &str = "systems.alkaline.vivplayer.PhoneFiles";
-const FOLDER_PICKER: &str = "systems.alkaline.vivplayer.FolderPicker";
+const PICKER: &str = "systems.alkaline.vivplayer.Picker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Access {
@@ -103,37 +103,92 @@ fn report(asked: Result<(), String>) {
 /// else what to tell them if it can't be used.
 pub(crate) fn pick_folder() -> Result<Option<PathBuf>, String> {
     in_java(|env| {
-        let (activity, class) = (activity(env)?, find_app_class(env, FOLDER_PICKER)?);
+        let (activity, class) = (activity(env)?, find_app_class(env, PICKER)?);
         let picked = env.call_static_method(
             &class,
-            jni_str!("pick"),
+            jni_str!("folder"),
             jni_sig!("(Landroid/app/Activity;)Ljava/lang/String;"),
             &[JValue::Object(&activity)],
         );
         let path = match picked.and_then(|path| path.l()) {
             Ok(path) => path,
-            Err(err) => {
-                let thrown = env.exception_occurred();
-                env.exception_clear();
-                let Some(thrown) = thrown else {
-                    return Err(text(err));
-                };
-                let message = env
-                    .call_method(
-                        &thrown,
-                        jni_str!("getMessage"),
-                        jni_sig!("()Ljava/lang/String;"),
-                        &[],
-                    )
-                    .and_then(|message| message.l())
-                    .map_err(text)?;
-                return Err(get_string(env, &message));
-            }
+            Err(err) => return Err(problem(env, err)),
         };
         Ok((!path.is_null()).then(|| PathBuf::from(get_string(env, &path))))
     })
 }
 
+/// Blocking: have the user pick where to save a file, and write what `contents`
+/// makes for the folder it's in. That's empty if it isn't on the phone. Nothing
+/// happens if they change their mind.
+pub(crate) fn save_as(name: &str, contents: impl FnOnce(&Path) -> String) -> Result<(), String> {
+    in_java(|env| {
+        let (activity, class) = (activity(env)?, find_app_class(env, PICKER)?);
+        let name = env.new_string(name).map_err(text)?;
+        let picked = env.call_static_method(
+            &class,
+            jni_str!("newFile"),
+            jni_sig!(
+                "(Landroid/app/Activity;Ljava/lang/String;)Lsystems/alkaline/vivplayer/Picker$NewFile;"
+            ),
+            &[JValue::Object(&activity), JValue::Object(&name)],
+        );
+        let file = match picked.and_then(|file| file.l()) {
+            Ok(file) if file.is_null() => return Ok(()),
+            Ok(file) => file,
+            Err(err) => return Err(problem(env, err)),
+        };
+        let folder = env
+            .call_method(
+                &file,
+                jni_str!("folder"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
+            .and_then(|folder| folder.l())
+            .map_err(text)?;
+        let folder = if folder.is_null() {
+            String::new()
+        } else {
+            get_string(env, &folder)
+        };
+        let contents = contents(Path::new(&folder));
+        let contents = env
+            .byte_array_from_slice(contents.as_bytes())
+            .map_err(text)?;
+        let written = env.call_method(
+            &file,
+            jni_str!("write"),
+            jni_sig!("([B)V"),
+            &[JValue::Object(&contents)],
+        );
+        match written {
+            Ok(_) => Ok(()),
+            Err(err) => Err(problem(env, err)),
+        }
+    })
+}
+
+/// What the exception that was just thrown says.
+fn problem(env: &mut Env, err: jni::errors::Error) -> String {
+    let thrown = env.exception_occurred();
+    env.exception_clear();
+    let Some(thrown) = thrown else {
+        return text(err);
+    };
+    let message = env
+        .call_method(
+            &thrown,
+            jni_str!("getMessage"),
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )
+        .and_then(|message| message.l());
+    match message {
+        Ok(message) if !message.is_null() => get_string(env, &message),
+        _ => text(err),
+    }
+}
 /// Open a folder in the phone's file manager. False if that can't be done.
 pub(crate) fn show_folder(folder: &Path) -> bool {
     let shown = in_java(|env| {
