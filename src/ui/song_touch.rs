@@ -10,9 +10,9 @@ use std::{
 };
 
 use gpui::{
-    BoxShadow, Context, DispatchPhase, Div, HitboxBehavior, Image, LongPressEvent, Pixels, Point,
-    ScrollEvent, ScrollSource, SharedString, Stateful, TouchPhase, UniformListScrollHandle, Window,
-    canvas, div, prelude::*, px, rgb,
+    BoxShadow, Context, DispatchPhase, Div, HitboxBehavior, Image, LongPressEvent, PathBuilder,
+    Pixels, Point, ScrollEvent, ScrollSource, SharedString, Stateful, TouchPhase,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
         state::{ContextTarget, NavView, PlaylistDrag},
     },
     settings::palette,
-    theme::{BUTTON, MUTED, ROW_HOVER, TEXT, lerp, row_height, thumb_size, with_alpha},
+    theme::{BUTTON, CORNER, MUTED, ROW_HOVER, TEXT, lerp, row_height, thumb_size, with_alpha},
     ui::{
         icons::{Icon, icon},
         page_change::part,
@@ -196,6 +196,12 @@ impl SongTouch {
     /// A finger holds a song.
     pub(crate) fn holding(&self) -> bool {
         self.held.as_ref().is_some_and(|h| h.landing.is_none())
+    }
+
+    /// Whether that song is to the right of its place.
+    pub(super) fn slid_right(&self, key: &RowKey) -> bool {
+        let slide = self.slide.as_ref().filter(|s| s.key == *key);
+        slide.is_some_and(|s| s.offset(Instant::now()).round() > 0.)
     }
 
     /// A song is above the list, held or not.
@@ -509,14 +515,13 @@ impl MusicPlayer {
             } else {
                 Icon::Queue
             };
-            div()
+            let glyph = div()
                 .absolute()
                 .map(|d| if to_left { d.right_0() } else { d.left_0() })
                 .top_0()
                 .h_full()
                 .w(px(offset.abs()))
                 .overflow_hidden()
-                .bg(rgb(bg))
                 .flex()
                 .items_center()
                 .when(to_left, Styled::justify_end)
@@ -527,8 +532,14 @@ impl MusicPlayer {
                         .flex()
                         .justify_center()
                         .child(icon(glyph, 20., color)),
-                )
+                );
+            div()
+                .absolute()
+                .inset_0()
+                .child(uncovered(offset, bg))
+                .child(glyph)
         });
+        let corners = px(corners(offset));
 
         let held = touch.held.as_ref();
         let room = held
@@ -558,7 +569,9 @@ impl MusicPlayer {
             })
             .children(behind)
             .child(
-                row.left(px(offset))
+                row.when(offset > 0., |d| d.rounded_l(corners))
+                    .when(offset < 0., |d| d.rounded_r(corners))
+                    .left(px(offset))
                     .top(px(room))
                     .when(away, |d| d.opacity(0.)),
             )
@@ -619,6 +632,52 @@ impl MusicPlayer {
                 ),
         )
     }
+}
+
+/// How round the corners of a song are on the side it leaves.
+fn corners(offset: f32) -> f32 {
+    offset.abs().min(CORNER)
+}
+
+/// The part of a row that its song has left. The song itself is see-through, so
+/// this goes around its corners.
+fn uncovered(offset: f32, color: u32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // To whole pixels, as the backgrounds of the rows are.
+            let dpr = window.scale_factor();
+            let whole = |at: Pixels| px((f32::from(at) * dpr).round() / dpr);
+            let (top, bottom) = (whole(bounds.top()), whole(bounds.bottom()));
+            let to_left = offset < 0.;
+            let outer = whole(if to_left {
+                bounds.right()
+            } else {
+                bounds.left()
+            });
+            let inner = whole(outer + px(offset));
+            let round = px(corners(offset));
+            let tip = if to_left {
+                inner - round
+            } else {
+                inner + round
+            };
+            let radii = point(round, round);
+            let mut shape = PathBuilder::fill();
+            shape.move_to(point(outer, top));
+            shape.line_to(point(tip, top));
+            shape.arc_to(radii, px(0.), false, to_left, point(inner, top + round));
+            shape.line_to(point(inner, bottom - round));
+            shape.arc_to(radii, px(0.), false, to_left, point(tip, bottom));
+            shape.line_to(point(outer, bottom));
+            shape.close();
+            if let Ok(shape) = shape.build() {
+                window.paint_path(shape, rgb(color));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// Lets a finger that rests on a row pick up its song.

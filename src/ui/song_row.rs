@@ -502,7 +502,10 @@ impl MusicPlayer {
             .cursor_pointer()
             .when(is_current, |d| {
                 d.bg(with_alpha(p.accent, PLAYING_ALPHA))
-                    .child(accent_edge(scaled(36.)))
+                    // It would run into the color next to it.
+                    .when(!self.song_touch.slid_right(&row.key), |d| {
+                        d.child(accent_edge(scaled(36.)))
+                    })
             })
             .when(!is_current && menu_here, |d| d.bg(row_hover()))
             .when(is_selected, |d| d.bg(rgb(p.tint)))
