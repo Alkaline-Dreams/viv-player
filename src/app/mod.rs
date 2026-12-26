@@ -229,6 +229,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) rename_edit: Option<text_edit::TextEdit>,
     /// What the name field measured when last drawn, for mouse clicks.
     pub(crate) rename_layout: std::rc::Rc<std::cell::RefCell<text_edit::FieldLayout>>,
+    /// Where that field is on a phone's Library page.
+    pub(crate) rename_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Which decoded covers to keep; the rest are freed.
     pub(crate) decoded_images: DecodedImages,
     /// The moving background of the Lyrics view.
@@ -563,6 +565,7 @@ impl MusicPlayer {
             table_slide: TableSlide::default(),
             rename_edit: None,
             rename_layout: Default::default(),
+            rename_bounds: Default::default(),
             decoded_images: DecodedImages::new(decoded_images::MAX_DECODED),
             lyrics_bg: LyricsBgState::new(palette().accent),
             backdrop_layer: None,

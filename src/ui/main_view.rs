@@ -1,27 +1,29 @@
 //! Picks the view to draw, and the welcome page for an empty library.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, ScrollEvent, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, ScrollEvent, Window, canvas,
+    div, prelude::*, px, relative, rgb,
 };
 
 use crate::{
     app::{
         MusicPlayer,
-        state::{ContextTarget, HistoryList, NavView},
+        state::{ActiveInput, ContextTarget, HistoryList, NavView},
     },
     format::format_count,
     library,
-    theme::{CORNER, MUTED, PANEL, TEXT, row_hover, with_alpha},
+    settings::palette,
+    theme::{BUTTON, CORNER, MUTED, PANEL, TEXT, row_hover, scaled, with_alpha},
     ui::{
         icons::{Icon, icon},
         playlist_cover::{favorites_cover, render_playlist_cover_box},
-        widgets::{action_btn, empty_placeholder, icon_button},
+        text_edit::TextEdit,
+        widgets::{action_btn, empty_placeholder, icon_button, name_field},
     },
 };
 
 /// The covers on a phone's Library page.
-const HUB_COVER: f32 = 48.;
+const HUB_COVER: f32 = 56.;
 /// The buttons there.
 const HUB_BUTTON: f32 = 36.;
 
@@ -57,7 +59,8 @@ impl MusicPlayer {
             div()
                 .id(id)
                 .w_full()
-                .px_3()
+                .pl_2()
+                .pr_3()
                 .py_2()
                 .rounded(px(CORNER))
                 .bg(rgb(PANEL))
@@ -75,7 +78,7 @@ impl MusicPlayer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(glyph, 20., TEXT)),
+                        .child(icon(glyph, 23., TEXT)),
                 )
                 .child(
                     div()
@@ -83,20 +86,27 @@ impl MusicPlayer {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(gpui::FontWeight::MEDIUM).child(label))
+                        .child(
+                            div()
+                                .text_lg()
+                                .line_height(relative(1.25))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(label),
+                        )
                         .when(!subtitle.is_empty(), |col| {
-                            col.child(div().text_xs().text_color(rgb(MUTED)).child(subtitle))
+                            col.child(div().text_sm().text_color(rgb(MUTED)).child(subtitle))
                         }),
                 )
                 .child(icon(Icon::ChevronRight, 18., MUTED))
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
         };
 
-        let playlist_row = |id: ElementId, cover: Div, name: String, songs: usize| {
+        let playlist_row = |id: ElementId, cover: Div, name: AnyElement, songs: usize| {
             div()
                 .id(id)
                 .w_full()
-                .px_3()
+                .pl_2()
+                .pr_1()
                 .py_2()
                 .rounded(px(CORNER))
                 .hover(|s| s.bg(row_hover()))
@@ -111,24 +121,29 @@ impl MusicPlayer {
                         .min_w_0()
                         .flex()
                         .flex_col()
+                        .child(name)
                         .child(
                             div()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .truncate()
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(rgb(MUTED))
                                 .child(format_count(songs, "song")),
                         ),
                 )
         };
+        let name = |name: String| {
+            div()
+                .text_lg()
+                .line_height(relative(1.25))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(name)
+                .into_any_element()
+        };
         let favorites = playlist_row(
             "hub-favorites".into(),
             favorites_cover(HUB_COVER),
-            "Favorites".into(),
+            name("Favorites".into()),
             fav_count,
         )
         .on_click(cx.listener(|this, _, _, cx| this.navigate(NavView::Favorites, cx)));
@@ -149,10 +164,18 @@ impl MusicPlayer {
                     .custom_cover()
                     .and_then(|cover| self.custom_covers.get(&cover).cloned());
                 let cover = render_playlist_cover_box(pl, grid_thumbs, custom_img, HUB_COVER);
+                let edit = self
+                    .rename_edit
+                    .as_ref()
+                    .filter(|_| self.active_input == Some(ActiveInput::PlaylistName(ix)));
                 playlist_row(
                     ("mobile-playlist-row", ix).into(),
                     cover,
-                    pl.name.clone(),
+                    match edit {
+                        Some(edit) => self.hub_name_field(edit, cx),
+                        None if pl.name.is_empty() => name("Untitled".into()),
+                        None => name(pl.name.clone()),
+                    },
                     pl.tracks.len(),
                 )
                 .child(
@@ -194,7 +217,7 @@ impl MusicPlayer {
                 this.sidebar_smooth.on_scroll(ev.delta.precise());
                 cx.notify();
             }))
-            .px_4()
+            .px_1()
             .py_3()
             .flex()
             .flex_col()
@@ -202,7 +225,8 @@ impl MusicPlayer {
             .child(
                 // In line with the covers and buttons of the rows.
                 div()
-                    .px_3()
+                    .pl_2()
+                    .pr_1()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -266,6 +290,46 @@ impl MusicPlayer {
                         )),
                 )
             })
+            .into_any_element()
+    }
+
+    /// A playlist's name on the Library page while it's being changed.
+    fn hub_name_field(&self, edit: &TextEdit, cx: &mut Context<Self>) -> AnyElement {
+        let accent = palette().accent;
+        let place = self.rename_bounds.clone();
+        div()
+            .id("hub-name-edit")
+            .relative()
+            .w_full()
+            .px_2()
+            .rounded(px(CORNER))
+            .bg(rgb(BUTTON))
+            .border_1()
+            .border_color(rgb(accent))
+            .text_lg()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .cursor_text()
+            // A press anywhere else is the end of it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    this.rename_mouse_down(ev, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(name_field(
+                edit,
+                self.rename_layout.clone(),
+                accent,
+                scaled(30.),
+                true,
+            ))
             .into_any_element()
     }
 

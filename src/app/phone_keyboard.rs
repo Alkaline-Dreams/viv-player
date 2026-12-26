@@ -9,7 +9,10 @@ use gpui::{
 };
 
 use crate::{
-    app::{MusicPlayer, state::ActiveInput},
+    app::{
+        MusicPlayer,
+        state::{ActiveInput, NavView},
+    },
     theme::scaled,
     ui::text_edit::TextEdit,
 };
@@ -91,6 +94,11 @@ impl MusicPlayer {
                         .scroll_to_item(line, gpui::ScrollStrategy::Center);
                     ed.scroll.sync();
                 }
+            }
+            Some(ActiveInput::PlaylistName(_)) if self.nav == NavView::Library => {
+                let field = self.rename_bounds.get();
+                let (top, bottom) = (f32::from(field.top()), f32::from(field.bottom()));
+                self.sidebar_smooth.bring_into_view(top - 24., bottom + 24.);
             }
             // It's right above the square of colors.
             Some(ActiveInput::ColorHex) if self.show_settings => {
