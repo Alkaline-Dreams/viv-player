@@ -15,7 +15,7 @@ use std::{
 };
 
 use gpui::{Image, SharedString};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     audio::loudness::Loudness,
@@ -346,8 +346,16 @@ pub struct UserPlaylist {
     /// In the order the user put them.
     pub tracks: Vec<PathBuf>,
     /// The column to show and play them by, instead of in their own order.
+    #[serde(deserialize_with = "playlist_sort")]
     pub sort: Option<SongSort>,
     pub sort_descending: bool,
+}
+
+/// Playlists could be sorted by when their songs were last played once. Those
+/// are in their own order now.
+fn playlist_sort<'de, D: Deserializer<'de>>(from: D) -> Result<Option<SongSort>, D::Error> {
+    let sort = Option::<SongSort>::deserialize(from)?;
+    Ok(sort.filter(|sort| *sort != SongSort::LastPlayed))
 }
 
 /// An image file, and how to show it.
@@ -1067,6 +1075,15 @@ mod tests {
     fn sorting_by_the_old_added_column_becomes_title() {
         let sort: SongSort = serde_json::from_str(r#""Added""#).unwrap();
         assert_eq!(sort, SongSort::Title);
+    }
+
+    #[test]
+    fn a_playlist_by_last_played_goes_back_to_its_own_order() {
+        let read = |json| serde_json::from_str::<UserPlaylist>(json).unwrap().sort;
+        assert_eq!(read(r#"{"sort": "LastPlayed"}"#), None);
+        assert_eq!(read(r#"{"sort": "Plays"}"#), Some(SongSort::Plays));
+        assert_eq!(read(r#"{"sort": null}"#), None);
+        assert_eq!(read("{}"), None);
     }
 
     #[test]

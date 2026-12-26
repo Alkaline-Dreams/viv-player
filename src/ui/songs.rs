@@ -216,7 +216,9 @@ impl MusicPlayer {
                     })
                     .when(s.play_history, |d| {
                         d.child(col_btn("sort-plays", "Plays", SongSort::Plays, cx))
-                            .child(col_btn("sort-played", "Played", SongSort::LastPlayed, cx))
+                            .when(!matches!(table, SongTable::Playlist(_)), |d| {
+                                d.child(col_btn("sort-played", "Played", SongSort::LastPlayed, cx))
+                            })
                     }),
             )
             .child(
@@ -311,7 +313,9 @@ impl MusicPlayer {
         };
         if s.play_history {
             choices.push(Some(SongSort::Plays));
-            choices.push(Some(SongSort::LastPlayed));
+            if !matches!(table, SongTable::Playlist(_)) {
+                choices.push(Some(SongSort::LastPlayed));
+            }
         }
         let next_sort = choices
             .iter()
@@ -321,7 +325,7 @@ impl MusicPlayer {
 
         let sort_name = match current_sort {
             None => match table {
-                SongTable::Playlist(_) => "Playlist",
+                SongTable::Playlist(_) => "Playlist order",
                 SongTable::Artist => "Album order",
                 SongTable::Library => "Title",
             },
@@ -347,24 +351,27 @@ impl MusicPlayer {
             .justify_between()
             .gap_2()
             .child(
+                // Plain words, like the columns' names on a computer.
                 div()
+                    .h_full()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
                     .child(
                         div()
                             .id("compact-sort-cycle")
-                            .h(px(30.))
-                            .px_2p5()
-                            .rounded(px(crate::theme::CORNER))
-                            .bg(rgb(crate::theme::BUTTON))
+                            .h_full()
+                            .min_w_0()
+                            .pr_1()
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap_2()
                             .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(TEXT))
-                            .child(format!("Sort: {sort_name}"))
+                            .active(|s| s.text_color(rgb(TEXT)))
+                            .child(icon(Icon::Sort, 16., MUTED))
+                            .child(div().truncate().child(sort_name))
                             .on_click(cx.listener(move |this, _, _, cx| match table {
                                 SongTable::Library => {
                                     if let Some(sort) = next_sort {
@@ -377,16 +384,17 @@ impl MusicPlayer {
                     )
                     .when_some(current_sort, |d, sort| {
                         d.child(
+                            // Wider than it looks, for a finger.
                             div()
                                 .id("compact-sort-dir")
-                                .size(px(30.))
-                                .rounded(px(crate::theme::CORNER))
-                                .bg(rgb(crate::theme::BUTTON))
+                                .h_full()
+                                .flex_none()
+                                .w(px(40.))
+                                .pl_1()
                                 .flex()
                                 .items_center()
-                                .justify_center()
                                 .cursor_pointer()
-                                .child(icon(arrow, 15., TEXT))
+                                .child(icon(arrow, 15., MUTED))
                                 .on_click(cx.listener(move |this, _, _, cx| match table {
                                     SongTable::Library => this.set_song_sort(sort, cx),
                                     SongTable::Playlist(ix) => {

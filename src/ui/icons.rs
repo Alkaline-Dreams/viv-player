@@ -54,6 +54,7 @@ icons! {
     Disc => "disc",
     Users => "users",
     Queue => "queue",
+    Sort => "sort",
     Heart => "heart",
     HeartFilled => "heart-filled",
     Refresh => "refresh",
