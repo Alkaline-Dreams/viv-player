@@ -90,16 +90,17 @@ impl Slide {
         }
     }
 
-    fn held() -> Self {
+    /// Where a finger has it.
+    pub(super) fn held_at(risen: f32) -> Self {
         Self {
             held: true,
-            ..Self::new(true, 0.)
+            ..Self::new(true, risen)
         }
     }
 
     /// Goes on by itself, as quickly as the finger let go of it. `speed` is
     /// upwards, in ways per second.
-    fn let_go(&self, opening: bool, speed: f32, now: Instant) -> Self {
+    pub(super) fn let_go(&self, opening: bool, speed: f32, now: Instant) -> Self {
         let mut slide = Self::new(opening, self.from);
         let (left, speed) = if opening {
             (1. - self.from, speed)
@@ -117,7 +118,7 @@ impl Slide {
     }
 
     /// How far up it is, from 0 to 1.
-    fn risen(&self, now: Instant) -> f32 {
+    pub(super) fn risen(&self, now: Instant) -> f32 {
         if self.held {
             return self.from;
         }
@@ -135,7 +136,7 @@ impl Slide {
     }
 
     /// Called before each time it's drawn. Returns whether it's still moving.
-    fn step(&mut self, now: Instant) -> bool {
+    pub(super) fn step(&mut self, now: Instant) -> bool {
         if std::mem::replace(&mut self.drawn, true) && !self.held {
             self.since.get_or_insert(now);
         }
@@ -340,7 +341,7 @@ impl MusicPlayer {
     /// Open the full-screen player for a finger to move, all the way down.
     fn hold_player(&mut self, cx: &mut Context<Self>) {
         self.toggle_full_view(cx);
-        self.full_view.slide = Some(Slide::held());
+        self.full_view.slide = Some(Slide::held_at(0.));
     }
 
     pub(crate) fn pull_player(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -536,7 +537,7 @@ mod tests {
     #[test]
     fn it_stays_where_a_finger_holds_it() {
         let start = Instant::now();
-        let mut slide = Slide::held();
+        let mut slide = Slide::held_at(0.);
         slide.from = 0.4;
         for ms in [0, 16, 5000] {
             let now = start + Duration::from_millis(ms);

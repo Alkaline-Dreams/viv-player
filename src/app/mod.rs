@@ -151,6 +151,8 @@ pub(crate) struct MusicPlayer {
     pub(crate) media_keys: Option<MediaKeys>,
     pub(crate) anim_origin: Instant,
     pub(crate) context_menu: Option<ContextMenu>,
+    /// How it's shown on a phone.
+    pub(crate) menu_sheet: Option<crate::ui::menu_sheet::MenuSheet>,
     pub(crate) drag: Option<PlaylistDrag>,
     pub(crate) song_touch: crate::ui::song_touch::SongTouch,
     /// The songs picked in the open list with Ctrl- and Shift-click.
@@ -499,6 +501,7 @@ impl MusicPlayer {
             media_keys: MediaKeys::new(window),
             anim_origin: Instant::now(),
             context_menu: None,
+            menu_sheet: None,
             drag: None,
             song_touch: Default::default(),
             selection: Selection::default(),

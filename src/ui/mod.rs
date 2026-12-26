@@ -22,6 +22,7 @@ mod lyrics_sync;
 mod lyrics_view;
 pub mod lyrics_wipe;
 mod main_view;
+pub mod menu_sheet;
 mod notices;
 pub mod page_change;
 mod player_bar;

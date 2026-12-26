@@ -189,6 +189,7 @@ impl Render for MusicPlayer {
         }
         self.step_autoscroll(window);
         self.step_song_touch(window);
+        self.step_menu_sheet(window);
 
         // Whether the single-key shortcuts do anything now.
         let free = !self.show_settings && !self.dialog_open() && self.active_input.is_none();
@@ -670,7 +671,9 @@ impl MusicPlayer {
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture
                         && slid
-                            .update(cx, |this, cx| this.slide_song(ev, cx))
+                            .update(cx, |this, cx| {
+                                this.pull_menu(ev, cx) || this.slide_song(ev, cx)
+                            })
                             .unwrap_or(false)
                     {
                         cx.stop_propagation();

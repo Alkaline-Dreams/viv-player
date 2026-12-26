@@ -3,19 +3,22 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, MouseButton, ObjectFit, ScrollEvent, SharedString, Stateful, Window,
-    div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, ObjectFit, ScrollEvent, SharedString,
+    Stateful, Window, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::{
     app::{
         MusicPlayer,
-        state::{NavView, ScrollTarget},
+        state::{ContextTarget, NavView, ScrollTarget},
     },
     format::{format_count, format_duration_long},
     library::{self, AlbumKey, AlbumSummary, UNKNOWN_ARTIST},
     settings::palette,
-    theme::{CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale, with_alpha},
+    theme::{
+        BUTTON, BUTTON_HOVER, CORNER, DIM, MUTED, PANEL, TEXT, TRACK_BG, scaled, ui_scale,
+        with_alpha,
+    },
     ui::{
         cover_shadow::with_shadow,
         decoded_images::art_at,
@@ -218,6 +221,45 @@ pub(super) fn playable_cover(
     tile.child(play)
 }
 
+/// Right-clicking an album anywhere opens its menu.
+pub(super) fn with_album_menu(
+    card: Stateful<Div>,
+    key: &AlbumKey,
+    cx: &mut Context<MusicPlayer>,
+) -> Stateful<Div> {
+    let key = key.clone();
+    card.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_context_menu(ContextTarget::Album(key.clone()), ev.position, cx);
+        }),
+    )
+}
+
+/// The dots beside the buttons on an album's page.
+fn more_button(key: AlbumKey, cx: &mut Context<MusicPlayer>) -> Stateful<Div> {
+    div()
+        .id("album-more")
+        .size(px(scaled(36.)))
+        .flex_none()
+        .rounded(px(CORNER))
+        .bg(rgb(BUTTON))
+        .hover(|s| s.bg(rgb(BUTTON_HOVER)))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(Icon::More, 18., TEXT))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_context_menu(ContextTarget::Album(key.clone()), ev.position, cx);
+            }),
+        )
+}
+
 fn render_album_card(
     ix: usize,
     album: &AlbumSummary,
@@ -227,7 +269,7 @@ fn render_album_card(
 ) -> Stateful<Div> {
     let key = album.key.clone();
     let group: SharedString = format!("album-{ix}").into();
-    div()
+    let card = div()
         .id(("album-card", ix))
         .group(group.clone())
         .w(px(cover_px))
@@ -263,7 +305,8 @@ fn render_album_card(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
-        }))
+        }));
+    with_album_menu(card, &album.key, cx)
 }
 
 impl MusicPlayer {
@@ -332,6 +375,7 @@ impl MusicPlayer {
         .track_scroll(&self.grid_scroll)
         .flex_1()
         .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+            this.close_context_menu(cx);
             this.grid_smooth.on_scroll(ev.delta.precise());
             cx.notify();
         }));
@@ -339,13 +383,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn render_album_detail(&self, key: AlbumKey, cx: &mut Context<Self>) -> AnyElement {
-        let Some(album) = self
-            .view_cache
-            .all_albums
-            .iter()
-            .find(|a| a.key == key)
-            .cloned()
-        else {
+        let Some(album) = self.view_cache.album(&key).cloned() else {
             return empty_placeholder("That album isn't in your library any more", "");
         };
 
@@ -392,7 +430,7 @@ impl MusicPlayer {
                     .child(details.join(", ")),
             );
 
-        let buttons = play_buttons(album.track_indices, cx);
+        let buttons = play_buttons(album.track_indices, cx).child(more_button(key.clone(), cx));
 
         // Like a playlist's: point at the cover to change it.
         let side = scaled(if compact {

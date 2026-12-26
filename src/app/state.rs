@@ -154,6 +154,7 @@ pub(crate) enum ContextTarget {
     Playing(PathBuf),
     /// All of the selected songs.
     Selected,
+    Album(AlbumKey),
     SidebarPlaylist(usize),
 }
 
@@ -274,6 +275,10 @@ impl ViewCache {
             Some((k, songs)) if k == key => songs.clone(),
             _ => Arc::from([]),
         }
+    }
+
+    pub(crate) fn album(&self, key: &AlbumKey) -> Option<&library::AlbumSummary> {
+        self.all_albums.iter().find(|album| album.key == *key)
     }
 
     pub(crate) fn visible_albums(&self) -> &[library::AlbumSummary] {

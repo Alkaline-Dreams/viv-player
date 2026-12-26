@@ -18,6 +18,7 @@ use crate::{
     ui::{
         albums::{
             card_min_width, cover_tile, edit_badge, grid_columns, page_header, playable_cover,
+            with_album_menu,
         },
         cover_shadow::with_shadow,
         crop_editor::PictureOf,
@@ -100,7 +101,7 @@ fn render_small_artist_album(
 ) -> Stateful<Div> {
     let key = album.key.clone();
     let group: SharedString = format!("artist-album-{ix}").into();
-    div()
+    let card = div()
         .id(("artist-album", ix))
         .group(group.clone())
         .w(px(scaled(210.)))
@@ -139,7 +140,8 @@ fn render_small_artist_album(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
-        }))
+        }));
+    with_album_menu(card, &album.key, cx)
 }
 
 /// One of the albums on an artist's page. The title gets two lines, so that
@@ -153,7 +155,7 @@ fn render_artist_album(
     let key = album.key.clone();
     let group: SharedString = format!("artist-album-{ix}").into();
     let cover = scaled(120.);
-    div()
+    let card = div()
         .id(("artist-album", ix))
         .group(group.clone())
         .w(px(cover))
@@ -188,7 +190,8 @@ fn render_artist_album(
         }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(NavView::AlbumDetail(key.clone()), cx);
-        }))
+        }));
+    with_album_menu(card, &album.key, cx)
 }
 
 impl MusicPlayer {
@@ -365,6 +368,7 @@ impl MusicPlayer {
                 })
                 .track_scroll(&self.artist_albums_smooth.handle)
                 .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    this.close_context_menu(cx);
                     this.artist_albums_smooth.on_scroll(ev.delta.precise());
                     cx.notify();
                 }))

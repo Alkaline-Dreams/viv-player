@@ -113,6 +113,7 @@ impl MusicPlayer {
             || self.show_settings
             || self.dialogs.leaving()
             || self.context_menu.is_some()
+            || self.menu_sheet.is_some()
             || self.open_dropdown.is_some()
             || self.drag.is_some()
             || self.song_touch.lifted()

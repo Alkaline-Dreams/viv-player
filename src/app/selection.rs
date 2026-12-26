@@ -249,6 +249,7 @@ impl MusicPlayer {
             ContextTarget::Library { path, .. } => Some(RowKey::Song(path.clone())),
             ContextTarget::Playing(_)
             | ContextTarget::Selected
+            | ContextTarget::Album(_)
             | ContextTarget::SidebarPlaylist(_) => None,
         };
         if let Some(key) = key {
