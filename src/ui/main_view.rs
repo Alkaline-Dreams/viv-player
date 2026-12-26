@@ -12,16 +12,18 @@ use crate::{
     },
     format::format_count,
     library,
-    theme::{CORNER, LINE_ALPHA, MUTED, PANEL, TEXT, row_hover, with_alpha},
+    theme::{CORNER, MUTED, PANEL, TEXT, row_hover, with_alpha},
     ui::{
         icons::{Icon, icon},
         playlist_cover::{favorites_cover, render_playlist_cover_box},
-        widgets::{action_btn, empty_placeholder},
+        widgets::{action_btn, empty_placeholder, icon_button},
     },
 };
 
 /// The covers on a phone's Library page.
 const HUB_COVER: f32 = 48.;
+/// The buttons there.
+const HUB_BUTTON: f32 = 36.;
 
 impl MusicPlayer {
     pub(crate) fn render_main_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -41,8 +43,8 @@ impl MusicPlayer {
         }
     }
 
-    /// The Library page of a phone: Favorites and the playlists, then History,
-    /// Stats and the folder tools.
+    /// The Library page of a phone: Favorites and the playlists, then History and
+    /// Stats.
     fn render_mobile_library_hub(&self, cx: &mut Context<Self>) -> AnyElement {
         let fav_count = self.library_store.favorites.len();
 
@@ -156,7 +158,7 @@ impl MusicPlayer {
                 .child(
                     div()
                         .id(("mobile-playlist-more", ix))
-                        .size(px(36.))
+                        .size(px(HUB_BUTTON))
                         .flex_none()
                         .rounded(px(CORNER))
                         .flex()
@@ -198,7 +200,9 @@ impl MusicPlayer {
             .flex_col()
             .gap_3()
             .child(
+                // In line with the covers and buttons of the rows.
                 div()
+                    .px_3()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -213,15 +217,17 @@ impl MusicPlayer {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
                             .child(
-                                action_btn("hub-import-m3u", Some(Icon::Import), "Import", false)
+                                icon_button("hub-import-m3u", Icon::Import, 36., 19., TEXT)
+                                    .size(px(HUB_BUTTON))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.prompt_import_playlists(cx);
                                     })),
                             )
                             .child(
-                                action_btn("hub-new-playlist", Some(Icon::Plus), "New", true)
+                                icon_button("hub-new-playlist", Icon::Plus, 36., 19., TEXT)
+                                    .size(px(HUB_BUTTON))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.create_playlist(None, cx);
                                     })),
@@ -260,34 +266,6 @@ impl MusicPlayer {
                         )),
                 )
             })
-            .child(
-                div()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(with_alpha(0xffffff, LINE_ALPHA))
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        action_btn(
-                            "hub-add-folder",
-                            Some(Icon::FolderPlus),
-                            "Add folder…",
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.prompt_add_library_folder(cx);
-                        })),
-                    )
-                    .child(
-                        action_btn("hub-add-files", Some(Icon::FilePlus), "Add files…", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.prompt_add(false, cx))),
-                    )
-                    .child(
-                        action_btn("hub-rescan", Some(Icon::Refresh), "Rescan", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.manual_rescan_library(cx))),
-                    ),
-            )
             .into_any_element()
     }
 
