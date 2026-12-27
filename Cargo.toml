@@ -1,6 +1,6 @@
 [package]
 name = "viv-player"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "V.IV Player: a music player built with GPUI and rodio"
 license = "MIT"
@@ -120,24 +120,25 @@ incremental = false
 [profile.dist.package."*"]
 codegen-units = 1
 
-# GPUI 0.3.0 with one addition: it can run shaders of ours, for the lyrics
-# and their background. All of its crates have to come from the same place.
+# GPUI 0.3.0 with a few additions: it can run shaders of ours, for the lyrics and
+# their background, and scrolls better by touch. All of its crates have to come
+# from the same place.
 [patch.crates-io]
-gpui = { path = "../gpui-viv/crates/gpui" }
-gpui-macros = { path = "../gpui-viv/crates/gpui_macros" }
-gpui_derive_refineable = { path = "../gpui-viv/crates/refineable/derive_refineable" }
-gpui_http_client = { path = "../gpui-viv/crates/http_client" }
-gpui_platform = { path = "../gpui-viv/crates/gpui_platform" }
-gpui_platform_apple = { path = "../gpui-viv/crates/gpui_platform_apple" }
-gpui_platform_ios = { path = "../gpui-viv/crates/gpui_platform_ios" }
-gpui_platform_linux = { path = "../gpui-viv/crates/gpui_platform_linux" }
-gpui_platform_macos = { path = "../gpui-viv/crates/gpui_platform_macos" }
-gpui_platform_web = { path = "../gpui-viv/crates/gpui_platform_web" }
-gpui_platform_windows = { path = "../gpui-viv/crates/gpui_platform_windows" }
-gpui_refineable = { path = "../gpui-viv/crates/refineable" }
-gpui_renderer_d3d11 = { path = "../gpui-viv/crates/gpui_renderer_d3d11" }
-gpui_renderer_wgpu = { path = "../gpui-viv/crates/gpui_renderer_wgpu" }
-gpui_scheduler = { path = "../gpui-viv/crates/gpui_scheduler" }
-gpui_shared_string = { path = "../gpui-viv/crates/gpui_shared_string" }
-gpui_sum_tree = { path = "../gpui-viv/crates/sum_tree" }
-gpui_util = { path = "../gpui-viv/crates/gpui_util" }
+gpui = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui-macros = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_derive_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_http_client = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_apple = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_ios = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_linux = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_macos = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_web = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_platform_windows = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_refineable = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_renderer_d3d11 = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_renderer_wgpu = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_scheduler = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_shared_string = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_sum_tree = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }
+gpui_util = { git = "https://github.com/Alkaline-Dreams/gpui-viv", rev = "2bd521d7119f130a2e96c8c2318d4c2d6b5d3482" }

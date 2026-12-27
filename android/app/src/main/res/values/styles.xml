@@ -12,9 +12,10 @@
         <item name="android:windowContentTransitions">false</item>
     </style>
 
-    <style name="VivSplashTheme" parent="Theme.SplashScreen">
+    <style name="VivSplashTheme" parent="Theme.SplashScreen.IconBackground">
         <item name="windowSplashScreenBackground">@color/viv_bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/viv_tile</item>
         <item name="postSplashScreenTheme">@style/VivTheme</item>
     </style>
 </resources>

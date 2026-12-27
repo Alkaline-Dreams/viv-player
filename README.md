@@ -5,7 +5,7 @@
 <h1 align="center">V.IV Player</h1>
 
 <p align="center">
-  A music player for Windows, written in Rust with
+  A music player for Windows and Android, written in Rust with
   <a href="https://www.gpui.rs">GPUI</a> and
   <a href="https://github.com/RustAudio/rodio">rodio</a>.
 </p>
@@ -35,7 +35,9 @@
 - Eight GPU-drawn backgrounds colored from the album cover
 - Tag and cover art editing
 - Your own pictures for artists
-- Media keys and Windows media controls
+- Media keys, and the media controls of Windows and Android
+- On phones: swipe the cover to skip, a song to queue it or add it to a playlist,
+  and hold it sideways for the cover beside the lyrics
 - MP3, FLAC, AAC, ALAC, Ogg Vorbis and WAV
 
 ## Screenshots
@@ -52,6 +54,8 @@ for anyone to use.
 
 ## Using it
 
+### Windows
+
 Unzip it anywhere and run `V.IV Player.exe`. Nothing needs installing.
 Requires 64-bit Windows 10 or 11.
 
@@ -59,8 +63,22 @@ Settings, the library, the queue and the play history are saved in
 `%APPDATA%\V.IV Player\`, with a backup copy of the settings and library in case
 a file gets damaged.
 
+### Android
+
+Open the `.apk` on the phone and let Android install it. Requires Android 8 or
+newer on a 64-bit ARM phone, which is nearly all of them.
+
+It starts with the phone's Music folder; Settings can add others. It asks for
+access to all files, because Android has no smaller permission that includes
+lyrics files next to songs and saving tags. Without it, music still plays.
+
+If the phone backs up its apps, Android includes the player's settings, library
+and history, but not the music.
+
+### Playing
+
 A song counts as played once you've heard half of it, or four minutes. The
-history stays on your computer; Settings can clear it or turn it off.
+player sends the history nowhere; Settings can clear it or turn it off.
 
 Lyrics come from the song's tags, or from a `.lrc` or `.txt` file with the
 same name in the same folder. For songs with none, or only unsynced ones, "Find
@@ -71,7 +89,9 @@ lyrics if there are synced ones. Pick the last line of the list to keep a song
 as it is. What's found is kept in the player's own folder, not next to your
 music.
 It's off by default. A lookup sends the song's title, artist, album and length,
-and the player's name and version. Nothing else goes online.
+and the player's name and version. The player sends nothing else.
+
+### Keys
 
 | Key | Action |
 | --- | --- |
@@ -99,8 +119,8 @@ and the player's name and version. Nothing else goes online.
 Needs [Rust](https://rustup.rs) with the MSVC toolchain on Windows.
 
 GPUI comes from [gpui-viv](https://github.com/Alkaline-Dreams/gpui-viv), a fork
-of version 0.3.0 that lets apps draw with their own shaders on Windows. The
-lyrics and backgrounds use it. Cargo downloads it for you.
+of version 0.3.0 that lets apps draw with their own shaders on Windows and
+Android, and scrolls more smoothly by touch. Cargo downloads it for you.
 
 ```powershell
 cargo run --release
@@ -112,7 +132,21 @@ To build the portable zip in `dist\` (slower, fully optimized):
 powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
-Checks:
+### Android
+
+Also needs the [Android SDK](https://developer.android.com/studio) with its NDK,
+Java 17 or newer, and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk).
+[gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) runs GPUI there.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build-android.ps1 -Release
+```
+
+It's signed with Android's test key, unless you make one of your own with
+`new-signing-key.ps1` first. A phone takes updates only if they're signed with
+the same key as the player it has.
+
+### Checks
 
 ```powershell
 cargo fmt --check
@@ -140,6 +174,7 @@ cargo test
 | `src/library.rs`, `src/settings.rs` | Library and settings |
 | `src/storage.rs` | Safe saving and recovery of damaged files |
 | `src/web.rs` | Web requests, for finding lyrics |
+| `src/android/`, `android/` | What only the Android app has, and its project |
 | `assets/` | App icon, interface icons and sounds |
 
 ## License

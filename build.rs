@@ -204,6 +204,17 @@ mod credits {
                 format!("{name}\t{version}\t{license}\t{url}"),
             );
         }
+        if target.contains("android") {
+            // From android/app/build.gradle.kts.
+            for (name, version) in [("core", "1.12.0"), ("core-splashscreen", "1.0.1")] {
+                let name = format!("androidx.core:{name}");
+                let url = "https://developer.android.com/jetpack/androidx";
+                lines.insert(
+                    (name.clone(), version.to_string()),
+                    format!("{name}\t{version}\tApache-2.0\t{url}"),
+                );
+            }
+        }
         let list: Vec<String> = lines.into_values().collect();
         let path = Path::new(&env::var("OUT_DIR").unwrap()).join("credits.tsv");
         fs::write(path, list.join("\n")).unwrap();

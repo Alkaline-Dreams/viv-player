@@ -3,4 +3,6 @@
     <!-- Matches BG = 0x181818 and PANEL = 0x202020 in src/theme.rs -->
     <color name="viv_bg">#FF181818</color>
     <color name="viv_panel">#FF202020</color>
+    <!-- The tile of assets/viv-icon.svg -->
+    <color name="viv_tile">#FF1B2A4A</color>
 </resources>

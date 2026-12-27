@@ -1,5 +1,14 @@
+# Build the Android app.
+#   powershell -ExecutionPolicy Bypass -File build-android.ps1 -Release
+# Releases are signed with the key made by new-signing-key.ps1, or with Android's
+# test key as long as there is none. -FromTestKey makes one that can also be
+# installed over a build that was signed with this computer's test key, and keeps
+# the app's data. After that, it takes the others too.
+
 param(
     [switch]$Release,
+    [switch]$FromTestKey,
+    [string]$KeyFolder = (Join-Path $env:USERPROFILE ".android"),
     [switch]$Install,
     [string]$PushTo = "",
     [string]$Abi = "arm64-v8a",
@@ -83,6 +92,38 @@ $apkRel = if ($Release) {
     "android\app\build\outputs\apk\debug\app-debug.apk"
 }
 $apkPath = Join-Path $PSScriptRoot $apkRel
+
+# 5. Sign it. Gradle did so with the test key.
+$key = Join-Path $KeyFolder "viv-player.p12"
+if ($Release -and (Test-Path $key)) {
+    $tools = Get-ChildItem (Join-Path $sdkRoot "build-tools") -Directory |
+        Sort-Object { [version]($_.Name -replace '-.*') } | Select-Object -Last 1
+    $apksigner = Join-Path $tools.FullName "apksigner.bat"
+    $password = Get-Content (Join-Path $KeyFolder "viv-player.password") | ConvertTo-SecureString
+    $own = @("--ks", $key, "--ks-pass", "env:VIV_KEY_PASSWORD")
+    $signed = "$apkPath.signed"
+    try {
+        $env:VIV_KEY_PASSWORD = (New-Object PSCredential "key", $password).GetNetworkCredential().Password
+        if ($FromTestKey) {
+            $test = @("--ks", (Join-Path $env:USERPROFILE ".android\debug.keystore"), "--ks-pass", "pass:android")
+            $history = Join-Path $PSScriptRoot "android\app\build\signing-history"
+            & $apksigner rotate --out $history --old-signer @test --new-signer @own
+            if ($LASTEXITCODE -ne 0) { throw "apksigner rotate failed" }
+            # Android 9 and newer know about changed keys.
+            & $apksigner sign @test --next-signer @own --lineage $history --rotation-min-sdk-version 28 `
+                --v4-signing-enabled false --out $signed $apkPath
+        } else {
+            & $apksigner sign @own --v4-signing-enabled false --out $signed $apkPath
+        }
+        if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
+    } finally {
+        $env:VIV_KEY_PASSWORD = $null
+    }
+    Move-Item $signed $apkPath -Force
+    Write-Host "Signed with $key" -ForegroundColor Cyan
+} elseif ($Release) {
+    Write-Host "Signed with the test key. See new-signing-key.ps1." -ForegroundColor Yellow
+}
 Write-Host "APK built: $apkPath" -ForegroundColor Green
 
 if ($PushTo) {

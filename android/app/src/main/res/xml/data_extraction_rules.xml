@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What moves to a new phone. Not the small covers, which are made again from the
+     songs, nor that the user was asked for access to files: a new phone has to
+     ask again. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="thumbs-320/" />
+        <exclude domain="sharedpref" path="PlayerActivity.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="thumbs-320/" />
+        <exclude domain="sharedpref" path="PlayerActivity.xml" />
+    </device-transfer>
+</data-extraction-rules>

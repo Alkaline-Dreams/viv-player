@@ -22,6 +22,12 @@ fun resolveGpuiMobileSrc(): File? {
     return matches.maxByOrNull { it.lastModified() }
 }
 
+// The same version as the Windows app. Android takes only updates with a higher code.
+val playerVersion: String = Regex("(?m)^version = \"(.+)\"")
+    .find(File(rootDir.parentFile, "Cargo.toml").readText())!!.groupValues[1]
+val playerVersionCode: Int = playerVersion.split(".").map { it.toInt() }
+    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+
 android {
     namespace = "systems.alkaline.vivplayer"
     compileSdk = 34
@@ -30,8 +36,8 @@ android {
         applicationId = "systems.alkaline.vivplayer"
         minSdk = 26 // Vulkan 1.0 + Android O audio/notification channels
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.3.0"
+        versionCode = playerVersionCode
+        versionName = playerVersion
 
         ndk {
             val abiFilter = (findProperty("abiFilter") as String?)?.takeIf { it.isNotBlank() } ?: "arm64-v8a"
@@ -43,8 +49,7 @@ android {
 
     buildTypes {
         release {
-            // Sign with the standard Android debug keystore so release builds
-            // can be sideloaded directly onto test devices.
+            // Android's test key. build-android.ps1 signs it again with the real one.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="VivSplashTheme" parent="Theme.SplashScreen">
+    <style name="VivSplashTheme" parent="Theme.SplashScreen.IconBackground">
         <item name="windowSplashScreenBackground">@color/viv_bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/viv_tile</item>
         <item name="postSplashScreenTheme">@style/VivTheme</item>
         <item name="android:windowSplashScreenBackground">@color/viv_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/viv_tile</item>
     </style>
 </resources>

@@ -1,13 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The wolf of assets/viv-icon.svg. Its tile is the icon's background. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FF181818"
-        android:pathData="M0,0h24v24h-24z" />
-    <path
-        android:fillColor="#FF5B8CFF"
-        android:pathData="M7,6.5 L10,9.5 L14,9.5 L17,6.5 L18,12 L15,17.5 L12,19 L9,17.5 L6,12 Z" />
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.2"
+        android:scaleY="2.2"
+        android:translateX="27.6"
+        android:translateY="26.5">
+        <path
+            android:fillColor="#FFDFE4EE"
+            android:pathData="M3.5,3L8.5,8.5L12,7.5L15.5,8.5L20.5,3L21.5,10L23,13L19.5,15L15,20.5L12,22L9,20.5L4.5,15L1,13L2.5,10Z" />
+        <path
+            android:fillColor="#FFB8C1D2"
+            android:pathData="M12,7.5L15,8.5L12,13L9,8.5Z" />
+        <path
+            android:fillColor="#FFA9B3C6"
+            android:pathData="M1,13L4.5,15L9,20.5L9.5,15Z" />
+        <path
+            android:fillColor="#FF8E99AE"
+            android:pathData="M23,13L19.5,15L15,20.5L14.5,15Z" />
+        <path
+            android:fillColor="#FF2A3A5E"
+            android:pathData="M4.6,4.6L8,8.4L6.4,9.4ZM19.4,4.6L16,8.4L17.6,9.4Z" />
+        <path
+            android:fillColor="#FF5B8CFF"
+            android:pathData="M7,11.5L10.3,12.6L8.2,13.4ZM17,11.5L13.7,12.6L15.8,13.4Z" />
+        <path
+            android:fillColor="@color/viv_tile"
+            android:pathData="M10.3,18.2L13.7,18.2L12,19.9Z" />
+    </group>
 </vector>

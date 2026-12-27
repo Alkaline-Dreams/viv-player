@@ -1722,6 +1722,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1786,6 +1787,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -1831,6 +1833,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1840,6 +1843,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1856,6 +1860,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1870,6 +1875,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "async-task",
@@ -1908,6 +1914,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1928,6 +1935,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1953,6 +1961,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -1991,6 +2000,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2020,6 +2030,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2047,6 +2058,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2054,6 +2066,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2069,6 +2082,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2095,6 +2109,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2109,6 +2124,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "schemars",
  "serde",
@@ -2118,6 +2134,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "heapless",
  "rayon",
@@ -2126,6 +2143,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
+source = "git+https://github.com/Alkaline-Dreams/gpui-viv?rev=2bd521d7119f130a2e96c8c2318d4c2d6b5d3482#2bd521d7119f130a2e96c8c2318d4c2d6b5d3482"
 dependencies = [
  "anyhow",
  "log",
@@ -5763,7 +5781,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viv-player"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "android-activity",
  "android_logger",

@@ -6,7 +6,7 @@ use ::jni::{jni_sig, jni_str, objects::JValue, strings::JNIStr};
 use gpui::{App, Application};
 use gpui_mobile::{
     StatusBarContentStyle, SystemChromeStyle,
-    android::jni,
+    android::{jni, map_system_font},
     packages::permission_handler::{Permission, request_permissions},
 };
 
@@ -53,8 +53,36 @@ fn android_main(app: android_activity::AndroidApp) {
     Application::with_platform(shared.into_rc())
         .with_assets(Assets)
         .run(|cx: &mut App| {
+            add_emoji(cx);
             crate::start_app(cx);
         });
+}
+
+/// Since Android 13, its emoji font has a format that can't be drawn here. The
+/// old one, or the maker's own, is still there for apps like this.
+fn add_emoji(cx: &App) {
+    let fonts = ["NotoColorEmojiLegacy.ttf", "SamsungColorEmoji.ttf"];
+    let font = fonts.iter().find_map(|name| {
+        let font = map_system_font(format!("/system/fonts/{name}")).ok()?;
+        has_pictures(font).then_some(font)
+    });
+    if let Some(font) = font
+        && let Err(err) = cx.text_system().add_fonts(vec![font.into()])
+    {
+        log::warn!("Couldn't add the emoji font: {err}");
+    }
+}
+
+/// Whether a font has its emoji as pictures, which is the format that works.
+fn has_pictures(font: &[u8]) -> bool {
+    // After 12 bytes about the font, there are 16 about each of its tables.
+    let tables = font
+        .get(4..6)
+        .map_or(0, |n| u16::from_be_bytes([n[0], n[1]]));
+    let list = font.get(12..).unwrap_or_default();
+    list.chunks_exact(16)
+        .take(tables.into())
+        .any(|table| table.starts_with(b"CBDT"))
 }
 
 /// A short vibration, unless the user turned those off. The stronger one is for
