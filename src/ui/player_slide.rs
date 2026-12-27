@@ -11,7 +11,7 @@ use std::{
 
 use gpui::{
     Bounds, Canvas, Context, Div, Pixels, Point, ScrollEvent, ScrollSource, TouchPhase, Window,
-    canvas, div, prelude::*, px,
+    canvas, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
         state::{NavView, SliderKind},
     },
     lyrics::swap::{Entrance, Start},
-    theme::lerp,
+    theme::{BG, lerp},
     ui::{
         cover_swipe::{FLICK, FLICK_AT_LEAST, FingerSpeed, TAP},
         lyrics_view::keep_cover,
@@ -98,7 +98,7 @@ impl Slide {
     }
 
     /// Where a finger has it.
-    pub(super) fn held_at(risen: f32) -> Self {
+    pub(crate) fn held_at(risen: f32) -> Self {
         Self {
             held: true,
             ..Self::new(true, risen)
@@ -289,8 +289,18 @@ impl MusicPlayer {
         }
     }
 
+    /// It was left while held sideways, and is still there until the phone's
+    /// screen has turned upright.
+    pub(crate) fn turning_back(&self) -> bool {
+        let view = &self.full_view;
+        !view.open && view.slide.as_ref().is_some_and(|slide| slide.held)
+    }
+
     pub(crate) fn step_full_view(&mut self, window: &Window) {
         let (compact, phone) = (self.compact_layout(), self.phone_player());
+        if self.turning_back() && !self.sideways_phone() {
+            self.full_view.slide = None;
+        }
         if let Some(turn) = &mut self.full_view.turn {
             window.request_animation_frame();
             if !compact || !turn.step(Instant::now()) {
@@ -314,7 +324,7 @@ impl MusicPlayer {
     }
 
     /// How far up the small player goes to become the full-screen one, which is
-    /// the height of the page above it. Held sideways, that slides over everything.
+    /// the height of the page above it. Held sideways, that's all of the screen.
     fn slide_height(&self) -> Pixels {
         let insets = self.window_insets;
         if self.sideways_phone() {
@@ -503,7 +513,9 @@ impl MusicPlayer {
         } else {
             pull.tapping || goes_up(held.from, held.from * height, speed)
         };
-        let next = if pull.tapping {
+        let next = if !opens && self.sideways_phone() {
+            Some(held)
+        } else if pull.tapping {
             Some(Slide::new(true, held.from))
         } else {
             // It's down already if it never moved. The next touch can be there right
@@ -518,14 +530,9 @@ impl MusicPlayer {
         cx.notify();
     }
 
-    /// The full-screen player of a phone held sideways, on its way down over the
-    /// `page`, which has everything else.
-    pub(super) fn render_sideways_slide(
-        &self,
-        page: Div,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// The full-screen player of a phone held sideways, while a finger pulls it down
+    /// or the screen is about to turn. There's no page to see until it has.
+    pub(super) fn render_sideways_slide(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let whole = self.slide_height();
         let dpr = self.scale_factor.max(1.);
         let top = f32::from(whole) * (1. - self.full_view_risen());
@@ -534,8 +541,7 @@ impl MusicPlayer {
             .relative()
             .size_full()
             .overflow_hidden()
-            // The moving background is under all of it, so the page has to end where
-            // the player starts.
+            // The moving background is under all of it.
             .child(
                 div()
                     .absolute()
@@ -543,8 +549,7 @@ impl MusicPlayer {
                     .left_0()
                     .w_full()
                     .h(top)
-                    .overflow_hidden()
-                    .child(page.w_full().h(whole)),
+                    .bg(rgb(BG)),
             )
             .child(
                 div()

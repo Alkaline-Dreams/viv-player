@@ -350,6 +350,9 @@ pub(crate) struct FullView {
     /// Whether Android was told to leave it the whole screen.
     #[cfg(target_os = "android")]
     pub(crate) has_screen: bool,
+    /// Whether Android was told that the player may be turned sideways.
+    #[cfg(target_os = "android")]
+    pub(crate) may_turn: bool,
     /// The playing song is the previous one, rather than a next one.
     pub(crate) went_back: bool,
 }

@@ -1,6 +1,7 @@
 package systems.alkaline.vivplayer;
 
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
@@ -10,7 +11,28 @@ import android.view.WindowManager;
 
 /** The player with the whole screen to itself. The Rust side is in src/android.rs. */
 public final class Screen {
+    private static boolean sidewaysAllowed;
+
     private Screen() {}
+
+    /** Whether the player turns along with the phone, or stays upright. */
+    static void allowSideways(Activity activity, boolean allowed) {
+        activity.runOnUiThread(() -> {
+            sidewaysAllowed = allowed;
+            turn(activity);
+        });
+    }
+
+    /** Tablets have room for everything either way, so they always turn. */
+    static void turn(Activity activity) {
+        boolean tablet = activity.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+        int wanted = tablet || sidewaysAllowed
+                ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (activity.getRequestedOrientation() != wanted) {
+            activity.setRequestedOrientation(wanted);
+        }
+    }
 
     /**
      * Whether to hide Android's own bars and keep the screen on. The bars come

@@ -1,6 +1,7 @@
 package systems.alkaline.vivplayer;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Process;
@@ -18,8 +19,16 @@ public final class PlayerActivity extends GpuiActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Screen.turn(this);
         // Even if nothing plays, when some phones would change the ringtone's.
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
+    }
+
+    /** Phones that unfold turn into tablets, and back. */
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        Screen.turn(this);
     }
 
     @Override

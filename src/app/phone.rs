@@ -1,7 +1,7 @@
 //! What only a phone has: a Back button, and access to files that the user can
 //! allow or not.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Point};
 
@@ -11,7 +11,36 @@ use crate::{
     lyrics,
 };
 
+/// How long the player waits for Android to turn it upright. It never does if the
+/// player shares the screen with another app.
+const TURNING_BACK: Duration = Duration::from_secs(1);
+
 impl MusicPlayer {
+    /// Only the full-screen player can be held sideways, once it's all the way up.
+    /// Leaving it turns the player upright, and the page is there after that.
+    pub(crate) fn allow_sideways(&mut self, cx: &mut Context<Self>) {
+        let view = &mut self.full_view;
+        // A finger that pulls it down may still push it back up.
+        let allowed = view.open && (view.slide.is_none() || view.may_turn);
+        if std::mem::replace(&mut view.may_turn, allowed) == allowed {
+            return;
+        }
+        crate::android::allow_sideways(allowed);
+        if allowed || !self.sideways_phone() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TURNING_BACK).await;
+            this.update(cx, |this, cx| {
+                if this.turning_back() {
+                    this.full_view.slide = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
     /// Held sideways, the full-screen player has the whole screen, which stays on.
     pub(crate) fn take_whole_screen(&mut self) {
         let whole = self.full_view.shown() && self.sideways_phone();

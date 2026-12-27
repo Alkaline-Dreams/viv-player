@@ -170,7 +170,10 @@ impl Render for MusicPlayer {
         self.step_page_change(window);
         self.step_full_view(window);
         #[cfg(target_os = "android")]
-        self.take_whole_screen();
+        {
+            self.allow_sideways(cx);
+            self.take_whole_screen();
+        }
         self.step_tints(window, cx);
         self.step_shown_song(window, cx);
         self.step_cover_swipe(window, cx);
@@ -460,6 +463,9 @@ impl Render for MusicPlayer {
                     return d.child(self.render_full_view(window, cx));
                 }
                 let compact = self.compact_layout();
+                if sliding && !compact {
+                    return d.child(self.render_sideways_slide(window, cx));
+                }
                 let above = compact.then(|| (insets.top, px(self.whole_page_scrolled())));
                 let main_area = div()
                     .relative()
@@ -483,7 +489,7 @@ impl Render for MusicPlayer {
                     .when(!compact, |d| {
                         d.child(view_frame()).child(self.render_sidebar_edge(cx))
                     });
-                if sliding && compact {
+                if sliding {
                     return d.child(self.render_player_slide(main_area, window, cx));
                 }
                 // Keep all non-fullscreen chrome strictly clear of the status bar,
@@ -502,12 +508,7 @@ impl Render for MusicPlayer {
                     .flex()
                     .child(self.render_sidebar(cx))
                     .child(main_area);
-                let bar = self.render_player_bar(cx);
-                if sliding {
-                    let page = clear(div()).flex().flex_col().child(body).child(bar);
-                    return d.child(self.render_sideways_slide(page, window, cx));
-                }
-                clear(d).child(body).child(bar)
+                clear(d).child(body).child(self.render_player_bar(cx))
             })
             .when(self.external_drag_over && !self.dialog_open(), |d| {
                 d.child(

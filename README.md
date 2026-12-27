@@ -37,7 +37,7 @@
 - Your own pictures for artists
 - Media keys, and the media controls of Windows and Android
 - On phones: swipe the cover to skip, a song to queue it or add it to a playlist,
-  and hold it sideways for the cover beside the lyrics
+  and turn the full-screen player sideways for the cover beside the lyrics
 - MP3, FLAC, AAC, ALAC, Ogg Vorbis and WAV
 
 ## Screenshots

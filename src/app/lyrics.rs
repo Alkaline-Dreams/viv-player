@@ -498,11 +498,18 @@ impl MusicPlayer {
         let risen = self.full_view_risen();
         let open = !self.full_view.open;
         self.full_view.open = open;
-        // Held sideways, it only slides down.
-        let slides = self.compact_layout() || !open && self.sideways_phone();
-        self.full_view.slide = slides.then(|| Slide::new(open, risen));
+        self.full_view.slide = if self.compact_layout() {
+            Some(Slide::new(open, risen))
+        } else if !open && self.sideways_phone() {
+            // It stays where it is until the phone's screen has turned upright.
+            Some(Slide::held_at(risen))
+        } else {
+            None
+        };
         self.page_change = None;
-        self.pointer = None;
+        if !self.turning_back() {
+            self.pointer = None;
+        }
         // It still shows while it slides down.
         if self.full_view.slide.is_none() || risen == 0. {
             self.full_view.lyrics = false;

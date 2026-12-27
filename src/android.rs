@@ -102,6 +102,18 @@ pub(crate) fn take_screen(whole: bool) {
     }
 }
 
+/// Have the player turn along with the phone, or stay upright.
+pub(crate) fn allow_sideways(allowed: bool) {
+    let told = tell_activity(
+        "systems.alkaline.vivplayer.Screen",
+        jni_str!("allowSideways"),
+        allowed,
+    );
+    if let Err(err) = told {
+        log::warn!("Couldn't change which way the player turns: {err}");
+    }
+}
+
 /// Call one of our own methods that takes the activity and a yes or no.
 fn tell_activity(class: &str, method: &JNIStr, yes: bool) -> Result<(), String> {
     in_java(|env| {
