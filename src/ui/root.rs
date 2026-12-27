@@ -483,28 +483,31 @@ impl Render for MusicPlayer {
                     .when(!compact, |d| {
                         d.child(view_frame()).child(self.render_sidebar_edge(cx))
                     });
-                if sliding {
+                if sliding && compact {
                     return d.child(self.render_player_slide(main_area, window, cx));
                 }
                 // Keep all non-fullscreen chrome strictly clear of the status bar,
                 // display cutouts, and side navbars. The bottom bar handles `insets.bottom`
                 // internally so its PANEL background extends cleanly behind the navbar.
-                let body = d.pt(insets.top).pr(insets.right).pl(insets.left);
+                let clear = |d: Div| d.pt(insets.top).pr(insets.right).pl(insets.left);
                 if compact {
-                    body.child(main_area)
+                    return clear(d)
+                        .child(main_area)
                         .child(self.render_compact_player_bar(cx))
-                        .child(self.render_bottom_nav(cx))
-                } else {
-                    body.child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .child(self.render_sidebar(cx))
-                            .child(main_area),
-                    )
-                    .child(self.render_player_bar(cx))
+                        .child(self.render_bottom_nav(cx));
                 }
+                let body = div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_sidebar(cx))
+                    .child(main_area);
+                let bar = self.render_player_bar(cx);
+                if sliding {
+                    let page = clear(div()).flex().flex_col().child(body).child(bar);
+                    return d.child(self.render_sideways_slide(page, window, cx));
+                }
+                clear(d).child(body).child(bar)
             })
             .when(self.external_drag_over && !self.dialog_open(), |d| {
                 d.child(

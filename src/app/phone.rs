@@ -14,7 +14,7 @@ use crate::{
 impl MusicPlayer {
     /// Held sideways, the full-screen player has the whole screen, which stays on.
     pub(crate) fn take_whole_screen(&mut self) {
-        let whole = self.full_view.open && self.sideways_phone();
+        let whole = self.full_view.shown() && self.sideways_phone();
         if std::mem::replace(&mut self.full_view.has_screen, whole) == whole {
             return;
         }

@@ -290,7 +290,7 @@ impl MusicPlayer {
     }
 
     pub(crate) fn step_full_view(&mut self, window: &Window) {
-        let compact = self.compact_layout();
+        let (compact, phone) = (self.compact_layout(), self.phone_player());
         if let Some(turn) = &mut self.full_view.turn {
             window.request_animation_frame();
             if !compact || !turn.step(Instant::now()) {
@@ -304,7 +304,7 @@ impl MusicPlayer {
         if !slide.held {
             window.request_animation_frame();
         }
-        if compact && slide.step(Instant::now()) {
+        if phone && slide.step(Instant::now()) {
             return;
         }
         self.full_view.slide = None;
@@ -314,9 +314,12 @@ impl MusicPlayer {
     }
 
     /// How far up the small player goes to become the full-screen one, which is
-    /// the height of the page above it.
+    /// the height of the page above it. Held sideways, that slides over everything.
     fn slide_height(&self) -> Pixels {
         let insets = self.window_insets;
+        if self.sideways_phone() {
+            return px(self.window_height) + insets.top + insets.bottom;
+        }
         px(self.window_height - SMALL_PLAYER_HEIGHT - TABS_HEIGHT) + insets.top
     }
 
@@ -387,10 +390,11 @@ impl MusicPlayer {
     /// lyrics, it scrolls those.
     fn can_pull_down(&self, at: Point<Pixels>) -> bool {
         let view = &self.full_view;
-        let on_lyrics = view.lyrics
+        // Held sideways, they're there all the time.
+        let on_lyrics = (view.lyrics || self.sideways_phone())
             && self.lyrics().is_some()
             && self.lyrics_smooth.handle.bounds().contains(&at);
-        self.compact_layout()
+        self.phone_player()
             && view.open
             && view.slide.is_none()
             && view.turn.is_none()
@@ -512,6 +516,47 @@ impl MusicPlayer {
         }
         self.full_view.slide = next;
         cx.notify();
+    }
+
+    /// The full-screen player of a phone held sideways, on its way down over the
+    /// `page`, which has everything else.
+    pub(super) fn render_sideways_slide(
+        &self,
+        page: Div,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let whole = self.slide_height();
+        let dpr = self.scale_factor.max(1.);
+        let top = f32::from(whole) * (1. - self.full_view_risen());
+        let top = px((top * dpr).round() / dpr);
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            // The moving background is under all of it, so the page has to end where
+            // the player starts.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(top)
+                    .overflow_hidden()
+                    .child(page.w_full().h(whole)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(top)
+                    .left_0()
+                    .w_full()
+                    .h(whole)
+                    .child(self.render_full_view(window, cx)),
+            )
+            // Nothing to press on the way.
+            .child(div().absolute().inset_0().occlude())
     }
 
     /// The full-screen player on its way up or down over the `page`.

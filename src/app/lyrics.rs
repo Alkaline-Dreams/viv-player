@@ -498,7 +498,9 @@ impl MusicPlayer {
         let risen = self.full_view_risen();
         let open = !self.full_view.open;
         self.full_view.open = open;
-        self.full_view.slide = self.compact_layout().then(|| Slide::new(open, risen));
+        // Held sideways, it only slides down.
+        let slides = self.compact_layout() || !open && self.sideways_phone();
+        self.full_view.slide = slides.then(|| Slide::new(open, risen));
         self.page_change = None;
         self.pointer = None;
         // It still shows while it slides down.
@@ -611,7 +613,9 @@ impl MusicPlayer {
         match self.pointer {
             // There's no pointer to bring them back. Only that one player needs
             // the space.
-            _ if cfg!(target_os = "android") && !(self.full_view.open && self.sideways_phone()) => {
+            _ if cfg!(target_os = "android")
+                && !(self.full_view.shown() && self.sideways_phone()) =>
+            {
                 1.
             }
             _ if self.dragging.is_some() || self.lyrics_sync_open => 1.,
