@@ -34,17 +34,41 @@ fn drop_highlight(style: StyleRefinement) -> StyleRefinement {
         .border_color(Hsla::from(rgb(p.accent)))
 }
 
+/// A phone's window has less height than this when it's held sideways.
+const LOW: f32 = 500.;
+
 impl MusicPlayer {
     /// Narrow portrait screen (phones): replace the left sidebar with a bottom
     /// navigation bar and a compact mini-player. Desktop windows enforce
     /// `WINDOW_MIN_WIDTH = 840`, so desktop always uses the full sidebar.
     pub(crate) fn compact_layout(&self) -> bool {
-        self.window_width > 0. && self.window_width < 720.
+        self.window_width > 0. && self.window_width < 720. && !self.narrow_sideways()
+    }
+
+    /// A phone that's held sideways, but has less room than most: the camera and
+    /// Android's buttons take some, or the user has everything shown larger. Only
+    /// the full-screen player is ever sideways there.
+    fn narrow_sideways(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            /// Half of an upright phone's screen is wide for its height as well.
+            const NARROWEST: f32 = 500.;
+            let insets = self.window_insets;
+            let width = self.window_width + f32::from(insets.left + insets.right);
+            let height = self.window_height + f32::from(insets.top + insets.bottom);
+            (self.full_view.may_turn || self.turning_back())
+                && width > height.max(NARROWEST)
+                && self.window_height < LOW
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
     }
 
     /// A phone that's held sideways, so wide but with little height.
     pub(crate) fn sideways_phone(&self) -> bool {
-        cfg!(target_os = "android") && !self.compact_layout() && self.window_height < 500.
+        cfg!(target_os = "android") && !self.compact_layout() && self.window_height < LOW
     }
 
     /// The full-screen player is one for phones, with either the names or the

@@ -361,6 +361,8 @@ impl MusicPlayer {
 
     fn grab_viewer(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(viewer) = &mut self.cover_viewer {
+            // Android may not have said that two fingers were lifted.
+            viewer.pinch = None;
             viewer.press = Some(Press {
                 from: at,
                 view: viewer.shown,

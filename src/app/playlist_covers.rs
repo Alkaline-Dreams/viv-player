@@ -218,6 +218,7 @@ impl MusicPlayer {
 
     pub(crate) fn focus_color_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.color_picker.is_some() {
+            self.note_field_tap();
             self.active_input = Some(ActiveInput::ColorHex);
             window.focus(&self.focus_handle, cx);
             cx.notify();

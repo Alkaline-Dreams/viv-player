@@ -13,6 +13,7 @@ use crate::{
         scan::{in_parallel, worker_count},
         state::{NavView, QueueSource, Track},
     },
+    audio::playback::Repeat,
     files::{collect_audio_paths, is_audio_file, is_playlist_file},
     library,
     tags::metadata,
@@ -50,6 +51,12 @@ const HISTORY_LIMIT: usize = 500;
 /// Maximum total tracks retained across history entries (while always keeping
 /// at least the most recent entry).
 const HISTORY_TRACK_LIMIT: usize = 10_000;
+
+/// What the queue starts over with once it's used up, as of `queue_rev`.
+pub(crate) struct StartsOver {
+    queue_rev: u64,
+    song: Option<Track>,
+}
 
 impl MusicPlayer {
     /// Change the queue, keeping a drag on the song it started on.
@@ -206,6 +213,10 @@ impl MusicPlayer {
         let songs = self.source_songs();
         let first = self.tracks.len();
         let last_played = self.playing_track_path();
+        let starts_over = self.starts_over.take();
+        let expected = starts_over
+            .filter(|next| next.queue_rev == self.queue_rev)
+            .and_then(|next| next.song);
         self.add_queue_paths(songs, false, cx);
         if !self.shuffle {
             return;
@@ -213,12 +224,44 @@ impl MusicPlayer {
         let added = &mut self.tracks[first..];
         self.rng.shuffle(added);
         // Not the song that just played, unless it's the only one.
-        let other = added
-            .iter()
-            .position(|t| Some(&t.path) != last_played.as_ref());
-        if let Some(other) = other {
-            added.swap(0, other);
+        let next = expected
+            .and_then(|song| added.iter().position(|t| t.path == song.path))
+            .or_else(|| {
+                added
+                    .iter()
+                    .position(|t| Some(&t.path) != last_played.as_ref())
+            });
+        if let Some(next) = next {
+            added.swap(0, next);
         }
+    }
+
+    /// The song that comes after the last one in the queue, if it starts over then.
+    /// [`Self::refill_queue`] keeps to it.
+    pub(crate) fn starts_over_with(&mut self) -> Option<&Track> {
+        if self.next_index().is_some() || self.repeat == Repeat::Off {
+            return None;
+        }
+        let queue_rev = self.queue_rev;
+        if self
+            .starts_over
+            .as_ref()
+            .is_none_or(|next| next.queue_rev != queue_rev)
+        {
+            let mut songs = self.source_songs();
+            if self.shuffle && songs.len() > 1 {
+                let playing = self.playing_track_path();
+                let mut others = songs.clone();
+                others.retain(|path| Some(path) != playing.as_ref());
+                if !others.is_empty() {
+                    songs = vec![others.swap_remove(self.rng.below(others.len()))];
+                }
+            }
+            let first = songs.into_iter().next();
+            let song = first.map(|path| self.make_queue_track(path));
+            self.starts_over = Some(StartsOver { queue_rev, song });
+        }
+        self.starts_over.as_ref()?.song.as_ref()
     }
 
     /// Nothing is loaded any more: clear what was shown about the song.

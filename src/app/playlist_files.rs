@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, PathPromptOptions, Task};
 
 use crate::{
-    app::MusicPlayer,
+    app::{MusicPlayer, state::NavView},
     files::{file_title, is_playlist_file, valid_file_name},
     format::format_count,
     m3u::{self, Library, Song},
@@ -114,6 +114,7 @@ impl MusicPlayer {
 
     fn add_imported(&mut self, imported: Vec<(String, Result<Imported>)>, cx: &mut Context<Self>) {
         let mut library_changed = false;
+        let mut last = None;
         for (file, result) in imported {
             let list = match result {
                 Ok(list) => list,
@@ -139,7 +140,10 @@ impl MusicPlayer {
                     library_changed = true;
                 }
             }
-            self.add_playlist(list.name, list.songs);
+            last = Some(self.add_playlist(list.name, list.songs));
+        }
+        if let Some(ix) = last {
+            self.navigate(NavView::Playlist(ix), cx);
         }
         if library_changed {
             self.rescan_library(cx);

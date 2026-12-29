@@ -382,6 +382,7 @@ impl MusicPlayer {
     }
 
     fn tag_mouse_down(&mut self, ix: usize, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.note_field_tap();
         let Some(ed) = self.tag_editor.as_mut().filter(|ed| !ed.saving()) else {
             return;
         };

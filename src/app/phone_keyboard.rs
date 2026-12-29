@@ -21,6 +21,8 @@ use crate::{
 pub(crate) struct PhoneKeyboard {
     /// The field it was last opened for.
     field: Option<ActiveInput>,
+    /// A field was tapped just now.
+    pub(super) tapped: bool,
     /// The word it's still working on, which it may replace as a whole. In
     /// bytes of the field's text.
     composing: Option<Range<usize>>,
@@ -62,12 +64,14 @@ impl MusicPlayer {
         } else if std::mem::take(&mut self.keyboard.moved) {
             self.show_open_field();
         }
-        if self.active_input != self.keyboard.field {
+        let tapped = std::mem::take(&mut self.keyboard.tapped);
+        if tapped || self.active_input != self.keyboard.field {
             let had_one = self.keyboard.field.is_some();
             self.keyboard.field = self.active_input.clone();
             self.keyboard.composing = None;
-            // It opens for the first field by itself, but isn't told that
-            // it's typing into another one.
+            // It opens for the first field by itself, but isn't told that it's
+            // typing into another one or somewhere else. It may also have been
+            // closed with its own button, which leaves the field open.
             if had_one && self.active_input.is_some() {
                 gpui_mobile::show_keyboard();
             }
@@ -108,21 +112,6 @@ impl MusicPlayer {
             }
             _ => {}
         }
-    }
-
-    /// The keyboard was closed, which keeps what was typed.
-    pub(crate) fn leave_text_field(&mut self, cx: &mut Context<Self>) {
-        match self.active_input {
-            Some(ActiveInput::PlaylistName(ix)) => self.finish_playlist_rename(ix),
-            Some(ActiveInput::LyricLine) => {
-                if let Some(ed) = &mut self.lyrics_editor {
-                    ed.commit_inline_edit();
-                }
-            }
-            _ => {}
-        }
-        self.active_input = None;
-        cx.notify();
     }
 
     /// The open field, except for color codes, which are only typed at the end.

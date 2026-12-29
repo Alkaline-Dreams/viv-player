@@ -261,6 +261,8 @@ pub(crate) struct MusicPlayer {
     /// last, so that Previous can put it back.
     pub(crate) history: std::collections::VecDeque<Vec<Track>>,
     pub(crate) rng: Rng,
+    /// The song a used-up queue starts over with, once it was shown.
+    pub(crate) starts_over: Option<queue::StartsOver>,
 
     /// What's kept for the history.
     pub(crate) play_log: play_log::PlayLog,
@@ -600,6 +602,7 @@ impl MusicPlayer {
             repeat: settings.repeat,
             history: std::collections::VecDeque::new(),
             rng: Rng::from_time(),
+            starts_over: None,
             play_log: Default::default(),
             saved_settings: Saved::new(&SETTINGS, "settings", saved_settings),
             saved_queue: Saved::new(&QUEUE, "the queue", session.saved.then(|| queue.clone())),

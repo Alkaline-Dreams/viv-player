@@ -162,6 +162,7 @@ impl MusicPlayer {
     }
 
     fn picker_search_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.note_field_tap();
         let Some(picker) = &mut self.song_picker else {
             return;
         };

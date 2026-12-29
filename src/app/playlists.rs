@@ -25,11 +25,12 @@ impl MusicPlayer {
     ) {
         let name = format!("Playlist {}", self.library_store.playlists.len() + 1);
         let ix = self.add_playlist(name, initial_tracks.unwrap_or_default());
+        self.navigate(NavView::Playlist(ix), cx);
         self.begin_playlist_rename(ix);
         cx.notify();
     }
 
-    /// Add a playlist and open it. Returns which one it is.
+    /// Returns which one it is.
     pub(super) fn add_playlist(&mut self, name: String, tracks: Vec<PathBuf>) -> usize {
         let ix = self.library_store.playlists.len();
         self.library_store.playlists.push(UserPlaylist {
@@ -46,8 +47,6 @@ impl MusicPlayer {
         self.library_dirty = true;
         self.invalidate_playlist_cache();
         self.picking_playlist_icon = None;
-        self.nav = NavView::Playlist(ix);
-        self.last_non_lyrics_view = NavView::Playlist(ix);
         ix
     }
 
@@ -88,9 +87,7 @@ impl MusicPlayer {
         self.library_dirty = true;
         self.invalidate_playlist_cache();
         self.picking_playlist_icon = None;
-        self.nav = NavView::Playlist(new_ix);
-        self.last_non_lyrics_view = NavView::Playlist(new_ix);
-        cx.notify();
+        self.navigate(NavView::Playlist(new_ix), cx);
     }
 
     pub(crate) fn delete_playlist(&mut self, ix: usize, cx: &mut Context<Self>) {

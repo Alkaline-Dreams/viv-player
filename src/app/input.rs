@@ -14,6 +14,30 @@ use crate::{
 };
 
 impl MusicPlayer {
+    /// A text field was tapped. The phone's keyboard comes back for that if it was
+    /// closed.
+    pub(crate) fn note_field_tap(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            self.keyboard.tapped = true;
+        }
+    }
+
+    /// Stop typing, and keep what was typed.
+    pub(crate) fn leave_text_field(&mut self, cx: &mut Context<Self>) {
+        match self.active_input.take() {
+            Some(ActiveInput::PlaylistName(ix)) => self.finish_playlist_rename(ix),
+            Some(ActiveInput::LyricLine) => {
+                if let Some(ed) = &mut self.lyrics_editor {
+                    ed.commit_inline_edit();
+                }
+            }
+            Some(_) => {}
+            None => return,
+        }
+        cx.notify();
+    }
+
     pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ActiveInput::PlaylistName(ix)) = self.active_input {
             self.finish_playlist_rename(ix);
@@ -48,6 +72,7 @@ impl MusicPlayer {
         if let Some(ActiveInput::PlaylistName(ix)) = self.active_input {
             self.finish_playlist_rename(ix);
         }
+        self.note_field_tap();
         let was_focused = self.active_input == Some(ActiveInput::Search);
         self.active_input = Some(ActiveInput::Search);
         window.focus(&self.focus_handle, cx);
@@ -106,6 +131,8 @@ impl MusicPlayer {
     /// selection) and start drag-selecting; double-click selects a word,
     /// triple-click everything.
     pub(crate) fn rename_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.note_field_tap();
+        cx.notify();
         let at = self
             .rename_layout
             .borrow()
@@ -121,7 +148,6 @@ impl MusicPlayer {
             2 => edit.select_word_at(i),
             _ => edit.select_all(),
         }
-        cx.notify();
     }
 
     /// Throw the typed name away.

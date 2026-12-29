@@ -517,9 +517,7 @@ impl MusicPlayer {
         let width = self.window_width - 48.;
         let rem = f32::from(window.rem_size());
         let names_h = (COMPACT_NAMES * rem).ceil();
-        let insets = f32::from(self.window_insets.top + self.window_insets.bottom);
-        let around = insets
-            + COMPACT_TOP_BAR
+        let around = COMPACT_TOP_BAR
             + names_h
             + player_height(width.max(240.))
             + COMPACT_PILL

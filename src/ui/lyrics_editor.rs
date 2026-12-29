@@ -538,6 +538,7 @@ impl MusicPlayer {
         ev: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
+        self.note_field_tap();
         let Some(ed) = &mut self.lyrics_editor else {
             return;
         };

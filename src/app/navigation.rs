@@ -125,8 +125,8 @@ impl MusicPlayer {
             }
             self.nav = target.clone();
             self.table_slide.offset = 0.;
+            self.open_dropdown = None;
             if target == NavView::Stats {
-                self.open_dropdown = None;
                 self.stats_smooth.handle.set_offset(point(px(0.), px(0.)));
                 self.stats_smooth.sync();
                 self.load_stats(cx);
@@ -218,6 +218,8 @@ impl MusicPlayer {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        // The phone's keyboard would be in front of it.
+        self.leave_text_field(cx);
         let target = self.menu_target(target);
         self.context_menu = Some(ContextMenu { target, position });
         cx.notify();

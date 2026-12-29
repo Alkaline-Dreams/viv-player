@@ -305,7 +305,10 @@ impl MusicPlayer {
     /// Have the large covers of the previous and next song ready.
     fn keep_covers_beside(&mut self, cx: &mut Context<Self>) {
         for side in [Side::Previous, Side::Next] {
-            let track = self.song_beside(side).cloned();
+            let mut track = self.song_beside(side).cloned();
+            if track.is_none() && side == Side::Next {
+                track = self.starts_over_with().cloned();
+            }
             let known = self.full_view.beside.iter().position(|b| b.side == side);
             if let Some(known) = known {
                 let id = self.full_view.beside[known].song.track.id;

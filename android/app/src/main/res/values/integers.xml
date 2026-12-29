@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        What can change about the phone without Android closing the player and opening it
+        again, which would stop the music: everything android:configChanges has a name
+        for, and 0x80000000. That's a new wallpaper changing the phone's colors, which
+        has a name (assetsPaths) only since Android 15, but is the same number before.
+    -->
+    <integer name="handled_changes">0xD000FFFF</integer>
+</resources>

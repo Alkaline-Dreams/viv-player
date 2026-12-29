@@ -269,6 +269,10 @@ impl Render for MusicPlayer {
                     this.finish_playlist_rename(ix);
                 }
                 this.active_input = None;
+                if this.open_dropdown.is_some() {
+                    this.close_dropdown(cx);
+                    return;
+                }
                 if this.show_credits {
                     this.close_credits(cx);
                     return;
@@ -304,6 +308,7 @@ impl Render for MusicPlayer {
                 let nothing_open = this.context_menu.is_none()
                     && this.info_modal.is_none()
                     && this.picking_playlist_icon.is_none()
+                    && !(this.lyrics_sync_open && this.lyrics_showing())
                     && !this.show_settings;
                 if nothing_open && this.full_view.open {
                     this.leave_full_view(cx);

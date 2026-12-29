@@ -39,7 +39,7 @@
 
         <activity
             android:name=".PlayerActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="@integer/handled_changes"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
@@ -59,14 +59,14 @@
         <activity
             android:name=".Picker"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="@integer/handled_changes"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Helper activities from gpui-mobile -->
         <activity
             android:name="dev.gpui.mobile.GpuiPathPicker"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="@integer/handled_changes"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity

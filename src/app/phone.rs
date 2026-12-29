@@ -62,13 +62,7 @@ impl MusicPlayer {
     /// go back to, Android leaves the app.
     pub(crate) fn press_back(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.context_menu.is_some() {
-            self.close_context_menu(cx);
-        } else if self.open_dropdown.is_some() {
-            self.close_dropdown(cx);
-        } else if self.lyrics_sync_open {
-            self.lyrics_sync_open = false;
-        } else if self.selected_count() > 0 {
+        if self.selected_count() > 0 {
             self.selection.clear();
         } else if !self.search_query.is_empty() {
             self.clear_search(cx);

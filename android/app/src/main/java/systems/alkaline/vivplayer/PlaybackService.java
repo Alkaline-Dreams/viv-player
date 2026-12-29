@@ -134,11 +134,18 @@ public final class PlaybackService extends Service {
             }
             MAIN.removeCallbacks(REST);
             MAIN.removeCallbacks(LEAVE);
+            if (state == STOPPED) {
+                // There's nothing to go on with.
+                interrupted = false;
+            }
             if (state == PLAYING) {
                 start();
             } else {
                 MAIN.postDelayed(REST, BETWEEN_SONGS_MS);
-                MAIN.postDelayed(LEAVE, state == PAUSED ? PATIENCE_MS : BETWEEN_SONGS_MS);
+                // Once it left, Android wouldn't let it back in after a long call.
+                if (!interrupted) {
+                    MAIN.postDelayed(LEAVE, state == PAUSED ? PATIENCE_MS : BETWEEN_SONGS_MS);
+                }
             }
             showNotification();
         });
@@ -181,13 +188,13 @@ public final class PlaybackService extends Service {
 
             @Override
             public void onPause() {
-                interrupted = false;
+                stayPaused();
                 ask(PAUSE);
             }
 
             @Override
             public void onStop() {
-                interrupted = false;
+                stayPaused();
                 ask(STOP);
             }
 
@@ -250,11 +257,27 @@ public final class PlaybackService extends Service {
         }
     }
 
+    /** It doesn't go on by itself any more when the interruption is over. */
+    private static void stayPaused() {
+        if (interrupted) {
+            interrupted = false;
+            MAIN.removeCallbacks(REST);
+            REST.run();
+            MAIN.removeCallbacks(LEAVE);
+            MAIN.postDelayed(LEAVE, PATIENCE_MS);
+        }
+    }
+
     private static void onFocus(int change) {
         switch (change) {
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (interrupted) {
                     interrupted = false;
+                    // In case nothing plays after all.
+                    if (state != PLAYING) {
+                        MAIN.postDelayed(REST, BETWEEN_SONGS_MS);
+                        MAIN.postDelayed(LEAVE, PATIENCE_MS);
+                    }
                     ask(PLAY);
                 }
                 break;
@@ -265,7 +288,7 @@ public final class PlaybackService extends Service {
                 }
                 break;
             case AudioManager.AUDIOFOCUS_LOSS:
-                interrupted = false;
+                stayPaused();
                 ask(PAUSE);
                 break;
             default:
@@ -277,7 +300,7 @@ public final class PlaybackService extends Service {
     private static final BroadcastReceiver UNPLUGGED = new BroadcastReceiver() {
         @Override
         public void onReceive(Context from, Intent intent) {
-            interrupted = false;
+            stayPaused();
             ask(PAUSE);
         }
     };
@@ -285,13 +308,15 @@ public final class PlaybackService extends Service {
     /** No other song followed. */
     private static final Runnable REST = () -> {
         wakeLock.release();
+        if (interrupted) {
+            // It still waits for its turn, unless headphones are unplugged by then.
+            return;
+        }
         if (listeningForUnplugging) {
             context.unregisterReceiver(UNPLUGGED);
             listeningForUnplugging = false;
         }
-        if (!interrupted) {
-            audio().abandonAudioFocusRequest(focus);
-        }
+        audio().abandonAudioFocusRequest(focus);
     };
 
     private static final Runnable LEAVE = () -> {
@@ -308,6 +333,7 @@ public final class PlaybackService extends Service {
         if (context == null) {
             return;
         }
+        interrupted = false;
         REST.run();
         LEAVE.run();
         session.release();
@@ -378,7 +404,7 @@ public final class PlaybackService extends Service {
         }
         int asked = intent == null ? -1 : intent.getIntExtra(ASKED, -1);
         if (asked >= 0) {
-            interrupted = false;
+            stayPaused();
             ask(asked);
         }
         return START_NOT_STICKY;

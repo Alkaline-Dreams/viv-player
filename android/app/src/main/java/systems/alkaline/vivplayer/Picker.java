@@ -154,6 +154,10 @@ public final class Picker extends Activity {
         super.onActivityResult(code, result, data);
         Uri picked = result == RESULT_OK && data != null ? data.getData() : null;
         if (request == null || picked == null) {
+            // This can take a moment to close, and the next one may be asked for by then.
+            if (request != null) {
+                request.finish(null, null);
+            }
             finish();
             return;
         }
